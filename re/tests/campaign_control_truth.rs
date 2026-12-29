@@ -14,11 +14,9 @@ use cc::{
     LEVEL_INFO,
 };
 #[cfg(not(feature = "player-build"))]
-use cc as harness;
+use gw2_rebuild::_scaffold::campaign_control_harness as harness;
 #[cfg(feature = "player-build")]
-use cc::{save_action, SaveAction};
-#[cfg(feature = "player-build")]
-use gw2_rebuild::graphwar_backend;
+use gw2_rebuild::{graphwar_backend, graphwar_campaign_control};
 #[path = "support/root_model.rs"]
 pub mod graphwar_root_node;
 #[cfg(feature = "player-build")]

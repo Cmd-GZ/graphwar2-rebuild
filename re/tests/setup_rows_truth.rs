@@ -3,7 +3,7 @@
 //! inspects the actual scene nodes and retained textures after socket delivery.
 use gw2_rebuild::{
     graphwar_event::GraphwarEvent,
-    graphwar_game_client::live_runtime::LiveGameClient,
+    _scaffold::live_runtime::LiveGameClient,
     graphwar_setup_control::{resolve_rank_icon, soldier_slot_visibility, Team},
     graphwar_team_manager::GraphwarTeam,
     graphwar_texture_loader::{TextureCatalog, FACES, HATS, SKINS},

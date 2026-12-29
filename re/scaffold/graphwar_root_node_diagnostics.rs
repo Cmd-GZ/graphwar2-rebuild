@@ -17,7 +17,7 @@ use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_game_client::GraphwarGameClient;
-use crate::graphwar_game_client::live_runtime::{
+use crate::_scaffold::live_runtime::{
     active_local_human_turn_from, entities_snapshot_from, flush_receive_summary, team_overview_from,
     fractional_tick_from, observe_dispatched_event, players_snapshot_from,
     state_sync_progress_from_diag, ReceiveSummary,

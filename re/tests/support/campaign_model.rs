@@ -3,6 +3,9 @@
 
 pub use gw2_rebuild::graphwar_campaign_control::*;
 
+#[cfg(not(feature = "player-build"))]
+pub use gw2_rebuild::_scaffold::campaign_model::*;
+
 #[cfg(feature = "player-build")]
 include!("../../scaffold/campaign_save_model.rs");
 #[cfg(feature = "player-build")]

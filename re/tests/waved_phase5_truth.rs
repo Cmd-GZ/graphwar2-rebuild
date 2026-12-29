@@ -25,10 +25,11 @@ use std::time::Duration;
 use gw2_rebuild::_scaffold::offline_evolution::ScoringContext;
 use gw2_rebuild::_scaffold::rng::ChaCha12;
 use gw2_rebuild::graphwar_backend::{GraphwarBackend, GLOBAL_SERVER_URL, MSG_NO_GLOBAL_ADDR};
-use gw2_rebuild::graphwar_campaign_control::{
-    CampaignFileAccess, CampaignFileMode, CampaignLevelNodes, CampaignSave,
-    CampaignControlHarness, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
+use gw2_rebuild::_scaffold::campaign_control_harness::{
+    CampaignControlHarness, CampaignFileAccess, CampaignFileMode, CampaignLevelNodes,
 };
+use gw2_rebuild::_scaffold::campaign_model::CampaignSave;
+use gw2_rebuild::graphwar_campaign_control::{CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH};
 use gw2_rebuild::_scaffold::offline_evolution::ComputerFunctionThread;
 use gw2_rebuild::graphwar_computer_player_manager::{
     BotParams, GraphwarComputerPlayerManager, NewBot,

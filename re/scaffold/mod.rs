@@ -31,6 +31,20 @@ pub mod history_probe;
 pub mod level_catalog;
 #[cfg(not(feature = "player-build"))]
 pub(crate) mod live_client_diagnostics;
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
+pub mod live_runtime;
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
+pub mod campaign_control_harness;
+#[cfg(not(feature = "player-build"))]
+pub mod campaign_model {
+    use crate::graphwar_campaign_control::{
+        parse_level_key, save_action, CampaignLevel, GraphwarCampaignControl, SaveAction,
+        CAMPAIGN_LEVEL_COUNT, LEVEL_INFO,
+    };
+
+    include!("campaign_level_diagnostics.rs");
+    include!("campaign_save_model.rs");
+}
 #[cfg(not(feature = "player-build"))]
 pub mod offline_evolution;
 #[cfg(not(feature = "player-build"))]
@@ -129,7 +143,7 @@ pub mod plane_probes;
 // Batch 3B 已退役：`endgame_class` 已由实时 `GraphwarPlayScreenControl` + `GraphwarRootNode` 接管。
 // 手写入口与 gdext 入口都导出 `gdext_rust_init`，一个 .so 里只能有一个：
 // 打开 `gdext-bindings` 时用官方 gdext 那份（`gdext_mod.rs`），关掉手写这份。
-#[cfg(not(feature = "gdext-bindings"))]
+#[cfg(all(not(feature = "gdext-bindings"), not(feature = "player-build")))]
 pub mod gdext;
 #[cfg(not(feature = "player-build"))]
 pub mod gdext_class;

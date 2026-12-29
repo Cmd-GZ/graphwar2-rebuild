@@ -1,6 +1,6 @@
 //! Drive campaign save decisions with scripted I/O and node lookups.
 
-use super::{
+use crate::graphwar_campaign_control::{
     save_action, GraphwarCampaignControl, SaveAction, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
 };
 

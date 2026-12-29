@@ -489,14 +489,3 @@ impl GraphwarCampaignControl {
         [("root_node", offset_of!(Self, root_node), size_of::<Gd<Node>>())]
     }
 }
-
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/campaign_level_diagnostics.rs");
-#[cfg(not(feature = "player-build"))]
-include!("../re/scaffold/campaign_save_model.rs");
-
-#[cfg(not(feature = "player-build"))]
-#[path = "../re/scaffold/campaign_control_harness.rs"]
-mod harness;
-#[cfg(not(feature = "player-build"))]
-pub use harness::{CampaignControlHarness, CampaignFileAccess, CampaignFileMode, CampaignLevelNodes};

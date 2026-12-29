@@ -61,9 +61,11 @@ cargo check --offline --locked --all-targets --all-features
 
 〔观测〕若在研究工具中使用内存回放、明文 JSONL、错误分类、事件名或最大 tick，请从 `gw2_rebuild::_scaffold::replay_reader_model` 引入[离线辅助函数](../scaffold/replay_reader_model.rs)。`graphwar_replay_reader` 保留 Godot 读取器、拼接回放路径和解析单行事件的入口。玩家版不提供离线模型。
 
-〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 70 份共 174 行命中，其中 `_scaffold` 30 行、`../re/` 144 行。原版模块和根文件已无直接指向 `_scaffold` 的 `pub use`。研究配置仍声明这个模块。条件模块声明和测试路径另计，不能从文本命中推断玩家库的编译输入。
+〔观测〕源码分区仍需继续整理。以 `rg -n '_scaffold|\.\./re/' src` 统计，83 份源码中 69 份共 170 行命中，其中 `_scaffold` 30 行、`../re/` 140 行。原版模块和根文件已无直接指向 `_scaffold` 的 `pub use`。研究配置仍声明这个模块。条件模块声明和测试路径另计，不能从文本命中推断玩家库的编译输入。
 
 〔观测〕平面和五种绘制器的离线模型已分别通过 `gw2_rebuild::_scaffold::<原模块名>_model` 提供。无 Godot 绑定的研究库仍用离线特效类型承接粒子计算，开发客户端保留访问私有绘制数据的诊断方法。导入检查见 [§704](06-verification.md#704-平面和绘制器的研究接口)。
+
+〔观测〕从 `c586efb5` 迁移本机工具时，会话驱动、帧时钟与纳秒换算改从 `gw2_rebuild::_scaffold::live_runtime` 引入。模拟战役存档和查询关卡用 `_scaffold::campaign_model`，脚本化文件与节点访问用 `_scaffold::campaign_control_harness`。玩家调用 `GraphwarPlanePosManager::get_all_positions` 取得当前表的枚举顺序。若调用者需要有序快照，请自行排序。原有两个排序方法已移出玩家 API，见[验证 §738](06-verification.md#738-战役会话和位置快照的研究边界)。
 
 〔观测〕[根模块的研究入口](06-verification.md#691-根模块的研究入口)也统一从 `gw2_rebuild::_scaffold` 直接引入。旧 `game` 叫 `offline_match`，旧 `Function` 在 `token` 下。`events`、`plane`、`server` 和 `turnstate` 保留各自的模块名。
 

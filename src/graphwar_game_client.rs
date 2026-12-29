@@ -104,9 +104,6 @@ pub fn add_bot_value(key: &str) -> Option<u32> {
     ADD_BOT_KEYS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
-#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
-pub use live_runtime::{add_nanos, nanos_between, FrameTicks};
-
 /// Core game client owning the shared event queue, event handler, and 22-manager module container.
 #[repr(C)]
 pub struct GraphwarGameClient {
@@ -312,7 +309,7 @@ impl GraphwarGameClient {
         }
     }
 
-    fn process_with(
+    pub(crate) fn process_with(
         &mut self,
         mut due: impl FnMut(&GraphwarTickHandler) -> bool,
         mut pump: impl FnMut(&mut Self),
@@ -464,7 +461,3 @@ impl GraphwarGameClient {
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_game_client__f3_landing_tests.rs"]
 mod f3_landing_tests;
-
-#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
-#[path = "../re/scaffold/live_runtime.rs"]
-pub mod live_runtime;

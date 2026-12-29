@@ -58,6 +58,7 @@ REQUIRED_DEV_SCAFFOLD = frozenset({
     "re/scaffold/replay.rs",
     "re/scaffold/live_runtime.rs",
     "re/scaffold/axis_drawer_model.rs",
+    "re/scaffold/campaign_control_harness.rs",
     "re/scaffold/campaign_level_diagnostics.rs",
     "re/scaffold/campaign_save_model.rs",
     "re/scaffold/graphwar_function_input_buffer.rs",

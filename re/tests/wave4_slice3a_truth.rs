@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use gw2_rebuild::function_history_recorder::{FunctionData, FunctionHistoryRecorder};
 use gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager;
-use gw2_rebuild::graphwar_game_client::live_runtime::{
+use gw2_rebuild::_scaffold::live_runtime::{
     LiveClientMode, LiveEntityRecord, LiveGameClient,
 };
 use gw2_rebuild::_scaffold::replay_reader_model::{load_game_at, ReplayReadError};

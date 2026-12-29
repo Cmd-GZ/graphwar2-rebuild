@@ -67,6 +67,22 @@ def linux_sites(vm):
     )
 
 
+def recorder_drop_site(symbols, producer_targets, save_targets, drop_name):
+    """Both v0 call sites must agree on one destructor, even after code folding."""
+    # EventInfo is repr(C) with GraphwarEvent at offset zero and a u32 tick.
+    # Both names occur in real binaries. A same-named but uncalled copy is
+    # not sufficient, and a second candidate on either edge is ambiguous.
+    names = {
+        f"core::ptr::{drop_name}::<gw2_rebuild::graphwar_event::GraphwarEvent>",
+        f"core::ptr::{drop_name}::<gw2_rebuild::graphwar_game_recorder::EventInfo>",
+    }
+    sites = {pc for pc, name in symbols if name in names}
+    producer = sites & producer_targets
+    save = sites & save_targets
+    check(len(producer) == 1 and producer == save, ("recorder destructor edges", producer, save))
+    return producer.pop()
+
+
 def player_sites(vm, path=None):
     """Resolve each build independently, including duplicated drop and RTTI symbols."""
     cs = Cs(CS_ARCH_X86, CS_MODE_64)
@@ -169,9 +185,7 @@ def player_sites(vm, path=None):
     # Symbol mangling and the codegen version are independent.
     old = rustc_196(vm.binary_file)
     drop_name = "drop_in_place" if old else "drop_glue"
-    drop = f"core::ptr::{drop_name}::<{event_type}>"
-    drop_pc = called(record or event, drop)
-    check(drop_pc == called(save, drop), "different recorder event destructors")
+    drop_pc = recorder_drop_site(vm.symbols, targets(record or event), targets(save), drop_name)
 
     text = called(save, owner + "save_game_text")
     line = called(text, "<gw2_rebuild::graphwar_game_recorder::EventInfo>::to_json_line")

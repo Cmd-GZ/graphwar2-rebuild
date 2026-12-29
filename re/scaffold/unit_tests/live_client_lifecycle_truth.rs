@@ -13,22 +13,15 @@ use std::time::{Duration, Instant};
 
 use crate::function_history_recorder::FunctionHistoryRecorder;
 use crate::graphwar_backend::GraphwarBackend;
-// The player library excludes the scripted campaign file and scene.
-#[cfg(feature = "player-build")]
-use crate::graphwar_campaign_control::{
-    save_action, GraphwarCampaignControl, SaveAction, CAMPAIGN_LEVEL_COUNT, CAMPAIGN_SAVE_PATH,
+use crate::graphwar_campaign_control::CAMPAIGN_SAVE_PATH;
+use crate::_scaffold::campaign_control_harness::{
+    CampaignControlHarness, CampaignFileAccess, CampaignFileMode, CampaignLevelNodes,
 };
-#[cfg(feature = "player-build")]
-#[path = "../campaign_control_harness.rs"]
-mod campaign;
-#[cfg(not(feature = "player-build"))]
-use crate::graphwar_campaign_control::{self as campaign, CAMPAIGN_SAVE_PATH};
-use campaign::{CampaignControlHarness, CampaignFileAccess, CampaignFileMode, CampaignLevelNodes};
 use crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::EffectType;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
-use super::{LiveClientMode, LiveGameClient};
+use super::{positions_sorted, LiveClientMode, LiveGameClient};
 #[cfg(not(feature = "player-build"))]
 use super::live_client_diag_entry_count;
 use crate::graphwar_game_recorder::{test_files::Capture, EventInfo};
@@ -1561,7 +1554,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
             Box::new(|c| {
                 c.get_module::<GraphwarGameStateManager>().borrow().game_state()
                     == GraphwarGameState::WaitingForFunctions
-                    && c.get_module::<GraphwarPlanePosManager>().borrow().positions_sorted().len() >= 2
+                    && positions_sorted(&c.get_module::<GraphwarPlanePosManager>().borrow()).len() >= 2
             }),
         ),
         "direct backend campaign level_0 must reach WaitingForFunctions"
@@ -1580,7 +1573,7 @@ fn direct_backend_session_lifecycle_without_live_client_wrapper() {
         let sm = soldiers.borrow();
         let mut shooter = None;
         let mut target = None;
-        for (eid, coords) in pm.positions_sorted() {
+        for (eid, coords) in positions_sorted(&pm) {
             if lm.get_alive(eid) == Some(false) {
                 continue;
             }

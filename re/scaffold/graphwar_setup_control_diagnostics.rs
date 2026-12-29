@@ -46,7 +46,7 @@ pub mod godot_host {
     /// Fallback port for rooms created by the inspector.
     pub const DEFAULT_LOCAL_SERVER_PORT: u16 = 35245;
 
-    pub use crate::graphwar_game_client::live_runtime::LivePlayerRecord as LiveSetupPlayer;
+    pub use crate::_scaffold::live_runtime::LivePlayerRecord as LiveSetupPlayer;
 
     pub(super) fn skin_index_by_name(name: &str) -> i64 {
         SKINS

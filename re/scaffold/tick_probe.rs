@@ -35,7 +35,7 @@ pub(crate) fn fold_dt_into_ticks(dt_seconds: f64, carry_ns: &mut u64) -> u64 {
 }
 
 #[cfg(any(test, feature = "gdext-bindings"))]
-use crate::graphwar_game_client::FrameTicks;
+use crate::_scaffold::live_runtime::FrameTicks;
 
 /// KernelBus 的测试接线，允许逐次检查时钟、tick 与派发的先后。
 #[cfg(any(test, feature = "gdext-bindings"))]

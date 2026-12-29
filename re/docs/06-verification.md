@@ -17984,3 +17984,26 @@ L=(--player "$PLAYER_SO" --player "$VIDEO_SO" --player "$V0_SO")
 # 使用 §733 的三份库
 "$P" -B re/tools/replay_window_playback.py --check "${L[@]}"
 ```
+
+## 738. 战役、会话和位置快照的研究边界
+
+〔观测〕[战役控制器](../../src/graphwar_campaign_control.rs)继续读写 Godot 文件和访问关卡节点。模拟文件、节点、进度与关卡查询改由[研究模块](../scaffold/mod.rs)提供。[会话驱动](../scaffold/live_runtime.rs)通过同一 crate 内的 `GraphwarGameClient::process_with` 注入时间和收包动作。完整仓库的玩家库测试仍能加载这些辅助，正式玩家库与独立导出的库测试均不加载。
+
+〔观测〕[位置表](../../src/graphwar_plane_pos_manager.rs)按当前散列表取键，发送时逐个回查。Linux 绘制器取键与回查的调用点见[客户端 §46](16-client.md#46-实体绘制使用的位置顺序)。只在会话诊断和相应单测中按 ID 排序。移出的两个方法均为自建 Rust 接口。此处没有给网络发送或实体绘制增加稳定的跨进程顺序。
+
+〔观测〕以 `c586efb5` 为基线，Linux rustc 1.99.1 分别比较两组 release 文本 MIR。普通版函数 4,267 → 4,263，录像版 4,287 → 4,283。各少两项排序方法、两个闭包和一项相关常量。剔除这 446 行后，普通版 743,090 行，录像版 747,057 行。逐行核对两项变化。
+
+- `graphwar_game_client.rs` 中 20 处位置引用前移三行，列和所指源码相同。
+- 两版均有 2,149 个分配编号不变。普通版另 99 个、录像版另 103 个各减 12，全局前后一一对应。映射后没有其他差异。结论限于这两次编译的中间表示，不能据此判定与原件等价。
+
+〔观测〕[录像存储探针](../tools/replay_storage_pair.py)分别检查录制和保存的调用边，要求各自只命中一个析构地址且两者相同。`EventInfo` 的首字段为 `GraphwarEvent`，其余是 tick。1.99.1 普通库两处指向前者，录像库两处指向后者。1.96.0 两种符号格式也都实际跑过。每库另核 72 次转换、20 次连续动作、20 份 gzip 和 3 个受控错误。只凭同名副本、不同地址或两条候选边都无法过关。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B -m unittest discover -s re/tools -p 'test_player_build_isolation.py'
+"$P" -B -m unittest discover -s re/tools -p 'test_replay_storage_pair.py'
+# 分别在两份源码根执行。录像版去掉 --no-default-features，输出分目录保留。
+cargo rustc --release --offline --locked --no-default-features --features player-build \
+    --lib -p gw2-rebuild -- --emit=mir="$OUT/player.mir"
+"$P" -B re/tools/replay_storage_pair.py --check --player "$LIB"
+```

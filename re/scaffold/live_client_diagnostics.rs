@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use crate::_scaffold::plane_events::PlaneEvents;
 use crate::_scaffold::receive_probe::ReceiveProbe;
-use crate::graphwar_game_client::{
-    live_runtime::{flush_receive_summary, observe_dispatched_event, LiveEffectSpawn, ReceiveSummary},
-    GraphwarGameClient,
+use crate::_scaffold::live_runtime::{
+    flush_receive_summary, observe_dispatched_event, LiveEffectSpawn, ReceiveSummary,
 };
+use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_recorder::EventInfo;
 use crate::_scaffold::replay::probe::{Observer, Subscription};
 use std::rc::Rc;

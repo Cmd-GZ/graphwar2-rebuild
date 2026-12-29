@@ -15,6 +15,7 @@ use {
 
 use crate::_scaffold::re_meta::graphwar_graphics_manager::GraphicsKind;
 use crate::graphwar_event as ge;
+use crate::_scaffold::live_runtime::{get_all_positions_sorted, positions_sorted};
 use crate::graphwar_life_manager::MISSING_STATE;
 use crate::graphwar_plane_pos_manager::PosDef;
 use crate::graphwar_turn_manager::{TurnHolder, TurnMode};
@@ -561,7 +562,7 @@ impl EntityDrawer {
                 )
             });
         let table = if !live_attached && pos_table_enabled {
-            pos_manager.borrow().positions_sorted()
+            positions_sorted(&pos_manager.borrow())
         } else {
             Vec::new()
         };
@@ -591,7 +592,7 @@ impl EntityDrawer {
                 )
             });
         if pos_table_enabled {
-            let table = pos_manager.borrow().positions_sorted();
+            let table = positions_sorted(&pos_manager.borrow());
             if !table.is_empty() {
                 let gating = if gate_query_enabled {
                     gate_managers
@@ -1182,12 +1183,12 @@ impl EntityDrawer {
         out
     }
 
-    /// [`GraphwarPlanePosManager::get_all_positions_sorted`]：id 升序，用于诊断。实机 _draw 读取原表顺序。
+    /// `get_all_positions_sorted`：id 升序，用于诊断。实机 _draw 读取原表顺序。
     #[func]
     fn pos_ids_sorted(&self) -> PackedInt64Array {
         let mut out = PackedInt64Array::new();
         let pos_manager = self.diag_pos_manager();
-        for id in pos_manager.borrow().get_all_positions_sorted() {
+        for id in get_all_positions_sorted(&pos_manager.borrow()) {
             out.push(id as i64);
         }
         out

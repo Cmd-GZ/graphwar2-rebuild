@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::live_runtime::{get_all_positions_sorted, positions_sorted};
     use crate::_scaffold::re_meta::graphwar_plane_pos_manager::ENTITY_REMOVED_EVENT_TAG;
     use std::mem::{offset_of, size_of};
 
@@ -141,31 +142,31 @@
         }
 
         // ① 两个顺序插入 ⇒ 稳定读法完全一致（id 升序 = 1..9 里那 6 个）
-        assert_eq!(forward.borrow().get_all_positions_sorted(), vec![1, 2, 3, 4, 7, 9]);
+        assert_eq!(get_all_positions_sorted(&forward.borrow()), vec![1, 2, 3, 4, 7, 9]);
         assert_eq!(
-            forward.borrow().get_all_positions_sorted(),
-            backward.borrow().get_all_positions_sorted(),
+            get_all_positions_sorted(&forward.borrow()),
+            get_all_positions_sorted(&backward.borrow()),
             "两顺序插入 ⇒ 排序后的键序一致"
         );
         // ② 带值的快照也逐字节一致（id + 三份 f64）
         assert_eq!(
-            forward.borrow().positions_sorted(),
-            backward.borrow().positions_sorted(),
+            positions_sorted(&forward.borrow()),
+            positions_sorted(&backward.borrow()),
             "两顺序插入 ⇒ 排序后的 (id, pos) 快照一致"
         );
         // ③ 排序没有把值和键拆散：值的第一份就是自己的 id（构造时这么填的）
-        for (id, pos) in forward.borrow().positions_sorted() {
+        for (id, pos) in positions_sorted(&forward.borrow()) {
             assert_eq!(pos, [id as f64, 0.5, 1.0], "id {id} 的三份 f64 错位了");
         }
         // ④ 只改顺序、不改集合：排序版的长度 = 原版 get_all_positions() 的长度
         assert_eq!(
-            forward.borrow().positions_sorted().len(),
+            positions_sorted(&forward.borrow()).len(),
             forward.borrow().get_all_positions().len()
         );
         // ⑤ 一条数据都没有时是空表（不能"排出一个假条目"）
         let empty = new_manager();
-        assert!(empty.borrow().positions_sorted().is_empty());
-        assert!(empty.borrow().get_all_positions_sorted().is_empty());
+        assert!(positions_sorted(&empty.borrow()).is_empty());
+        assert!(get_all_positions_sorted(&empty.borrow()).is_empty());
     }
 
     /// `Rc::new_cyclic` 的弱自句柄指向自己（`+0x00` 那一格真的是 `Weak`），

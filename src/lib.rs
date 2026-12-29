@@ -170,7 +170,7 @@ pub const E: f64 = std::f64::consts::E;
 
 pub use function_token::FunctionToken as Token;
 
-#[cfg(not(feature = "player-build"))]
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 #[doc(hidden)]
 #[path = "../re/scaffold/mod.rs"]
 pub mod _scaffold;

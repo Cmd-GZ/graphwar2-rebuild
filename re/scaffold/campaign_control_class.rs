@@ -48,6 +48,7 @@ use godot::classes::RefCounted;
 use godot::prelude::*;
 
 use crate::graphwar_campaign_control as cc;
+use crate::_scaffold::campaign_model::level_info;
 
 /// 21 关参数表的**只读取值口**（scaffold；原版没有这个类）。
 #[derive(GodotClass)]
@@ -140,7 +141,7 @@ impl GwCampaignControl {
         let Ok(i) = usize::try_from(index) else {
             return VarDictionary::new();
         };
-        match cc::level_info(i) {
+        match level_info(i) {
             Some(l) => level_dict(l),
             None => VarDictionary::new(),
         }
@@ -150,7 +151,7 @@ impl GwCampaignControl {
     #[func]
     fn clamped_level(index: i64) -> VarDictionary {
         let clamped = index.clamp(0, (cc::LEVEL_INFO.len() as i64) - 1) as usize;
-        match cc::level_info(clamped) {
+        match level_info(clamped) {
             Some(l) => level_dict(l),
             None => VarDictionary::new(),
         }

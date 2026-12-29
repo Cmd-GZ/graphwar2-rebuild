@@ -1,8 +1,5 @@
 //! Session harness for development probes and crate-local lifecycle tests.
 
-use super::{
-    GraphwarEventQueue, GraphwarGameClient, GraphwarModuleContainer, GraphwarPlayerConfig,
-};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::net::{SocketAddr, TcpStream};
@@ -16,7 +13,9 @@ use crate::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_effect_manager::EffectType;
 use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
+use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
+use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_recorder::{EventInfo, GraphwarGameRecorder};
 use crate::graphwar_game_state_manager::{
     GraphwarGameResult, GraphwarGameState as GameState, GraphwarGameStateManager,
@@ -27,8 +26,10 @@ use crate::graphwar_local_player_manager::{
     GraphwarLocalPlayerManager, LocalPlayerProfile,
 };
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
+use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_name_manager::GraphwarNameManager;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_rank_manager::GraphwarRankManager;
 use crate::graphwar_replay_player::GraphwarReplayPlayer;
@@ -139,6 +140,20 @@ pub struct LiveEffectSpawn {
     pub pos_y: f64,
     pub effect_type: EffectType,
     pub start_tick: u32,
+}
+
+/// Stable key order for diagnostics. Gameplay uses the position table's own order.
+pub(crate) fn get_all_positions_sorted(manager: &GraphwarPlanePosManager) -> Vec<u32> {
+    let mut ids = manager.get_all_positions();
+    ids.sort_unstable();
+    ids
+}
+
+pub(crate) fn positions_sorted(manager: &GraphwarPlanePosManager) -> Vec<(u32, [f64; 3])> {
+    get_all_positions_sorted(manager)
+        .into_iter()
+        .filter_map(|id| manager.get_position(id).map(|pos| (id, pos.into())))
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -399,7 +414,7 @@ pub(crate) fn entities_snapshot_from(core: &GraphwarGameClient) -> Vec<LiveEntit
     let cm = colors.borrow();
 
     let mut out = Vec::new();
-    for (eid, coords) in pos.borrow().positions_sorted() {
+    for (eid, coords) in positions_sorted(&pos.borrow()) {
         let is_target = tgt.contains(eid);
         let owner = sm.get_soldier_owner(eid);
         if !is_target && owner.is_none() {
@@ -1620,7 +1635,7 @@ impl LiveGameClient {
         let cm = colors.borrow();
 
         let mut out = Vec::new();
-        for (eid, coords) in pos.borrow().positions_sorted() {
+        for (eid, coords) in positions_sorted(&pos.borrow()) {
             let is_target = tgt.contains(eid);
             let owner = sm.get_soldier_owner(eid);
             if !is_target && owner.is_none() {

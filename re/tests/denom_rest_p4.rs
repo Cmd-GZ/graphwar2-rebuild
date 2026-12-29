@@ -18,7 +18,7 @@
 #![allow(dead_code)]
 
 use gw2_rebuild::graphwar_audio_control::{RecordingAudioControl, SoundSlot};
-use gw2_rebuild::graphwar_campaign_control::{get_current_level, save_current_level};
+use gw2_rebuild::_scaffold::campaign_model::{get_current_level, save_current_level};
 use gw2_rebuild::graphwar_function_input::clear as finput_clear;
 use gw2_rebuild::_scaffold::re_meta::graphwar_game_server::{
     PORT_CHANNEL_OFFSET, PORT_CHANNEL_SENTINEL, PORT_FLAG_OFFSET, PORT_VALUE_OFFSET,

@@ -2252,7 +2252,7 @@ impl KernelBus {
     /// 引擎 `_process(delta)` / `GraphwarBackend::process(delta)` 的签名一致。
     ///
     /// 入口属于演示总线。联网客户端通过 `GraphwarGameClient::process` 驱动。
-    pub fn drive_frame(&mut self, delta: f64) -> crate::graphwar_game_client::FrameTicks {
+    pub fn drive_frame(&mut self, delta: f64) -> crate::_scaffold::live_runtime::FrameTicks {
         self.frames += 1;
         super::tick_probe::process(self, delta)
     }
@@ -3310,7 +3310,7 @@ mod kernel_process_class {
     use godot::prelude::*;
 
     use super::{install_kernel_bus, kernel_bus, uninstall_kernel_bus};
-    use crate::graphwar_game_client::FrameTicks;
+    use crate::_scaffold::live_runtime::FrameTicks;
     use crate::graphwar_tick_handler::NANOS_PER_SECOND;
 
     /// 定步循环的验收外壳（**scaffold**，原版没有这个类；见本节标题下的说明）。
@@ -3529,7 +3529,7 @@ mod kernel_process_class {
 #[cfg(test)]
 mod process_host_tests {
     use super::*;
-    use crate::graphwar_game_client::FrameTicks;
+    use crate::_scaffold::live_runtime::FrameTicks;
     use crate::graphwar_tick_handler::NANOS_PER_TICK;
 
     /// 把总线的墙钟摆到"基准 + `ns`"（基准 = `install_kernel_bus` 里重锚的安装时刻）。

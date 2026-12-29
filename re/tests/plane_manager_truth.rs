@@ -3,7 +3,8 @@
 use gw2_rebuild::graphwar_computer_player_manager::ComputerPlayers;
 use gw2_rebuild::graphwar_draw_util::GraphwarDrawUtil;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
-use gw2_rebuild::graphwar_game_client::{live_runtime::LiveGameClient, GraphwarGameClient};
+use gw2_rebuild::_scaffold::live_runtime::LiveGameClient;
+use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_module_container::GraphwarModuleContainer;
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager;

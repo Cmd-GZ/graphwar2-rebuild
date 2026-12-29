@@ -334,19 +334,34 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
 
     def test_static_source_isolation_contracts(self):
         lib_rs = (REPO_ROOT / "src/lib.rs").read_text(encoding="utf-8")
+        probe_gate = '#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]\n'
         self.assertIn(
-            '#[cfg(not(feature = "player-build"))]\n#[doc(hidden)]\n'
+            probe_gate + '#[doc(hidden)]\n'
             '#[path = "../re/scaffold/mod.rs"]\npub mod _scaffold;', lib_rs,
         )
+        self.assertEqual(lib_rs.count("mod _scaffold;"), 1)
         self.assertIn('#[cfg(feature = "video-codecs")]\npub mod graphwar_video_writer;', lib_rs)
         client_rs = (REPO_ROOT / "src" / "graphwar_game_client.rs").read_text(encoding="utf-8")
-        self.assertIn(
-            '#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]\n#[path = "../re/scaffold/live_runtime.rs"]\npub mod live_runtime;',
-            client_rs,
-        )
+        self.assertNotIn("live_runtime", client_rs)
+        self.assertNotIn("FrameTicks", client_rs)
         self.assertNotIn("pub struct LiveGameClient", client_rs)
         self.assertNotIn("pub struct LiveRemoteHost", client_rs)
         mod_rs = (REPO_ROOT / "re" / "scaffold" / "mod.rs").read_text(encoding="utf-8")
+        for name in ("live_runtime", "campaign_control_harness"):
+            self.assertIn(probe_gate + f"pub mod {name};", mod_rs)
+            self.assertEqual(mod_rs.count(f"mod {name};"), 1)
+        campaign = (REPO_ROOT / "src/graphwar_campaign_control.rs").read_text(encoding="utf-8")
+        self.assertIn('#[cfg(not(feature = "player-build"))]\npub mod campaign_model {', mod_rs)
+        for name in ("campaign_save_model", "campaign_level_diagnostics"):
+            self.assertEqual(mod_rs.count(f'include!("{name}.rs");'), 1)
+        for term in ("../re/", "CampaignControlHarness", "CampaignSave", "CampaignProgress"):
+            self.assertNotIn(term, campaign)
+        positions = (REPO_ROOT / "src/graphwar_plane_pos_manager.rs").read_text(encoding="utf-8")
+        self.assertNotIn("positions_sorted", positions)
+        self.assertIn(
+            '#[cfg(all(not(feature = "gdext-bindings"), not(feature = "player-build")))]\n'
+            'pub mod gdext;', mod_rs,
+        )
         for mod_name in (
             "capi",
             "broker_runtime",

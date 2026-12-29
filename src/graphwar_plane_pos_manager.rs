@@ -153,21 +153,6 @@ impl GraphwarPlanePosManager {
         self.data.lock().unwrap().get_all_positions().map(|(&id, _)| id).collect()
     }
 
-    /// Returns all positioned entity IDs sorted in ascending order for deterministic snapshots.
-    pub fn get_all_positions_sorted(&self) -> Vec<u32> {
-        let mut ids = self.get_all_positions();
-        ids.sort_unstable();
-        ids
-    }
-
-    /// Returns `(entity_id, [pos_x, pos_y, radius])` tuples sorted by ascending entity ID.
-    pub fn positions_sorted(&self) -> Vec<(u32, [f64; 3])> {
-        self.get_all_positions_sorted()
-            .into_iter()
-            .filter_map(|id| self.get_position(id).map(|pos| (id, pos.into())))
-            .collect()
-    }
-
     /// Snapshots all entity IDs, re-queries each entry, and enqueues a `PosInfo` event if still present.
     pub fn send_all_info_events(&mut self) {
         for id in self.get_all_positions() {

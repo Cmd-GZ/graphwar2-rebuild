@@ -3,7 +3,7 @@
 use crate::_scaffold::replay_reader_model::load_game;
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_effect_manager::GraphwarEffectManager;
-use crate::graphwar_game_client::live_runtime::LiveGameClient;
+use crate::_scaffold::live_runtime::LiveGameClient;
 use crate::graphwar_game_recorder::EventInfo;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;
 use crate::graphwar_name_manager::GraphwarNameManager;

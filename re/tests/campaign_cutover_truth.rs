@@ -17,11 +17,9 @@ use button_tree::Node as ButtonTreeNode;
 mod campaign;
 use campaign::{join_level_time_display, JoinLevelTimeDisplay, CAMPAIGN_LEVEL_COUNT, LEVEL_INFO};
 #[cfg(not(feature = "player-build"))]
-use campaign as harness;
+use gw2_rebuild::_scaffold::campaign_control_harness as harness;
 #[cfg(feature = "player-build")]
-use campaign::{save_action, GraphwarCampaignControl, SaveAction, CAMPAIGN_SAVE_PATH};
-#[cfg(feature = "player-build")]
-use gw2_rebuild::graphwar_backend;
+use gw2_rebuild::{graphwar_backend, graphwar_campaign_control};
 #[cfg(feature = "player-build")]
 #[path = "../scaffold/campaign_control_harness.rs"]
 pub mod harness;

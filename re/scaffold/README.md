@@ -44,7 +44,9 @@ Windows DLL 还保留若干原版服务端入口。它们以原模块名在此�
 | 离线文件 | 用途 |
 |---|---|
 | `axis_drawer_model.rs`、`obstacle_drawer_model.rs` | 记录线段、纹理和绘制操作 |
-| `campaign_level_diagnostics.rs`、`campaign_save_model.rs` | 离线查询关卡属性、模拟存档 |
+| `campaign_level_diagnostics.rs`、`campaign_save_model.rs` | `campaign_model` 的离线关卡属性和存档辅助 |
+| `campaign_control_harness.rs` | 脚本化文件和节点访问，保留真实控制器的解析与保存判据 |
+| `live_runtime.rs` | 离线会话、受控时钟和按 ID 排序的位置快照 |
 | `graphwar_function_input_model.rs`、`graphwar_function_input_buffer.rs` | 模拟编辑器及其字符缓冲 |
 | `graphwar_nodes_model.rs` | 在无引擎节点上演练递归查找 |
 | `graphwar_setup_control_model.rs`、`play_screen_model.rs` | 记录准备页和对局页的绑定、回调及逐帧状态 |
