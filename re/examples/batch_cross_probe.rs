@@ -21,7 +21,7 @@
 //! none      : 两个都不命中 ⇒ 停点被别的东西改了
 //! ```
 //!
-//! 因为采样步长是**弦长**（`graphwar_path_calculator::calculate` 的 `step` 是斜边，
+//! 因为采样步长是**弦长**（`GraphwarShotCalculator::calculate_function` 的 `step` 是斜边，
 //! 不是 x 间隔），两条不同弹道的采样点几乎不可能**逐位**重合 ⇒ "完全相等"就是
 //! 一个很强的判据，不需要容差去猜。容差只吸收 JSON 打印位数（`EPS = 1e-12`，
 //! 比 1 ulp 大 3 个量级，比相邻采样点间距小 10 个量级）。

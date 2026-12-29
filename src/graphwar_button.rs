@@ -154,10 +154,6 @@ impl IButton for GraphwarButton {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::graphwar_button_model::*;
-
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 include!("../re/scaffold/graphwar_button_diagnostics.rs");
 

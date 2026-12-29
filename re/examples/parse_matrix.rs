@@ -7,10 +7,10 @@
 //! {"i":0,"n":5,"tok":[[3,"0000000000000000"],...],"ev":["4008000000000000",...]}
 //! ```
 //!
-//! * `tok`：我方 `math_function::parse` 的前缀 token 串，`[tag, value_bits]`；
+//! * `tok`：我方 `_scaffold::token::parse` 的前缀 token 串，`[tag, value_bits]`；
 //!   **算子 token 的 `value` 字段不是契约**（真二进制从不初始化它，读出来是堆上残留），
 //!   所以比对时只看 tag；`CONST`（tag 17）才比较 `value` 的位模式。
-//! * `ev`：我方 `math_function::eval` 在 `XY[k]` 上的结果位模式，顺序与 [`XY`] 一致。
+//! * `ev`：我方 `_scaffold::token::eval` 在 `XY[k]` 上的结果位模式，顺序与 [`XY`] 一致。
 //!
 //! 另一半是 unicorn 直调真二进制（解析 `0x4ed670`、求值 `0x4eb9d0`），
 //! 由 `tools/parse_matrix.py --run` 并行跑；两边用**同一条输入行**、**同一组 `(x,y,dy)`**。

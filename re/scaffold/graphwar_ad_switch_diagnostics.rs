@@ -29,7 +29,7 @@ impl GraphwarAdSwitch {
     /// Compare the bound Rust getters with the offline model.
     #[func]
     fn model_matches(&mut self) -> bool {
-        let model = AdSwitch::with_owned(self.owned);
+        let model = crate::_scaffold::graphwar_ad_switch_model::AdSwitch::with_owned(self.owned);
         self.are_ads_enabled() == model.are_ads_enabled()
             && self.get_ad_unit_id() == model.get_ad_unit_id()
     }

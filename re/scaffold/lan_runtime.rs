@@ -11,7 +11,7 @@ use crate::_scaffold::broker_runtime::BrokerDiagnostics;
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
-use crate::graphwar_server_broker_handler::BrokerTickSummary;
+use crate::_scaffold::broker_runtime::BrokerTickSummary;
 
 // A child being spawned can briefly retain a UDP fd until exec. Keep
 // stdout capture and ephemeral binds outside immediate rebind assertions.

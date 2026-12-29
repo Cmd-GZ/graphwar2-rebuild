@@ -15,9 +15,9 @@
 //! [pnc]    in:  cid|tag:bits,tag:bits,...      out: cid|len|tag:bits,tag:bits,...
 //! ```
 //!
-//! * `[parse]` 我方 `math_function::parse` ↔ 真 `MathFunction::new` 之后的前缀 token 流（`0x4ed670`）；
-//! * `[eval]`  我方 `math_function::eval`   ↔ 真求值器 `0x4eb9d0`；
-//! * `[path]`  我方 `graphwar_path_calculator::calculate` ↔ 真采样器 `0x3c2530`；
+//! * `[parse]` 我方 `_scaffold::token::parse` ↔ 真 `MathFunction::new` 之后的前缀 token 流（`0x4ed670`）；
+//! * `[eval]`  我方 `_scaffold::token::eval`   ↔ 真求值器 `0x4eb9d0`；
+//! * `[path]`  我方 `_scaffold::sampler::calculate` ↔ 真采样器 `0x3c2530`；
 //! * `[pnc]`   我方 `polish_notation_converter::PolishNotationConverter::to_polish_notation`
 //!             ↔ 真 `PolishNotationConverter::reorder_recursive`（`0x4f5450`，439 个观测级函数之一）。
 //!

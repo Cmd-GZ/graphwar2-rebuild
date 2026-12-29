@@ -203,7 +203,7 @@ pub fn parse_mode(mode: &str) -> Option<Mode> {
 /// 一处有意保留的差异：Normal 模式的 `undefined_at_start` 来自"修正常数不是有限数"；
 /// ODE 没有修正常数，所以**不会**报这个码。导数在起点无定义（`sqrt(x)` 在 `x=−1`）
 /// 会让 RK4 的 `k1` 变 NaN ⇒ 整段不收敛 ⇒ 退化成 `no_points`（采样器的既有语义，
-/// 与 `graphwar_shot_calculator::shot_points(..., Mode::Ode, false)` 完全一样）。
+/// 与 `_scaffold::sampler::shot_points(..., Mode::Ode, false)` 完全一样）。
 pub fn calculate_path_ode(expr: &str, x0: f64, y0: f64, direction: f64) -> PathOutcome {
     if !x0.is_finite() || !y0.is_finite() {
         return PathOutcome::err(E_START_FINITE);
@@ -292,14 +292,14 @@ pub fn result_pairs(out: &PathOutcome) -> Vec<(&'static str, ApiValue)> {
 }
 
 // ---------------------------------------------------------------------------
-// 2b. `hit_test`（`docs/120`）：把 `graphwar_shot_calculator::settle::resolve_points` 的规则抬到 GDScript
+// 2b. `hit_test`（`docs/120`）：把 `_scaffold::shot_settle::resolve_points` 的规则抬到 GDScript
 // ---------------------------------------------------------------------------
 //
 // 这是 `docs/116` §8.2 留的坑。要点只有两条，其余全是搬运：
 //
 // * **规则本体唯一**：本函数先按 `docs/30` 把障碍光栅化进掩膜、把士兵变成
 //   `crate::_scaffold::shot_settle::Target`，然后调用 [`crate::_scaffold::shot_settle::resolve_points`] ——
-//   与 `graphwar_shot_calculator::settle::resolve`（以及 `tests/live_hits.rs` 里那 12 条真对局回放）
+//   与 `_scaffold::shot_settle::resolve`（以及 `tests/live_hits.rs` 里那 12 条真对局回放）
 //   走的是**同一个函数**，没有第二份判定；
 // * **坐标只换一次**：进参 `points`/`obstacles`/`soldiers` 全是**棋盘坐标**，
 //   掩膜是**像素**空间；换算在 `plane::is_occupied` / `plane::rasterize` 内部完成
@@ -1873,7 +1873,7 @@ pub unsafe fn register_level_obstacles_method(get: GetProc, library: *mut c_void
 ///
 /// | 类 | 条数 | 断言在证明什么 | 能不能当修复依据 |
 /// |---|---|---|---|
-/// | `parity`（我方 A vs 我方 B） | 6 | `api::calculate_path` 与 `graphwar_shot_calculator::shot_points`
+/// | `parity`（我方 A vs 我方 B） | 6 | `api::calculate_path` 与 `_scaffold::sampler::shot_points`
 ///   一致（`matches_shot_points_pipeline`）、`normal_mode_is_bit_identical_to_calculate_path`、
 ///   `ode_matches_shot_points_without_correction`、`direction_mapping_matches_the_client`、
 ///   `obstacle_mask_uses_the_same_board_to_pixel_mapping`、`hit_test_does_not_treat_board_coordinates_as_pixels` | **不能**（两条都是我们自己的实现） |
@@ -1900,7 +1900,7 @@ mod tests {
         (a - b).abs() <= eps
     }
 
-    /// 若 `calculate_path` 与已验证的 `graphwar_shot_calculator::shot_points` 不一致，说明这里偷偷
+    /// 若 `calculate_path` 与已验证的 `_scaffold::sampler::shot_points` 不一致，说明这里偷偷
     /// 重新实现了采样器 —— 这条测试就是防它的。
     #[test]
     fn matches_shot_points_pipeline() {
@@ -2267,7 +2267,7 @@ mod tests {
 //   4. **坐标换算**：入参是棋盘坐标、掩膜是像素坐标。写错会让命中整体偏 500/300。
 //
 // 外加一条"没有第二份实现"的等价性测试：把 `tests/live_hits.rs` 里那局真对局的
-// 障碍/士兵/函数原样搬过来，比较 `hit_test` 与 `graphwar_shot_calculator::settle::resolve` 的致死集合。
+// 障碍/士兵/函数原样搬过来，比较 `hit_test` 与 `_scaffold::shot_settle::resolve` 的致死集合。
 
 #[cfg(test)]
 mod hit_tests {
@@ -2508,11 +2508,11 @@ mod hit_tests {
         assert_eq!(t, vec![(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)]);
     }
 
-    // ---- 6. 没有第二份实现：与 graphwar_shot_calculator::settle::resolve 逐项一致 ----
+    // ---- 6. 没有第二份实现：与 _scaffold::shot_settle::resolve 逐项一致 ----
 
     /// 真对局的三发（障碍/士兵/函数都来自 `tests/live_hits.rs` 的抓包）。
     ///
-    /// `hit_test` 与 `graphwar_shot_calculator::settle::resolve` 必须给出**同一个致死集合与同一个停止点**；
+    /// `hit_test` 与 `_scaffold::shot_settle::resolve` 必须给出**同一个致死集合与同一个停止点**；
     /// 只要有人偷偷在 _scaffold/api.rs 里重写一套判定，这条就会红。
     #[test]
     fn agrees_with_settle_resolve_on_captured_shots() {
@@ -2574,7 +2574,7 @@ mod hit_tests {
             let mut b = theirs.killed.clone();
             a.sort_unstable();
             b.sort_unstable();
-            assert_eq!(a, b, "{text}: 致死集合与 graphwar_shot_calculator::settle::resolve 不一致");
+            assert_eq!(a, b, "{text}: 致死集合与 _scaffold::shot_settle::resolve 不一致");
             assert_eq!(ours.blocked, theirs.blocked, "{text}: blocked 不一致");
             assert_eq!(ours.stop, theirs.stop, "{text}: 停止点不一致");
         }

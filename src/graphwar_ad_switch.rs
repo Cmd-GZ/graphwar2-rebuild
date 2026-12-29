@@ -106,10 +106,6 @@ mod d1_tests {
     include!("../re/scaffold/unit_tests/graphwar_ad_switch__d1_tests.rs");
 }
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::graphwar_ad_switch_model::AdSwitch;
-
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_ad_switch__tests.rs"]
 mod tests;

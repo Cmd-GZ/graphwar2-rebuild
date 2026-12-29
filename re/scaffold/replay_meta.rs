@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use crate::graphwar_replay_player::{gunzip, is_gzip};
+use crate::_scaffold::replay::{gunzip, is_gzip};
 
 /// 研究工具预览扫描的明文字节上限。遇到未结束的 UTF-8 字符时回退到字符起点。
 pub const HEAD_CAP: usize = 64 * 1024;

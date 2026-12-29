@@ -254,7 +254,7 @@ impl Origin {
 #[derive(Debug, Clone)]
 pub struct Candidate {
     pub tokens: Vec<Token>,
-    /// `math_function::to_text` 的产物（`0x4ec160`，`docs/119` 逐字符对拍 1032/1032）。
+    /// `_scaffold::token::to_text` 的产物（`0x4ec160`，`docs/119` 逐字符对拍 1032/1032）。
     pub text: String,
     pub score: Score,
     /// 精评失败换新或旧算法最后简化时，保留得分对应的原始表达式。

@@ -103,7 +103,7 @@ fn parse_global_server_address(text: &str) -> Result<SocketAddr, String> {
 }
 
 #[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::broker_runtime::BrokerTickSummary;
+use crate::_scaffold::broker_runtime::BrokerTickSummary;
 #[cfg(feature = "player-build")]
 type BrokerTickSummary = ();
 

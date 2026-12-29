@@ -230,7 +230,7 @@ pub fn resolve_points_interleaved(
 ///
 /// 为什么必须是两串：真值发出去的 `corrected_function` 是 `原文 + ")"×缺 + " ± c.ddd"`，
 /// **只补不删**；而采样器吃的那一串必须把**没有配对**的 `)` 去掉 —— 我方
-/// `math_function::parse` 遇到它会在原地截断，把追加的修正常数一起丢掉。
+/// `_scaffold::token::parse` 遇到它会在原地截断，把追加的修正常数一起丢掉。
 #[derive(Debug, Clone, PartialEq)]
 pub struct CorrectedText {
     /// 报文里发出去的那一串（`FunctionInfo.corrected_function`）。

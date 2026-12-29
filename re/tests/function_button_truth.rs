@@ -8,7 +8,7 @@ use gw2_rebuild::_scaffold::button_scene::{
 use gw2_rebuild::_scaffold::function_probe::{button_requests, ButtonRequest};
 use gw2_rebuild::graphwar_backend::GraphwarBackend;
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
-use gw2_rebuild::graphwar_button::{ButtonState, Stamp};
+use gw2_rebuild::_scaffold::graphwar_button_model::{ButtonState, Stamp};
 use gw2_rebuild::graphwar_function_input as input;
 use serde_json::{json, Value};
 use std::cell::RefCell;

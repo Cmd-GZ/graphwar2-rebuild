@@ -20,7 +20,7 @@
 //! | `pos_x` | 同批 `EffectInfo(ExplosionEffect).pos_x` |
 //!
 //! ⇒ 复算 = `eval(parse(corrected_function), flip ? -pos_x : pos_x)`，与
-//! `graphwar_shot_calculator::settle::explosion_point` **同一条式子**（`docs/06-verification.md` (6-28/6-30)），
+//! `_scaffold::shot_settle::explosion_point` **同一条式子**（`docs/06-verification.md` (6-28/6-30)），
 //! 所以"我方实现对不对"与这条判据**无关**：它只问回放自身是否闭合。
 //!
 //! `Normal` 模式 `y` 是 `x` 的函数，上面这条直接成立。

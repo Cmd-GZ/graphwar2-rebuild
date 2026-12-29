@@ -245,7 +245,7 @@ pub const OFF_ANIMATION_TAG: u32 = 0x18;
 pub const OFF_PRESS_STAMP: u32 = 0x60;
 pub const OFF_HOLD_DURATION: u32 = 0x50;
 
-impl crate::graphwar_button::ButtonState {
+impl crate::_scaffold::graphwar_button_model::ButtonState {
     pub fn ready_plan() -> (&'static [SignalLink], &'static str) {
         (SIGNAL_LINKS, crate::graphwar_button::NODE_ANIMATION_RECT)
     }

@@ -71,7 +71,7 @@ fn hole_point(text: &str, x0: f64, y0: f64, flip: bool, stop: (f64, f64), mode: 
 /// 真游戏发的是 `to_text(parse(function)) + 后缀`，而它的 `to_text` **原样保留**
 /// 输入文本（740 条 Normal 里 736 条是 `function + 后缀` 的字面拼接），唯一的差别
 /// 是**没闭合的括号会被补齐**（11 条，例 `5/155sin(4exp(4*6cos(` →
-/// `5/155sin(4exp(4*6cos()))`）。本项目的 `math_function::to_text` 会重新加括号
+/// `5/155sin(4exp(4*6cos()))`）。本项目的 `_scaffold::token::to_text` 会重新加括号
 /// （`to_text(parse("(40)*(1/(...))")) != "(40)*(1/(...))"`），所以不能直接用它。
 ///
 /// ⚠️ **本函数已不在任何产出/坐标路径上**（`docs/06-verification.md` (6-30.2)）：补括号那条规则现在只有
@@ -99,7 +99,7 @@ pub fn unbalanced_brackets(text: &str) -> usize {
 /// 文本在 `end_x` 处求一遍"，不是采样器的最后一个采样点。
 ///
 /// 为什么 `±x`：`flip` 时采样器内部用 `-x`，点序列里的 x 是取反回来的
-/// （`graphwar_path_calculator::calculate` 的 `px = if flip { -mid } else { mid }`），所以回代也要取反。
+/// （`GraphwarShotCalculator::calculate_function` 的 `if flip { -mid } else { mid }`），所以回代也要取反。
 ///
 /// DiffEq（`Mode::Ode`）不走这条：那时 y 不是一个纯函数值，回代无意义，
 /// 实测停点自己就是逐位相同的（376/550）。
@@ -312,7 +312,7 @@ impl ConvPredictor {
         //
         // **每一步都是内核同一入口**（`docs/06-verification.md` (6-30)）：
         //   * 采样串   `sampling_text` → `game::sampling_function_text`
-        //   * 点序列   `graphwar_shot_calculator::shot_points(…, apply_correction=false)`
+        //   * 点序列   `_scaffold::sampler::shot_points(…, apply_correction=false)`
         //     （与 `game::fire_functions` 同一个调用、同一个 `SERVER_STEP`）
         //   * 停点/致死 [`resolve_points_owned`] —— **射手由内核按 id 排除**，
         //     调用方不再预筛（旧实现多一条 `1e-12` 位置排除，二进制没有这条）

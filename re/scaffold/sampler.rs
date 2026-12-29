@@ -1,4 +1,4 @@
-//! Compatibility for offline callers of graphwar_path_calculator::calculate.
+//! Token-based sampling helpers for offline callers.
 //! The game calls GraphwarShotCalculator directly with its FunctionMode.
 
 use crate::graphwar_mode_manager::FunctionMode;

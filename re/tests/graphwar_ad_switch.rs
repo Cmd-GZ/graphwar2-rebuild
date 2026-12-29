@@ -6,6 +6,8 @@
 //! 引自 `docs/19-android.md` 的地址是 **Android arm64**，下文标明。
 
 use gw2_rebuild::graphwar_ad_switch as ads;
+#[cfg(not(feature = "player-build"))]
+use gw2_rebuild::_scaffold::graphwar_ad_switch_model::AdSwitch;
 
 /// 2.0.60 的桌面构建直接返回 false。Android 才将字段取反。
 #[test]
@@ -19,12 +21,12 @@ fn unowned_on_the_three_desktop_targets_still_returns_false() {
 
     #[cfg(not(feature = "player-build"))]
     {
-        let s = ads::AdSwitch::new();
+        let s = AdSwitch::new();
         assert_eq!(s.owned(), true);
         assert_eq!(s.are_ads_enabled(), false, "首次启动：广告关闭");
-        assert_eq!(ads::AdSwitch::default(), s);
+        assert_eq!(AdSwitch::default(), s);
         assert_eq!(
-            ads::AdSwitch::with_owned(false).are_ads_enabled(),
+            AdSwitch::with_owned(false).are_ads_enabled(),
             ads::ads_enabled_from_owned(false)
         );
     }
@@ -72,7 +74,7 @@ fn ad_unit_id_is_38_bytes_and_points_at_the_test_unit() {
     } else {
         ads::AD_UNIT_ID
     };
-    assert_eq!(ads::AdSwitch::new().get_ad_unit_id(), unit_id);
+    assert_eq!(AdSwitch::new().get_ad_unit_id(), unit_id);
     // 引用这条字面量的两条指令就是 get_ad_unit_id 的两个 trampoline
     assert_eq!(ads_meta::AD_UNIT_ID_REFS, [0x42e500, 0x42e920]);
     assert_eq!(
@@ -144,7 +146,7 @@ fn owned_is_written_only_by_the_root_node() {
     assert_eq!(ads_meta::OWNED_WRITERS[1].1, false);
 
     // 两个回调的效果与 AdSwitch 的方法一致
-    let mut s = ads::AdSwitch::new();
+    let mut s = AdSwitch::new();
     s.purchase_denied();
     assert!(!s.owned());
     assert_eq!(s.are_ads_enabled(), ads::ads_enabled_from_owned(false));
@@ -209,7 +211,7 @@ fn getter_matches_original_dispatches() {
             assert_eq!(ads::ads_enabled_from_owned(owned), enabled);
             #[cfg(not(feature = "player-build"))]
             {
-                let switch = ads::AdSwitch::with_owned(owned);
+                let switch = AdSwitch::with_owned(owned);
                 assert_eq!(switch.are_ads_enabled(), enabled);
                 assert_eq!(switch.get_ad_unit_id(), literal);
             }

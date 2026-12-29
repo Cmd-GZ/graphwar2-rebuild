@@ -79,7 +79,7 @@ def pos_is_start(s):
     """回放的 `pos` 是不是**炮口点**（`pts[0]`）—— 数组退化到只剩起点时 `pos == (x0, y0)`。
 
     声明的那个 `y` 是**士兵站位**的 `y0`，不是任何一次采样求值的结果（`pts[0]` 是
-    `(x0, y0)` 直接写进去的，见 `graphwar_path_calculator::calculate` 第一行），
+    `(x0, y0)` 直接写进去的，见 `GraphwarShotCalculator::calculate_function` 首次写入点列的位置），
     所以这一档**不构成对 y 的判据**，必须落到「其它」。
     """
     if isinstance(s["pos_x"], str) or isinstance(s["pos_y"], str):
@@ -158,7 +158,7 @@ def main(argv):
         c, _ = BEA.classify(r)
         buckets[c].append((r["file"], r["batch"]))
     resid = [k for b in RESIDUAL_BUCKETS for k in buckets[b]]
-    print(f"\n== 残差集合 ==")
+    print("\n== 残差集合 ==")
     print(f"内容命中 {len(brows)-len(fails)} / {len(brows)}；失败 {len(fails)}；"
           f"Y+E1+X = {len(buckets['Y'])}+{len(buckets['E1'])}+{len(buckets['X'])} = {len(resid)}")
     other_buckets = {c: len(v) for c, v in buckets.items() if c not in RESIDUAL_BUCKETS}
@@ -196,12 +196,12 @@ def main(argv):
     print(f"  加做**全量**正对照（全部 {len(ok_batches)} 个内容命中的批）：{nfull} 发 → "
           f"命中 {full['命中']} / 不自洽 {full['不自洽']} / 其它 {full['其它']}"
           f"（命中率 {pct(full['命中'], nfull)}）")
-    print(f"  ⚠️ 「其它」在这 647 批里是 `pos_is_start`（数组退化到只剩炮口点，`pos=(x0,y0)`）")
+    print("  ⚠️ 「其它」在这 647 批里是 `pos_is_start`（数组退化到只剩炮口点，`pos=(x0,y0)`）")
     print(f"  另：DiffEq 批里**内容命中 {sum(1 for r in brows if r['mode']=='DiffEq' and r['content_ok'])}"
           f" / {sum(1 for r in brows if r['mode']=='DiffEq')}** —— 这是整条 Ode 链（含 RK4）逐位对的底数")
 
     # ---- 3. 407 的两条轴 ----
-    print(f"\n== 407 批：Normal / DiffEq × 命中 / 不自洽 / 其它 ==")
+    print("\n== 407 批：Normal / DiffEq × 命中 / 不自洽 / 其它 ==")
     tbl = collections.defaultdict(collections.Counter)
     shot_tbl = collections.defaultdict(collections.Counter)
     detail = []
@@ -223,7 +223,7 @@ def main(argv):
         tot.update(c)
         print(f"{mode:<8}{c['命中']:>8}{c['不自洽']:>10}{c['其它']:>8}{n:>8}")
     print(f"{'合计':<8}{tot['命中']:>8}{tot['不自洽']:>10}{tot['其它']:>8}{sum(tot.values()):>8}")
-    print(f"\n同一口径按**发**：")
+    print("\n同一口径按**发**：")
     print(f"{'轴':<8}{'命中':>8}{'不自洽':>10}{'其它':>8}{'合计':>8}")
     for mode in ("Normal", "DiffEq"):
         c = shot_tbl[mode]
@@ -231,7 +231,7 @@ def main(argv):
     assert sum(tot.values()) == 407, f"两条轴加起来 {sum(tot.values())} != 407"
 
     # 轴 × 桶 交叉
-    print(f"\n== 407 批：轴 × 归因桶 ==")
+    print("\n== 407 批：轴 × 归因桶 ==")
     cross = collections.defaultdict(collections.Counter)
     for k, mode, c, v, ss in detail:
         cross[mode][c] += 1
@@ -240,7 +240,7 @@ def main(argv):
               + f"  合计={sum(cross[mode].values())}")
 
     # ---- 4. 纯回放内部判据 + 机制候选 ----
-    print(f"\n== 交叉证据（全部只由回放报文决定，与我方实现无关）==")
+    print("\n== 交叉证据（全部只由回放报文决定，与我方实现无关）==")
     print(f"{'桶':<5}{'批':>6}{'发':>6}{'pos_x==end_x':>14}{'pos_y==f(end_x)':>18}"
           f"{'pos_y==f+全精度c':>18}")
     for c in RESIDUAL_BUCKETS:
@@ -267,7 +267,7 @@ def main(argv):
           f"{sum(1 for s in ode_resid if s['ode_endx_hit'])}/{len(ode_resid)}")
 
     # ---- 4b. 两条内部矛盾轴的并集 ----
-    print(f"\n== 两条「回放自己跟自己打架」的轴，以及它们的并集 ==")
+    print("\n== 两条「回放自己跟自己打架」的轴，以及它们的并集 ==")
     print("  轴 A = 用回放自己的 `(corrected_function, pos_x)` 复算 ≠ 回放 `pos_y`（逐位）")
     print("  轴 B = 回放自己的 `pos_x` ≠ 它自己的 `end_x`（按 §27/§43 两者都是 `pts[len-1].x`）")
     axisA, axisB = set(), set()
@@ -356,7 +356,7 @@ def run_oracle(shots, resid, ok_batches, by_batch, n):
     import eval_oracle as EO  # 复用既有对拍台，不重写
 
     Gw = EO.load_oracle()
-    print(f"\n== 真二进制求值器复算（unicorn 直调 `0x4ed670`+`0x4eb9d0`）==")
+    print("\n== 真二进制求值器复算（unicorn 直调 `0x4ed670`+`0x4eb9d0`）==")
     print(f"  oracle: {EO.ENV_SO}")
 
     resid_set = set(resid)

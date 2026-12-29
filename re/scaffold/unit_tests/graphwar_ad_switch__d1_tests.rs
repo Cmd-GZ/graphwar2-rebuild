@@ -1,5 +1,5 @@
     use super::*;
-    use crate::graphwar_ad_switch::AdSwitch;
+    use crate::_scaffold::graphwar_ad_switch_model::AdSwitch;
 
     /// 默认值：首次启动 `owned = true` ⇒ **不显示广告**。
     #[test]

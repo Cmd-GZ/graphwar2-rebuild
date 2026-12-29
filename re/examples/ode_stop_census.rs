@@ -1,7 +1,7 @@
 //! `Ode` 局**停止判据**普查（`dispatch/29` 的验收 ①）：逐**发**对比"球走多远、为什么停"。
 //!
 //! 这个工具不判对错，只把两侧的数摆出来：
-//! * 我方采样器的**停点**（`graphwar_path_calculator::calculate` 的最后一个点）；
+//! * 我方采样器的**停点**（`_scaffold::sampler::calculate` 的最后一个点）；
 //! * 回放报出的**停点**（`FunctionPoints.end_x` / `EffectInfo(Explosion).pos_x`）；
 //! * 回放停点落在我方点列的第几个（`obs_idx_in_ours`）；
 //! * 我方点列里**第一个落进某个障碍圆内的点**（三种判据：`d<r` / `d<=r` / `d<r+0.5`）
@@ -130,7 +130,7 @@ fn main() {
                     _ => {}
                 }
             }
-            // 光栅化掩膜（与 `graphwar_shot_calculator::simulate` 同一套积木）
+            // 光栅化掩膜（与 `_scaffold::plane::simulate` 同一套积木）
             let mut mask = empty_mask();
             for &(ox, oy, r) in &obstacles {
                 rasterize(&mut mask, ox, oy, r, 0x00);

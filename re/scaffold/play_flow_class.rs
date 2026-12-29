@@ -2332,7 +2332,7 @@ impl GwShotFlow {
             }
             let shooter = dict_int(&sh, "shooter", -1);
             let owner = if shooter >= 0 { Some(shooter) } else { None };
-            // ↓ 判定本体：与 `graphwar_shot_calculator::settle::resolve`（以及内核
+            // ↓ 判定本体：与 `_scaffold::shot_settle::resolve`（以及内核
             //   `hit_test`）**同一个函数**，这里没有第二份实现。
             let out = resolve_points_owned(&mask, &targets, &points, owner);
             judged += 1;

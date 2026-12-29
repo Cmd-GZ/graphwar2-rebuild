@@ -14,7 +14,8 @@ use gw2_rebuild::_scaffold::re_meta::graphwar_button::{
     OFF_LONG_PRESS_TEXT, OFF_PRESS_STAMP, OFF_SUBSCRIBERS, ORIG_FUNCS, PROPERTIES, SIGNAL_LINKS,
     SRC_ANCHORS, TRAIT_IMPLS,
 };
-use gw2_rebuild::graphwar_button::*;
+use gw2_rebuild::_scaffold::graphwar_button_model::*;
+use gw2_rebuild::graphwar_button::{LONG_PRESS_HOLD_NANOS, NODE_ANIMATION_RECT};
 
 /// 6 个方法、6 个互不相同的地址、大小单调可核。
 #[test]
@@ -183,7 +184,7 @@ fn sentinel_and_hold_constants() {
     // 500 ms 与长按动画的时长是同一个数（两处独立量到）。
     assert_eq!(
         f64::from(LONG_PRESS_HOLD_NANOS) / f64::from(NANOS_PER_SEC),
-        gw2_rebuild::graphwar_long_press_animation::SPIN_DURATION_SECS
+        gw2_rebuild::_scaffold::graphwar_long_press_animation_model::SPIN_DURATION_SECS
     );
 }
 

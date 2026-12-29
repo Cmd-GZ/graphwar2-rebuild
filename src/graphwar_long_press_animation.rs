@@ -109,10 +109,6 @@ const _: () = {
     assert!(size_of::<A>() == 0x28 + extra);
 };
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::graphwar_long_press_animation_model::{Color, *};
-
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 include!("../re/scaffold/graphwar_long_press_animation_diagnostics.rs");
 

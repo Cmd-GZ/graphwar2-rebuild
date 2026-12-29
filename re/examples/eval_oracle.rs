@@ -11,7 +11,7 @@
 //! |---|---|
 //! | `fn` / `tokens` | 回放里的 `corrected_function` 文本 + 我方解析出的前缀 token（`[tag, bits]`） |
 //! | `x_bits` | 回代用的 x（`flip` 时取 `-end_x`），对应 `evaluate_recursive` 的 `xmm0` |
-//! | `ours_bits` | 我方 `math_function::eval` 的结果 |
+//! | `ours_bits` | 我方 `_scaffold::token::eval` 的结果 |
 //! | `obs_y_bits` | 回放 `ExplosionEffect.pos_y`（真机值） |
 //!
 //! 口径与 `examples/posy_probe.rs` 的 `c_obs_h1` 完全一致（同一配对规则、同一个 x），

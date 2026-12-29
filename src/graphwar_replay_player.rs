@@ -1,9 +1,5 @@
 //! Replay recorded server events on a game client and navigate checkpoints.
 
-#[cfg(not(feature = "player-build"))]
-#[doc(hidden)]
-pub use crate::_scaffold::replay::*;
-
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_game_recorder::EventInfo;
 use crate::graphwar_game_state_manager::GraphwarGameStateManager;

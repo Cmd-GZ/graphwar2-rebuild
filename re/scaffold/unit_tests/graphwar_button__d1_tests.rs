@@ -1,4 +1,5 @@
-    use crate::graphwar_button::{self, ButtonState, Stamp};
+    use crate::graphwar_button;
+    use crate::_scaffold::graphwar_button_model::{ButtonState, Stamp, NANOS_PER_SEC};
     use crate::_scaffold::api::join_text;
     use crate::_scaffold::re_meta::graphwar_button::SIGNAL_LINKS;
 
@@ -31,7 +32,7 @@
     fn initial_state_matches_the_original_init() {
         let state = ButtonState::new();
         assert_eq!(state.press, Stamp::NONE);
-        assert_eq!(state.press.nanos, graphwar_button::NANOS_PER_SEC);
+        assert_eq!(state.press.nanos, NANOS_PER_SEC);
         assert_eq!(state.hold.nanos, graphwar_button::LONG_PRESS_HOLD_NANOS);
         assert!(!state.animation_linked);
         assert_eq!(state.subscribers, 0);

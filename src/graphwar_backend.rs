@@ -5,8 +5,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-#[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::lan_runtime::BackendNetworkTickSummary;
 use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_game_client::{GraphwarGameClient, CMD_FIRE, CMD_START_GAME};
 use crate::graphwar_game_server::GraphwarGameServer;

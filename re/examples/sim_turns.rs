@@ -4,7 +4,7 @@
 //! 并把「每发弹道第一次进入每个士兵半径的位置（采样下标 + 沿弧长）」吐出来，
 //! 交由 Python 侧按不同假设（逐颗串行 / 全部并行 / 按飞行时间）做对照。
 //!
-//! 物理全部复用已验证的 `graphwar_path_calculator::calculate` / `plane::rasterize` / `graphwar_shot_calculator::correction`。
+//! 物理全部复用已验证的 `_scaffold::sampler::calculate` / `plane::rasterize` / `_scaffold::sampler::correction`。
 //!
 //! 用法: `cargo run --release --example sim_turns -- <state.txt>`
 //!
@@ -471,7 +471,7 @@ fn geometry(path: &str) {
                 break;
             }
         }
-        // 逐点命中（与 graphwar_shot_calculator::settle::resolve 一致：只在采样点上判）
+        // 逐点命中（与 _scaffold::shot_settle::resolve 一致：只在采样点上判）
         let mut hits: Vec<(i64, usize, f64, f64)> = Vec::new(); // (tid, first_i, arclen, mindist)
         for (i, &(px, py)) in pts.iter().enumerate() {
             if i > stopi {

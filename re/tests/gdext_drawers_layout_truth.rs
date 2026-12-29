@@ -78,7 +78,7 @@ fn non_gdext_drawer_core_and_data_layouts() {
     #[cfg(not(feature = "player-build"))]
     {
         use gw2_rebuild::effect_drawer::runtime::EffectRuntime;
-        use gw2_rebuild::graphwar_ad_switch::AdSwitch;
+        use gw2_rebuild::_scaffold::graphwar_ad_switch_model::AdSwitch;
         assert_eq!(size_of::<AdSwitch>(), 1);
         assert_eq!(size_of::<EffectRuntime>(), 64);
         assert_eq!(

@@ -63,7 +63,7 @@
 
 use std::path::Path;
 
-use crate::graphwar_replay_player::{Replay, ReplayError, ReplayPlayer, TICKS_PER_SECOND};
+use crate::_scaffold::replay::{Replay, ReplayError, ReplayPlayer, TICKS_PER_SECOND};
 
 /// 定步周期（纳秒）—— **不在这里定义**（T72 归一）：真值是
 /// [`crate::graphwar_tick_handler::NANOS_PER_TICK`]（`0xfe502a` = 16 666 666，

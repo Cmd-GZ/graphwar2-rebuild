@@ -3,10 +3,10 @@
 //! 这条链是：
 //!
 //! ```text
-//! c（f64，全精度）            ← graphwar_shot_calculator::correction（真值 0x3c5f70 体内）
-//!   ↓ format "{:.3}"          ← graphwar_shot_calculator::correction_text（" + 1.197"）
+//! c（f64，全精度）            ← _scaffold::sampler::correction（真值 0x3c5f70 体内）
+//!   ↓ format "{:.3}"          ← _scaffold::sampler::correction_text（" + 1.197"）
 //! 文本（3 位小数）            ← + 原文 = corrected_function（真值 0x3b79a8/x86 0x3c5f70 的 sret）
-//!   ↓ parse（真值 0x4ed670）  ← math_function::parse
+//!   ↓ parse（真值 0x4ed670）  ← _scaffold::token::parse
 //! token 列表                  ← 采样器 0x3c2530 的入参（§26 运行时 4/4 逐字节）
 //!   ↓ eval（真值 0x4eb9d0）
 //! 采样/回代的 f64

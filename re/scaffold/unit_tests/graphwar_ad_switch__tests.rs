@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::graphwar_ad_switch_model::AdSwitch;
     use crate::_scaffold::re_meta::graphwar_ad_switch::{
         export, function_at, ghidra, AD_UNIT_ID_LEN, AD_UNIT_ID_LITERAL, AD_VIEW_CHAIN,
         ANCHOR_LINES, CLASS_LEN, CLASS_LITERAL, EXPORTS, FUNCTIONS, MODULE_HAS_NO_OWNED_WRITER,

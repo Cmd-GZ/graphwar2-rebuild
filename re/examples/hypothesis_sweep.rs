@@ -259,7 +259,7 @@ struct Sampled {
     first_oob: Option<(f64, f64)>,
 }
 
-/// `graphwar_path_calculator::calculate` 的复刻（同一份算术、同一份早退），
+/// `GraphwarShotCalculator::calculate_function` 的复刻（同一份算术、同一份早退），
 /// 唯一的新增是 `term` 开关与把"被丢掉的那一步"交出来。
 ///
 /// 锚点（对不上就说明复刻漂了）：

@@ -6,7 +6,7 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
 
 #[cfg(not(feature = "player-build"))]
-pub use crate::_scaffold::lan_runtime::LanTickSummary;
+use crate::_scaffold::lan_runtime::LanTickSummary;
 #[cfg(feature = "player-build")]
 type LanTickSummary = ();
 use crate::graphwar_game_info::GameInfo;

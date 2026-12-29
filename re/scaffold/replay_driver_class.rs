@@ -9,7 +9,7 @@
 //! | 方法 | 落到的纯逻辑 | 档位 |
 //! |---|---|---|
 //! | `load()` / `advance_dt()` / `advance_ticks()` | [`ReplayDriver`] 的定步累加器 + 泵 | 节奏 **观测**（`docs/06-verification.md` (6-44)）；界面时序 **我方自定** |
-//! | `canonical()` / `actors()` / `snapshot()` | [`crate::graphwar_replay_player::ReplayState`]（原版模块） | 局面规则 **推断**（`docs/133` §3/§5 三端对拍） |
+//! | `canonical()` / `actors()` / `snapshot()` | [`crate::_scaffold::replay::ReplayState`]（离线模型） | 局面规则 **推断**（`docs/133` §3/§5 三端对拍） |
 //! | `batches()` | [`crate::_scaffold::replaydiff::split_batches`] | **观测**（401 份冻结语料，`docs/136`） |
 //!
 //! # 与旧 `.gd` 的接口对应（播放屏的调用点几乎不用改）
@@ -33,7 +33,7 @@
 use godot::classes::RefCounted;
 use godot::prelude::*;
 
-use crate::graphwar_replay_player::ReplayError;
+use crate::_scaffold::replay::ReplayError;
 
 use super::replay_driver::{PumpReport, ReplayDriver};
 

@@ -1,6 +1,6 @@
 //! Compare the list preview with a full scan of each replay in the selected corpus.
 use gw2_rebuild::_scaffold::replay_meta::{parse_with_cap, HEAD_CAP};
-use gw2_rebuild::graphwar_replay_player::{gunzip, is_gzip};
+use gw2_rebuild::_scaffold::replay::{gunzip, is_gzip};
 use std::path::PathBuf;
 
 #[test]

@@ -12,8 +12,8 @@
 //!
 //! * **人类玩家局**（测试 1）：客户端**说了算** —— 服务端把 `FunctionUpdateRequest`
 //!   里那条函数原样用去开火。所以这条测试的客户端会**真的瞄准**：从报文里读局面
-//!   （`PosInfo`/`SoldierInfo`/`TeamInfo`/`AddObstacle`），用**与服务端同一个判定函数**
-//!   （`graphwar_shot_calculator::settle::resolve` + `SERVER_STEP` + 同一份掩膜）预演候选弹道，挑一条"不被墙挡
+//!   （`PosInfo`/`SoldierInfo`/`TeamInfo`/`AddObstacle`），用离线判定函数
+//!   （`_scaffold::shot_settle::resolve` + `SERVER_STEP` + 同一份掩膜）预演候选弹道，挑一条"不被墙挡
 //!   又真能打中"的发出去 → 见下面的 `Board` / `aim()`。
 //! * **电脑玩家局**（测试 2、3）：客户端**改不动** —— `Match::fire` 对电脑玩家一律用
 //!   `ai_function_text()`（`docs/127` §5），客户端交的 `"0.00"` 不生效。所以这两条
@@ -108,7 +108,7 @@ fn read_batch(sock: &mut TcpStream) -> Vec<String> {
 //
 //   ① 从报文里读出局面（`PosInfo` 坐标、`SoldierInfo` 归属、`TeamInfo` 队伍、
 //      `AddObstacle` 障碍、`LifeQueuedDeath` 死亡）；
-//   ② 用**与服务端同一个判定函数**（`graphwar_shot_calculator::settle::resolve` + `SERVER_STEP` + 同一份掩膜）
+//   ② 用离线判定函数（`_scaffold::shot_settle::resolve` + `SERVER_STEP` + 同一份掩膜）
 //      预演候选弹道的落点：既没被墙挡住、又真的打死了敌人，才发出去；
 //   ③ 每回合按**当前射手 + 最近的敌人**重新算（射手会换、人会死）。
 //
@@ -610,13 +610,13 @@ fn rotation_and_ai_are_wired_over_tcp() {
 ///
 /// 1. 回合开始（还没开火）就有一条 `FunctionInfo`，`owner_id` == 本回合的 `soldier_id`，
 ///    `function` **非空**、没有空格（`to_text` 一个空格都不加，`docs/119` §3.1）；
-/// 2. 这段文本能被 `math_function::parse` 吃回去，且 `to_text(parse(text)) == text`（往返闭合）；
+/// 2. 这段文本能被 `_scaffold::token::parse` 吃回去，且 `to_text(parse(text)) == text`（往返闭合）；
 /// 3. `FunctionUpdateRequest` 的回执照旧是 `soldier_id`，且**客户端的 `"0.00"` 改不动**
 ///    电脑玩家的函数（AI 才是它的作者）；
 /// 4. 开火窗口的顺序是 `CalculatingResults → FunctionInfo → FunctionPoints`（`docs/43`），
 ///    中间那条 `function` 与第 1 步逐字符相同；
 /// 5. `corrected_function` 的形态 = `"<函数文本> + <三位小数>"`，常数用**独立路径**复算
-///    （`math_function::eval` + `FunctionPoints.start_x/start_y`），不是读实现里的私有函数；
+///    （`_scaffold::token::eval` + `FunctionPoints.start_x/start_y`），不是读实现里的私有函数；
 /// 6. 每个 AI 回合都过一遍（不是"某一回合过了就算"），并且真的跑了若干回合。
 #[test]
 fn ai_functions_are_broadcast_and_round_trip_over_tcp() {
@@ -725,7 +725,7 @@ fn ai_functions_are_broadcast_and_round_trip_over_tcp() {
         let x0 = gw2_rebuild::_scaffold::protocol::get_f64(&pts, "start_x").expect("FunctionPoints.start_x");
         let y0 = gw2_rebuild::_scaffold::protocol::get_f64(&pts, "start_y").expect("FunctionPoints.start_y");
         let flip = team_of.get(&sid).map(|t| t == "Team2").expect("每名士兵都有 TeamInfo");
-        // c = y0 - f(±x0)：与 `src/graphwar_shot_calculator::correction` 同一定义，但这里**自己算**。
+        // c = y0 - f(±x0)：与 `_scaffold::sampler::correction` 同一定义，但这里**自己算**。
         let f_at = gw2_rebuild::_scaffold::token::eval(&toks, if flip { -x0 } else { x0 }, 0.0, 0.0);
         let c = y0 - f_at;
         // 运算符本身带符号：`c >= 0` ⇒ `" + "`、`c < 0` ⇒ `" - "`。

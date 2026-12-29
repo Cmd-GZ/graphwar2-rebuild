@@ -7,7 +7,7 @@
 //!
 //! 口径（与 `examples/residual_fold.rs` / `tools/residual_fold.py` 同一条）：
 //! `y_复算 = eval(parse(corrected_function), flip ? -pos_x : pos_x)`，
-//! 与 `graphwar_shot_calculator::settle::explosion_point` 是**同一条式子**。
+//! 与 `_scaffold::shot_settle::explosion_point` 是**同一条式子**。
 //!
 //! 三组样本各说明一件事：
 //!

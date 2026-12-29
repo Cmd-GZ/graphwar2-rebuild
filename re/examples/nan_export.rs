@@ -13,7 +13,7 @@
 //! | `text` | `FunctionInfo.function` **原文** |
 //! | `ours` | 我方 `corrected_function`（`diffconv::corrected_function`，与内核同一条规则） |
 //! | `obs` | 回放自己的 `corrected_function`（批内 `FunctionInfo` 按出现顺序与 `FunctionPoints` 配对） |
-//! | `c` | 我方算出来的修正常数（`graphwar_shot_calculator::correction`），`NaN` 时单独标出 |
+//! | `c` | 我方算出来的修正常数（`_scaffold::sampler::correction`），`NaN` 时单独标出 |
 //! | `ours_tz` | **反事实**：只把 `x0` 按幅值挪 1 ulp（向零，= `to_bits()-1`）后算出的同一串 |
 //! | `c_tz` | 反事实的修正常数 |
 //!

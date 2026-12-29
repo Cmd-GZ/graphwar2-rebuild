@@ -21,7 +21,7 @@
 //! [`Match::entity_effects`] 里的那一项（`DeathEffect` / `SparkEffect` / `AshEffect`），
 //! **查不到就整条不发**。登记点见 `graphwar_entity_effect_manager` §6。
 //!
-//! 与 `graphwar_shot_calculator::settle::events` 的区别：这里直接产出**协议报文文本**（带 tick），
+//! 与 `_scaffold::shot_settle::events` 的区别：这里直接产出**协议报文文本**（带 tick），
 //! 可以直接写进 socket。
 //!
 //! ## 接线（`docs/117-server-wiring.md`）
@@ -39,7 +39,7 @@
 //! ## AI 说话：`token → 文本 → FunctionInfo`（`docs/127-ai-speaks.md`）
 //!
 //! 2026-11 之前，`graphwar_function_evolutionator` 的产物是 token，而 `token → 文本`（`0x4ec160`）没有调用点，
-//! 于是 AI"会思考、不会说话"。现在 `math_function::to_text`（`docs/119`，1032/1032 对拍）
+//! 于是 AI"会思考、不会说话"。现在 `_scaffold::token::to_text`（`docs/119`，1032/1032 对拍）
 //! 就是那个缺口，接线后一个 AI 回合里有**两条** `FunctionInfo`，形态各自照真实抓包
 //! （`docs/127` §2 的原始字节流帧号）：
 //!
@@ -56,7 +56,7 @@
 //! 与同一回合的 `FunctionPoints.owner_id` 相同，都不是 `player_id`）。
 //! 修正版**只**在开火那一刻发（`docs/43` 的既有顺序不改）。
 //! 修正文本的运算符**带符号**（`c >= 0` 写 `" + "`、`c < 0` 写 `" - "`；抓包帧 143/182/203），
-//! 由 `graphwar_shot_calculator::corrected_text` 复用 `correction_text` 产出（`docs/127` §5 第 1 条，已修）。
+//! 由 `_scaffold::sampler::corrected_text` 复用 `correction_text` 产出（`docs/127` §5 第 1 条，已修）。
 //!
 //! ## 与实时房间的分工
 //!
@@ -362,7 +362,7 @@ pub(crate) fn hole_point(
 ///
 /// * 真值的修正文本 = `原文 + ")"×缺 + " ± c.ddd"`（回放 `corrected_function` 逐字节核对，
 ///   `docs/142` §2.2 的 739/739）—— 只**补**括号，从不删。所以**发出去的**必须是它。
-/// * 但我方 `math_function::parse` 遇到**没有配对**的 `)` 时会**就地截断**（`expr()` 直接返
+/// * 但我方 `_scaffold::token::parse` 遇到**没有配对**的 `)` 时会**就地截断**（`expr()` 直接返
 ///   回已建好的子树，后面的记号全丢）。真解析器不截断：`1782675382#0` 的原文
 ///   `14/(1+exp(100*(x-19)^2)))+24/(...)` 用"去掉多余 `)` + 补 `")`"的文本采样，端点
 ///   `(-24.99612783676475, -4.323)` 与回放 `EffectInfo(Explosion)` **逐位相同**。
@@ -592,7 +592,7 @@ pub enum SettleOrder {
 
 /// 弹丸速度（棋盘单位 / tick）。
 ///
-/// **推断**：`graphwar_shot_calculator::settle` 的"≈0.29 单位/tick"（与 `docs/141` §2
+/// **推断**：`_scaffold::shot_settle` 的"≈0.29 单位/tick"（与 `docs/141` §2
 /// "同一回合所有弹丸 `active_tick` 相同"配套）。**没有**反汇编或报文侧的直证。
 /// 它只影响 S4 的**取整分桶**（同 tick 内怎么排），不影响 S1–S3/S5/S6。
 pub const PROJECTILE_UNITS_PER_TICK: f64 = 0.29;
@@ -1165,7 +1165,7 @@ impl OfflineMatch {
         (msgs, starts)
     }
 
-    /// 该士兵函数槽里的**文本**：`math_function::to_text`（`0x4ec160`）在本仓库的唯一调用点。    ///
+    /// 用 `_scaffold::token::to_text` 输出该士兵函数槽里的文本。
     /// 为什么需要它：`graphwar_function_evolutionator` 的产物是 token（[`FunctionSlot::tokens`](crate::graphwar_function_evolutionator::FunctionSlot)），
     /// 协议 `FunctionInfo.function` 要的是文本，中间只有这一步（`docs/119`、`docs/127`）。
     /// `None` = 这个士兵没有槽（没登记过）。

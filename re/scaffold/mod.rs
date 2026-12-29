@@ -84,7 +84,7 @@ pub mod server_broker_request_connection;
 #[cfg(not(feature = "player-build"))]
 pub mod server_broker_room_request_handler;
 #[cfg(not(feature = "player-build"))]
-pub(crate) mod broker_runtime;
+pub mod broker_runtime;
 #[cfg(not(feature = "player-build"))]
 pub mod lan_runtime;
 #[cfg(not(feature = "player-build"))]

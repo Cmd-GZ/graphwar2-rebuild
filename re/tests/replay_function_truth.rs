@@ -122,7 +122,7 @@ fn replay_endpoints_and_original_point_vectors() {
             let sid = u32::try_from(p.owner_id).unwrap();
             let end = p.end_x;
             let body = format!(r#"{{"event":{},"tick":0}}"#, events[index]);
-            let replay_event = gw2_rebuild::graphwar_replay_player::parse_line(&body).unwrap();
+            let replay_event = gw2_rebuild::_scaffold::replay::parse_line(&body).unwrap();
             assert_eq!(
                 replay_event.get_f64("end_x").unwrap().to_bits(),
                 end.to_bits()

@@ -11,7 +11,7 @@
 //!     --dir <语料> --file <名字> --batch <N> [--tail 8]
 //! ```
 //!
-//! ⚠ **自校验**：本工具内联复算一遍，然后与 `graphwar_path_calculator::calculate`
+//! ⚠ **自校验**：本工具内联复算一遍，然后与 `_scaffold::sampler::calculate`
 //! 的返回值**逐位比较**，不一致就 `panic` —— 追踪结果因此不是"另一个实现"的说法。
 use gw2_rebuild::_scaffold::diffconv::{corrected_function, mode_of};
 use gw2_rebuild::_scaffold::replaydiff::{split_batches, Replay};

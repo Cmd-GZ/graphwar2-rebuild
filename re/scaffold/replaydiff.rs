@@ -3,7 +3,7 @@
 //!
 //! 本模块是**独立**的（不碰 `game.rs` / `graphwar_game_server.rs` / `_scaffold/protocol.rs` / `_scaffold/api.rs`），
 //! 只用它们的公开入口：`game::Match::fire` 产报文、`protocol::emit_*` 定字节、
-//! `graphwar_shot_calculator::settle::resolve` 定几何。口径写在 [`Policy`]，语料统计与第一处分歧见
+//! `_scaffold::shot_settle::resolve` 定几何。口径写在 [`Policy`]，语料统计与第一处分歧见
 //! `docs/136-replay-diff.md`。
 //!
 //! 三个子层：

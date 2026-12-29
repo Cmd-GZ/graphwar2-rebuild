@@ -63,7 +63,33 @@ FORMULA = (
     ),
     ("graphwar_shot_calculator", "shot_settle", "settle"),
 )
+MODELS = (
+    (
+        "graphwar_button",
+        "graphwar_button_model",
+        "NANOS_PER_SEC Stamp Effect ButtonState",
+    ),
+    (
+        "graphwar_long_press_animation",
+        "graphwar_long_press_animation_model",
+        "CLASS NANOS_PER_SEC SENTINEL_NANOS SPIN_RATE SPIN_LIMIT SPIN_DURATION_SECS Color DrawCall "
+        "SpinState elapsed_secs spin_angle is_finished Geometry geometry draw_plan Frame draw_frame",
+    ),
+    ("graphwar_ad_switch", "graphwar_ad_switch_model", "AdSwitch"),
+    ("graphwar_backend", "lan_runtime", "BackendNetworkTickSummary"),
+    ("graphwar_server_broker_handler", "broker_runtime", "BrokerTickSummary"),
+    ("graphwar_lan_broadcaster_v6", "lan_runtime", "LanTickSummary"),
+    (
+        "graphwar_replay_player",
+        "replay",
+        "gunzip is_gzip InflateError ReplayError ReplayEvent Replay Circle FiredShot Effect ReplayState "
+        "parse_line TICKS_PER_SECOND ReplayPlayer E_BUFFER_SMALL E_BAD_ARGS gw2_replay_event_count "
+        "gw2_replay_state_at",
+    ),
+)
 PRIVATE = {"Params", "Words", "FunctionRng"}
+# The summaries are unit aliases in players. Godot also imports its own Color.
+MODEL_PRIVATE = {"BrokerTickSummary", "LanTickSummary", "Color"}
 
 
 def check(condition, message):
@@ -112,11 +138,26 @@ def verify(path, role, rows, target=None):
     # Check the public module names independently of the two negative batches.
     modules = sorted({module for module, _, _ in rows})
     # These types are still imported privately inside the research build.
-    private = [r for r in rows if role == "research" and r[2] in PRIVATE]
+    private = [
+        r
+        for r in rows
+        if (role == "research" and r[2] in PRIVATE)
+        or (role != "before" and r[2] in MODEL_PRIVATE)
+    ]
     former = [r for r in rows if r not in private]
     # The settle alias names a module, one path segment shorter than the item imports.
     aliases = [f"_scaffold::{b}" for _, b, n in rows if n == "settle"]
-    direct = [f"_scaffold::{b}::{n}" for _, b, n in rows if n != "settle"]
+    # BrokerTickSummary was exported through the game module only.
+    hidden = [
+        f"_scaffold::{b}::{n}"
+        for _, b, n in rows
+        if role == "before" and b == "broker_runtime"
+    ]
+    direct = [
+        f"_scaffold::{b}::{n}"
+        for _, b, n in rows
+        if n != "settle" and f"_scaffold::{b}::{n}" not in hidden
+    ]
     batches = [
         ("module", modules, "", []),
         (
@@ -132,6 +173,18 @@ def verify(path, role, rows, target=None):
             ["_scaffold"] * len(direct),
         ),
     ]
+    if any(n == "Color" for _, _, n in rows):
+        # Require the Godot configuration before interpreting a private Color.
+        batches.append(
+            (
+                "godot",
+                ["graphwar_long_press_animation::GraphwarLongPressAnimation"],
+                "",
+                [],
+            )
+        )
+    if hidden:
+        batches.append(("hidden", hidden, "E0603", ["broker_runtime"] * len(hidden)))
     if aliases:
         batches.append(
             (
@@ -189,6 +242,11 @@ def main():
         action="store_true",
         help="also check math, search and trajectory helpers",
     )
+    parser.add_argument(
+        "--models",
+        action="store_true",
+        help="also check UI, network and replay helpers (requires gdext-bindings in every rlib)",
+    )
     args = parser.parse_args()
     groups = GROUPS + FORMULA if args.formula else GROUPS
     rows = [(a, b, name) for a, b, group in groups for name in group.split()]
@@ -196,14 +254,25 @@ def main():
         len(rows) == len(set(rows)) == (78 if args.formula else 26),
         "changed export set",
     )
+    # Keep the model batch separate from the 78 possible formula and game imports.
+    batches = [rows]
+    if args.models:
+        models = [(a, b, name) for a, b, group in MODELS for name in group.split()]
+        check(len(models) == len(set(models)) == 42, "changed model set")
+        check(
+            not {a for a, _, _ in rows} & {a for a, _, _ in models},
+            "overlapping modules",
+        )
+        batches.append(models)
     tags = [t for t, _ in args.player]
     if len(tags) != len(set(tags)) or not all(tags):
         parser.error("supply distinct, nonempty player targets")
-    if args.before:
-        verify(args.before, "before", rows)
-    verify(args.research, "research", rows)
-    for target, path in args.player:
-        verify(Path(path), target, rows, target)
+    for batch in batches:
+        if args.before:
+            verify(args.before, "before", batch)
+        verify(args.research, "research", batch)
+        for target, path in args.player:
+            verify(Path(path), target, batch, target)
 
 
 if __name__ == "__main__":

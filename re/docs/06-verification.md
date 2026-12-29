@@ -16927,3 +16927,23 @@ python3 -B re/tools/research_imports.py --check \
 〔观测〕使用[§686](#686-离线对局和关卡工具从哪层引入)中的命令，另加 `--formula`。仍以 `6ecf12f4` 的研究库为起点。两批合计 78 个名字，分布在九个模块。九个模块本身始终可导入。旧库允许两种路径，新研究库仅允许研究路径。原路径的 75 项为 `E0432`，三个私下引用的公开名为 `E0603`。Linux、Windows GNU 和 Android 普通玩家库的 78 项原路径均为 `E0432`，研究路径有 77 项为 `E0433`。直接引入 `_scaffold::shot_settle` 时路径短一层，报 `E0432`，单独检查。
 
 〔观测〕Linux x86-64 rustc 1.99.1 的普通玩家版相对 `b772c7da` 仍为 680,415 行 MIR 和 4,280 个函数头。将四份变动源码中相同块的行号对应后，228 行原文差异消失。复算按[§670](#670-玩家库是否引用研究接口)替换基线，`after` 取本节所在提交。此处只验证接口与指定编译配置，算法行为仍需单独与原件比较。
+
+## 688. 界面、网络与回放模型从哪层引入
+
+〔观测〕从原版七个模块撤下 42 个公开研究名。下表按旧模块下的名字计数，通配符逐名展开。网络层的 `LanTickSummary` 和 `BrokerTickSummary` 改为私下引入，玩家版仍以单元类型表示两处返回值。`broker_runtime` 仅在研究配置下对外开放，`BrokerDiagnostics` 继续限 crate 内使用。
+
+| 旧模块 | `_scaffold` 下的模块 | 名字数 |
+|---|---|---:|
+| `graphwar_button` | `graphwar_button_model` | 4 |
+| `graphwar_long_press_animation` | `graphwar_long_press_animation_model` | 17 |
+| `graphwar_ad_switch` | `graphwar_ad_switch_model` | 1 |
+| `graphwar_backend` | `lan_runtime` | 1 |
+| `graphwar_lan_broadcaster_v6` | `lan_runtime` | 1 |
+| `graphwar_server_broker_handler` | `broker_runtime` | 1 |
+| `graphwar_replay_player` | `replay` | 17 |
+
+〔观测〕在[§686](#686-离线对局和关卡工具从哪层引入)命令中加 `--formula --models`，所有库均启用 Godot 绑定。共查 16 个模块下的 120 个名字，分两轮编译。新增这组中，`6ecf12f4` 的研究库能从原模块导入全部 42 项，从研究区直取 41 项，另 1 项因 `broker_runtime` 私有报 `E0603`。本批研究库能从研究区导入全部 42 项。Linux、Windows GNU、Android 三份普通玩家库从研究区导入均报 42 个 `E0433`。
+
+原路径在本批研究库和三份玩家库均报 39 个 `E0432`、3 个 `E0603`。后者包括两个网络汇总名和 Godot 预导入的 `Color`。另行编译 `GraphwarLongPressAnimation` 导入，防止把缺少绑定的构建混入。校验同时保留七个模块本身的导入和[前两批检查](#687-解析和轨迹工具从哪层引入)。
+
+〔观测〕Linux x86-64 rustc 1.99.1 普通玩家库与 `2109cbc8` 各有 680,415 行 MIR、4,280 个函数头。按[§670](#670-玩家库是否引用研究接口)把两份文件中未改动代码的行号对应后，102 行差异消失。该结果仅涉及本轮研究接口清理，目录服务尾调用的跨构建差异仍见 [C-37](CONFLICTS.md)。

@@ -137,7 +137,7 @@ fn main() {
         let shifted = shifted_tokens(&real_tokens, c);
         let step: f64 = std::env::var("GW2_STEP").ok().and_then(|v| v.parse().ok()).unwrap_or(gw2_rebuild::SERVER_STEP);
         let pts = calculate(&shifted, shooter.0, shooter.1, step, flip, Mode::Normal);
-        // ⚠️ 必须沿路径查掩膜：撞到第一个被占据的点就停（和 graphwar_shot_calculator::settle::resolve 一致）
+        // ⚠️ 必须沿路径查掩膜：撞到第一个被占据的点就停（和 _scaffold::shot_settle::resolve 一致）
         // ALT_STOP: 三种查询方式各算一次停点，比较谁更贴近真实终点
         let q_trunc = |x: f64, y: f64| gw2_rebuild::plane::is_occupied(&mask, x, y);
         let q_round = |x: f64, y: f64| {
