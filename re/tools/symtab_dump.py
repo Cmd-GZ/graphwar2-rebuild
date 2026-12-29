@@ -5,8 +5,8 @@
 
 2026 年的三个版本都被 `strip` 了，只剩 `.dynsym` 里的导出符号；`docs/02` §17 的 70 个模块名
 是从 `.rodata` 里残留的 `src/<mod>.rs` 字面量**反推**出来的，没有一条来自符号表。
-**2024-07-30 首发周那一版带完整 `.symtab`**（13,086 个 `FUNC`，1,315 个含 `graphwar`），
-这是全项目唯一能拿到「原版源码级名字」的物证。
+**2024-07-30 的 Linux 版带完整 `.symtab`**。观测到该表 12,798 行已定义 `FUNC`，
+连同 `.dynsym` 的 2 行共 12,800 行，解名后有 1,315 行含 `graphwar`。
 
 本脚本把它榨干，产出四张表 + 一张桥表：
 
@@ -126,16 +126,12 @@ class Elf:
     # -- 符号表 -------------------------------------------------------
 
     def func_symbols(self):
-        """[(mangled, addr, size)]，只取 `.symtab` 里 `FUNC` 的已定义符号。
-
-        用 `.symtab`（而非 `.dynsym`）是**整个方法成立的前提**：2026 的三版 strip 了，
-        只剩 `.dynsym`，所以只有 2024 版能做这件事。
-        """
+        """readelf -sW 的已定义 FUNC 行。完整名称分析需要带 .symtab 的原库。"""
         out = run(["readelf", "-sW", self.path])
         rows = []
         for line in out.splitlines():
             p = line.split()
-            if len(p) < 8 or p[3] != "FUNC" or p[1] == "UND":
+            if len(p) < 8 or p[3] != "FUNC" or p[6] == "UND":
                 continue
             try:
                 addr = int(p[1], 16)
@@ -727,7 +723,7 @@ def cmd_compare(items, anchors, out, doc_path, matrix_path):
                           f"内容仍是 `WeakCaller` 这类通用工具，但它不是外部 crate。\n")
         out.write("\n")
 
-    out.write(f"##### 22 个「完全未知」模块，这次解出真名的\n\n")
+    out.write("##### 22 个「完全未知」模块，这次解出真名的\n\n")
     out.write("| 模块 | 符号表里的真身 | 函数数 | 方法（节选） |\n|---|---|---|---|\n")
     solved = 0
     for m in sorted(unknown):
@@ -836,7 +832,7 @@ def main():
     anchors, locs, _seen = build_anchor_map(elf, a.dump_dis)
 
     out = sys.stdout
-    out.write(f"<!-- 由 tools/symtab_dump.py 生成；二进制 sha256 见文首 -->\n")
+    out.write("<!-- 由 tools/symtab_dump.py 生成；二进制 sha256 见文首 -->\n")
     if a.cmd in ("summary", "all"):
         cmd_summary(items, anchors, locs, out)
     if a.cmd in ("modules", "all"):

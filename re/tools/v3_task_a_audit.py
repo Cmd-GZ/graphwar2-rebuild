@@ -851,10 +851,11 @@ def build_a3_970_audit_rows(
                 "graphwarrust::effect_drawer::EffectDrawer::clear_state",
             ) and "SG-02" in gr["evid"], "A3: invalid SG-02 transition")
         elif a == 0x4B9490:
+            old = '"graphwarrust::backtracer::signal_handler [Linux-only extern ""C"" fn(c_int) for SIGUSR1/SIGUSR2]"'
             require((src_cls, sr["proposed_sub"], cls, layer, sub, mod, name) == (
                 "real-missing", "backtracer", "implemented", "L6-v2-d34", "entry:no-loc",
-                "src/backtracer.rs", "graphwarrust::backtracer::signal_handler",
-            ) and sr["concrete_symbol"].startswith('"' + name + ' [Linux-only extern ""C""')
+                "src/backtracer.rs", "graphwarrust::backtracer::handle_interrupt",
+            ) and sr["concrete_symbol"] == old
                 and "SG-03" in gr["evid"], "A3: invalid SG-03 transition")
         elif src_cls and src_cls != cls:
             bind_ok = False

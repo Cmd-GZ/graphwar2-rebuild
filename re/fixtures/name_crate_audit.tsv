@@ -1,5 +1,5 @@
-# 由 tools/name_crate_audit.py 生成，不要手改（重跑会覆盖）。
-# 判据（唯一实现在 tools/rust_sym.py，**不是**子串匹配）：legacy mangling
+# 由 re/tools/name_crate_audit.py 生成。ELF 计两张符号表已定义 FUNC 的去重名称，排除 UND。
+# 判据（唯一实现在 re/tools/rust_sym.py，**不是**子串匹配）：legacy mangling
 #   `_ZN<len><elem><elem>…17h<hex>E` 逐段按**十进制长度前缀**切分，
 # 取路径首段（或 `<SELF as TRAIT>` 的 SELF 首段）作为 crate 名。
 #   direct      `_ZN12graphwarrust…`                    首段就是 crate 名
@@ -15,10 +15,10 @@
 
 # ===== ① 每构建符号普查 =====
 build	format	symbols	game_total	sym_prefix_only	sym_impl_head	sym_nested_impl	sym_other_crate	sym_unparsable	names_prefix_only	names_unified	names_coarse	keys_missed_by_prefix	keys_coarse_only	keys_recovered_by_parse	note
-android-2.0.60	elf-arm64	17875	970	740	230	13	304	3050	465	574	584	109	10	0	名字来源（未 strip，.symtab）
+android-2.0.60	elf-arm64	17640	970	740	230	13	304	2815	465	574	584	109	10	0	名字来源（未 strip，.symtab）
 windows-2.0.60	pe-x86_64	77510	1402	1018	384	95	327	5193	647	823	834	176	11	1	名字来源（COFF 符号表）
-windows-early2026	pe-x86_64	56430	1447	1009	438	93	456	3057	659	775	784	116	9	0	上一版，仅作对照
-linux-2026-08-28	elf-x86_64	131	0	0	0	0	0	131	0	0	0	0	0	0	**目标**（被 strip，应 0 个名字）
+windows-early2026	pe-x86_64	56430	1447	1009	438	93	456	3057	659	775	784	116	9	0	历史样本，清单 6777726757469505804，仅作对照
+linux-2026-08-28	elf-x86_64	2	0	0	0	0	0	2	0	0	0	0	0	0	**目标**（被 strip，应 0 个名字）
 
 # ===== ② 粗口径独有的名字键（「含 graphwarrust」会凭空多出来的名字）=====
 # 全部来自 other-crate 符号：parse_name 从泛型实参里抠出来的，不是源码里的方法名。
@@ -63,5 +63,5 @@ windows-2.0.60	GraphwarExtension	_	on_stage_init	1	_ZN86_$LT$graphwarrust..Graph
 # ===== ④ 若只用 prefix_only，已交付夹具会消失多少（what-if）=====
 # 只统计「已交付且带地址」的行；k∈unified 且 k∉prefix_only 才算前缀口径的损失。
 # side	delivered_named_rows	lost_names	lost_addrs
-android	327	22	28
+android	326	22	28
 windows	337	20	26

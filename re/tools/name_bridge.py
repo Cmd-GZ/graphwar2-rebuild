@@ -183,13 +183,13 @@ class Elf:
     # -- 符号表 --------------------------------------------------------
 
     def func_symbols(self):
-        "[(mangled, addr, size)]：`.symtab` 里已定义的 `FUNC`。stripped 时返回 []。"
+        "readelf -sW 的已定义 FUNC 行（含动态表重复项）。无 .symtab 时返回 []。"
         if ".symtab" not in self.sec:
             return []
         rows = []
         for line in run(["readelf", "-sW", self.path]).splitlines():
             p = line.split()
-            if len(p) < 8 or p[3] != "FUNC" or p[1] == "UND":
+            if len(p) < 8 or p[3] != "FUNC" or p[6] == "UND":
                 continue
             try:
                 rows.append((p[7], int(p[1], 16), int(p[2])))
@@ -514,7 +514,7 @@ def build(arm64_path, x86_path, funcstarts_path):
     starts_a = sorted(rng_a)
     starts_b = sorted(rng_b)
     warn(f"函数 arm64(symtab) {len(starts_a)} / x86-64(ghidra) {len(starts_b)}")
-    warn(f"符号 arm64 全部 {len(syms_all)} → graphwarrust 自己的 {len(syms_a)}"
+    warn(f"符号 arm64 已定义 FUNC 行 {len(syms_all)} → graphwarrust 自己的 {len(syms_a)}"
          f"（判据见 tools/rust_sym.py；不是子串匹配）")
 
     # ③ 函数 → {(file,line,col)}
@@ -700,7 +700,6 @@ def main():
         if not os.path.exists(p):
             sys.exit(f"缺输入：{p}")
     st = build(o.arm64, o.x86, resolve_funcstarts(o.funcstarts))
-    a, b = st["a"], st["b"]
 
     if o.cmd == "probe":
         for s in o.arg:
@@ -712,10 +711,10 @@ def main():
                 own = sorted(x for x in hits if x[0].startswith("src/"))
                 print(f"  anchors: {len(hits)} (src/*.rs: {len(own)})")
                 for k in own:
-                    f, l, c = k
+                    f, line, c = k
                     na = st["owner_a"].get(k, set())
                     nb = st["owner_b"].get(k, set())
-                    print(f"    {f}:{l}:{c}  arm64_owners={len(na)} x86_owners={len(nb)}"
+                    print(f"    {f}:{line}:{c}  arm64_owners={len(na)} x86_owners={len(nb)}"
                           f"  unique={len(na) == 1 and len(nb) == 1}")
                     for x in sorted(na):
                         d = st["sym_info"].get(x, ("?", 0, "?", ""))[0]
@@ -795,14 +794,19 @@ def _spearman(pairs):
     n = len(pairs)
     if n < 3:
         return None
-    rank = lambda xs: {v: i for i, v in enumerate(sorted(xs))}
+
+    def rank(xs):
+        return {v: i for i, v in enumerate(sorted(xs))}
+
     rx, ry = rank([p[0] for p in pairs]), rank([p[1] for p in pairs])
     d2 = sum((rx[a] - ry[b]) ** 2 for a, b in pairs)
     return 1 - 6 * d2 / (n * (n * n - 1))
 
 
 def print_stats(st):
-    src = lambda s: any(k[0].startswith("src/") for k in s)
+    def src(s):
+        return any(k[0].startswith("src/") for k in s)
+
     fa = {f for f, s in st["anch_a"].items() if src(s)}
     fb = {f for f, s in st["anch_b"].items() if src(s)}
     print(f"arm64 函数（.symtab，限 .text）{len(st['starts_a'])}；带任意锚 {len(st['anch_a'])}；"

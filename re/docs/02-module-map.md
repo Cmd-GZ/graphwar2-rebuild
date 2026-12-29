@@ -128,9 +128,9 @@ Linux `.so` 的 13,263 个 `.text` 起点中，12,736 个未进 527 行项目行
 
 ## 8. 附录：跨构建符号表模块清单（供 `coverage_matrix.py --check` PC5 校验）
 
-〔观测〕下表沿用 `e11ed015` 的 `docs/02-module-map.md` §18.3 A 表。原表来自 2024-07-30 的 Linux x86-64 符号表，出处见[模块分母预注册方案](../fixtures/module_denom_plan.txt) A3。PC5 复核归档的 78 个名字，再与 Android 2.0.60 arm64 符号表比对。当前没有重跑旧版二进制。
+〔观测〕下表沿用 `e11ed015` 的 `docs/02-module-map.md` §18.3 A 表。原表来自 2024-07-30 的 Linux x86-64 符号表，出处见[模块分母预注册方案](../fixtures/module_denom_plan.txt) A3。PC5 复核归档的 78 个名字，再与 Android 2.0.60 arm64 符号表比对。现已从清单 `4723880696326450501` 取回同一份 Linux 2.0.50 原库。[逐项复算](06-verification.md#729-linux-旧版的模块与方法名)重现表中 78 个名字和 76 个有计数的模块。
 
-[Android 台账](../fixtures/module_denom_audit.tsv)与[覆盖矩阵](coverage-matrix.tsv)中另有 `graphwar_ban_list`、`graphwar_crash_reporter`、`graphwar_id_maker`、`graphwar_version`。只凭符号路径的差集无法确定四个模块的引入时间。
+[Android 台账](../fixtures/module_denom_audit.tsv)与[覆盖矩阵](coverage-matrix.tsv)中另有 `graphwar_ban_list`、`graphwar_crash_reporter`、`graphwar_id_maker`、`graphwar_version`。〔观测〕其中 `graphwar_id_maker` 在旧库有一个 4 字节的 `CURRENT_ID`，没有独立函数。按目标版同样的 FUNC 与 OBJECT 口径，[旧库](../fixtures/jul24_modules.tsv)可见 79 个模块。仅凭其余三个名字在旧符号表缺席，无法确定它们的引入时间。
 
 #### A. 权威模块清单（78 个模块；其中 76 个有自己的函数）
 

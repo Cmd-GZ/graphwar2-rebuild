@@ -44,13 +44,11 @@ import argparse
 import bisect
 import collections
 import hashlib
-import json
 import math
 import os
 import pickle
 import re
 import struct
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -71,6 +69,7 @@ CACHE_VERSION = "tw-v4"
 DEFAULT_LINUX = os.path.join(SM.GW2, ".reference/steam/2026-08-28/libgraphwarrust.so")
 DEFAULT_ANDROID = os.path.join(SM.GW2, ".reference/steam/android-2.0.60/libgraphwarrust.so")
 DEFAULT_WIN = os.path.join(SM.GW2, ".reference/windows/graphwarrust-2.0.60.dll")
+# The legacy cache label points to the same DLL as the 2.0.50 Steam depot.
 DEFAULT_WIN_OLD = os.path.join(SM.GW2, ".reference/windows/graphwarrust-early2026.dll")
 
 TRUTH = os.path.join(ROOT, "fixtures/name_to_addr.tsv")          # 只读，绝不覆盖
@@ -557,7 +556,7 @@ class Side:
         self.func_locs = {}
         self.key_funcs = collections.defaultdict(set)
         for va in universe:
-            ks = {locs[l] for l in feats[va]["locrefs"] if l in locs}
+            ks = {locs[ptr] for ptr in feats[va]["locrefs"] if ptr in locs}
             self.func_locs[va] = ks
             for k in ks:
                 self.key_funcs[k].add(va)
@@ -867,7 +866,7 @@ def truth_pairs(src, dst):
         out.append((lst[0]["src_addr"], dva, lst[0]["name_key"]))
     cnt = collections.Counter(w for w, _l, _k in out)
     out = [t for t in out if cnt[t[0]] == 1]
-    cnt = collections.Counter(l for _w, l, _k in out)
+    cnt = collections.Counter(link for _w, link, _k in out)
     out = [t for t in out if cnt[t[1]] == 1]
     return sorted(out)
 
@@ -888,7 +887,7 @@ def control_rows(sides, pairs, src="win", dst="linux", w=None):
     """
     s = sides[src]
     d = sides[dst]
-    fwd = rank_many(d, s, [l for _w, l, _k in pairs], named_pool=True, w=w)
+    fwd = rank_many(d, s, [link for _w, link, _k in pairs], named_pool=True, w=w)
     rev = rank_many(s, d, [w2 for w2, _l, _k in pairs], named_pool=False, w=w)
     rows = []
     for (wva, lva, nk) in pairs:
@@ -1204,7 +1203,7 @@ def cmd_report(args):
         W("    只在 win 侧                 = %d\n"
           % len(sets["win"] - sets["linux"] - sets["android"]))
     if "win_old" in sets and "linux" in sets:
-        W("    linux ∩ win(early2026)   = %d   ← 早一版，应当明显小\n"
+        W("    linux ∩ win(early2026)   = %d   ← 历史样本，仅作跨版本比较\n"
           % len(sets["linux"] & sets["win_old"]))
 
     per_src, conflicts = merge_landings(sides)

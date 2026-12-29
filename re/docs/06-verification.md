@@ -6796,7 +6796,7 @@ python3 re/tools/check_status.py
 | `L6-v2-task-b`（B1–B4） | [v2_task_b_review.tsv](../fixtures/v2_task_b_review.tsv) / `v2_task_b_review.py` | 8 | **8** | 0（覆盖原 `L6-unknown-b-*` 6 址） | 〔观测〕闭合 B1（`0x43d1c0` 3-type `Arc<T>::drop_slow`）与 B2（`0x460c20` 6-type `RawVec::grow_one`）；**正式关闭 C-08（202/202）**（`0x52da20` `hyper`、`0x52fb80` `tokio::sync::oneshot`、`0x537c80` `Cursor<Vec<u8>>::read_until`）；B4 将 `0x438780`/`0x438830` 改判为 `na:std-mono/spec-std`（消除与父方法双计），保留 `0x438220` 为 `implemented/closure:recovered` 并标记 2 处源码缺口。 |
 | `L6-v2-c23`（C2/C3） | [v2_task_c23_parents.tsv](../fixtures/v2_task_c23_parents.tsv) / `v2_task_c23_parents.py` | 136 | **110** | 7 已在 `L6-unknown-b-std` 一致；19 分母外不入表 | 〔观测〕264 条 `unknown_c` 切段对应的 136 个宿主父 FDE 全部定型（`na:std-mono 46 / na:other 87 / na:gdext-glue 3`，0 条漏检游戏函数）。 |
 | `L6-v2-d12`（D1/D2） | [v2_task_d12_calls.tsv](../fixtures/v2_task_d12_calls.tsv) / `v2_task_d12_calls.py` | 95 | **95** | 0 | 〔逐位/观测〕游戏直调未知 FDE 全量定型；发现 1 条独立未建方法边界 **`0x4eb2c0`**（`EffectDrawer::clear_state`，`real-missing/entry:no-loc`，`逐位`）；解决 A3 浮现的 `0x497270`（`RawTable`）与 `0x508910`（`flate2::GzEncoder`）。 |
-| `L6-v2-d34`（D3/D4） | [v2_task_d34_calls_lea.tsv](../fixtures/v2_task_d34_calls_lea.tsv) / `v2_task_d34_calls_lea.py` | 40 | **40** | 0 | 〔逐位/观测〕GOT/LEA 游戏关联未知 FDE 全量定型；发现 1 条 Linux 专用信号处理器 **`0x4b9490`**（`backtracer::signal_handler`，`real-missing/backtracer`，`观测`）。 |
+| `L6-v2-d34`（D3/D4） | [v2_task_d34_calls_lea.tsv](../fixtures/v2_task_d34_calls_lea.tsv) / `v2_task_d34_calls_lea.py` | 40 | **40** | 0 | 〔逐位/观测〕GOT/LEA 游戏关联未知 FDE 全量定型；发现 1 条 Linux 专用信号处理器 **`0x4b9490`**（当时暂名 `backtracer::signal_handler`，`real-missing/backtracer`，入口为`观测`）。 |
 | `L6-v2-e13`（E1/E3） | [v2_task_e13_short.tsv](../fixtures/v2_task_e13_short.tsv) / `v2_task_e13_short.py` | 286 | **280** | 6 `verdict=unknown` 保持 `unknown` | 〔逐位/观测〕≤32 B 短函数（E1/E3）实证定型 280 条（`openh264`、`libc++abi`、`godot-core`、`tiny_http`、`std` 等），0 条游戏逻辑。 |
 | `L6-v2-e2`（E2） | [v2_task_e2_short.tsv](../fixtures/v2_task_e2_short.tsv) / `v2_task_e2_short.py` | 273 | **265** | 8 `verdict=unknown` 保持 `unknown` | 〔观测〕≤32 B 短函数（E2）实证定型 265 条（`third-party`、`Any::type_id`、`fmt`、`godot-core`、`classdb:register`），0 条游戏逻辑。 |
 | `L6-v2-g13`（G1–G3） | [v2_task_g13_preclass.tsv](../fixtures/v2_task_g13_preclass.tsv) / `v2_task_g13_preclass.py` | 1,049 | **106** | 943 `verdict=preclass` 严禁入表 | 〔观测/推断〕>32 B 中小函数仅将 106 条独立实证 `verdict=resolved` 接入 `L6-v2-g13`；其余 943 条 `preclass`（`推断`）仅保留在独立台账供后续批次使用，0 条游戏函数。 |
@@ -6811,7 +6811,7 @@ python3 re/tools/check_status.py
 
 4. **新暴露的 5 处真实 `src/*.rs` 缺口与台账勘误（保留诚实记录，不越界修改 `src/`）**：
    - **`0x4eb2c0`（`EffectDrawer::clear_state`，`逐位`，D1/D2）**：Linux 2.0.60 独立 388 B 方法，由 `GraphwarPlane::clear_state`（`0x4bdf71`）调用；v2 时 `src/graphwar_plane.rs:706` 内联重建 `runtime.groups`，`src/effect_drawer.rs` 尚缺独立 `EffectDrawer::clear_state(&mut self)` 方法边界，且 `re/fixtures/cross_platform_helpers.tsv:36` 将其误标为 `historical-standalone`（后续修正见 §232）。
-   - **`0x4b9490`（`backtracer::signal_handler`，`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）。v2 交付时缺少这一入口，后续接线和时序差异见 [§235](#235-linux-诊断信号与回溯)。
+   - **`0x4b9490`（v2 暂名 `backtracer::signal_handler`，入口为`观测`，D3/D4）**：Linux 专用 `extern "C" fn(c_int)`，由 `GraphwarRootNode::ready`（`0x3a2e2b`）通过 `libc::signal` 注册至 `SIGUSR1`（10）与 `SIGUSR2`（12）。v2 交付时缺少这一入口，后续接线和时序差异见 [§235](#235-linux-诊断信号与回溯)。
    - **`0x438220`（`GraphwarCrashReporter::send_pending_report::{closure#0}`，`观测`，B4）**：v3 交付时 `src/graphwar_crash_reporter.rs` 仅接入测试宿主，生产启动路径见[§236](#236-崩溃报告的启动与发送)。
    - **`0x438830`（`GraphwarGameServer::start::{closure#0}`，`观测`，B4）**：地址本身为 `std::sys::backtrace::__rust_begin_short_backtrace` 跳板（已改判 `na:std-mono/spec-std` 避免与 `GraphwarGameServer::start` 双计），但比对暴露 `src/graphwar_game_server.rs` 线程启动闭包存在行为细节差异待后续对齐。
    - **`0x3b7dd0`（`core::ptr::drop_in_place<RcInner<RefCell<GraphwarBackend>>>` 内联 `GraphwarBackend::drop`，`观测`，C4–C8 分母外；同见在分母 `L6-media` `0x525f60` `Rc::drop_slow`）**：本身属于编译器 drop glue（`is_new_game_helper=false`），但内联了原版 `<GraphwarBackend as Drop>::drop`：`0x3b7de9` 判 `client` 非空后经 GOT `0x9ba958` 调 `0x516370`（`GraphwarGameClient::disconnect`），`0x3b7e00` 判 `server` 非空（niche `!= 4`）后直调 `0x44f750`（`GraphwarGameServer::stop`），随后按声明序析构 9 字段（`function_text → room_name → server → client → replay → lan_broadcaster → broker → player_config → subscriptions`），LSDA `0x96540` 令 `disconnect`/`stop` 异常均落 `0x3b7ff6` 清理全部 9 字段并 `_Unwind_Resume`（`0x94b340`），清理期二次 panic 走 `0x9254ab` 中止；Android 2.0.60（`0x3ad7f4`）、macOS x86_64（`0x117a00`/`0x83740`）、macOS arm64（`0x15bc88`/`0x345c8`）与 Windows x64 2.0.60（RVA `0x1da1a0`/`0x141f10` → `0x1305b0`/`0x170070`）五端一致。v2 复核时仅开发构建有清理诊断表的 `Drop`，双配置均遗漏这两次调用。修复与复跑见 §231。
@@ -6847,7 +6847,7 @@ python3 -O re/tools/check_status.py
 - **A1/A2/A4**：[check_evidence_ledgers.py](../tools/check_evidence_ledgers.py) 与 [check_evidence_ledgers_v3.py](../tools/check_evidence_ledgers_v3.py) 新增全表 `src_gap` 防漏闸、有界 `--check-docs` 同步与全局跨表 `seen_off` 修复，证实 v2 分母外原始 `1,557` 行 = 去重唯一 **`1,545`** 个缺失 `.text` FDE（`F ∩ H` 12 条重叠 0 冲突、5 条 H 弱 `preclass` 由 F 升格，去重有效 `223 resolved + 1,322 preclass`，见 [v3_task_a2_offdenom_overlap.tsv](../fixtures/v3_task_a2_offdenom_overlap.tsv)），并补证 Windows 2.0.60 PE `0x1da1a0`/`0x141f10` 令 `0x3b7dd0` 五端全达 `观测`。可复用扫描器 [v3_cross_ledger_scan.py](../tools/v3_cross_ledger_scan.py) 在基线检出 155 条 `candidate-only`（含阳性对照 `0x43c3c0`）；合入 `L6-v3-*` 后 137 条已传播，[v3_task_a4_unpropagated.tsv](../fixtures/v3_task_a4_unpropagated.tsv) 在 v3 交付时余 18 条 `candidate-only`。现行空表及阳性对照见[§237](#237-未定入口与区域推断的复核)。
 - **A3（970 条反向审计与 `L6-v3-a3-errata`）**：[v3_task_a3_970_audit.tsv](../fixtures/v3_task_a3_970_audit.tsv) / [v3_task_a_audit.py](../tools/v3_task_a_audit.py) 检出 106 项缺陷（`34` critical `defect_wrong_symbol`、`10` `defect_overclaim_icf_or_vtable`、`15` `defect_formatting_or_sub`、`47` `defect_certainty_label`，并修复 `CONFLICTS.md:18` `0x52da20` 漂移）。保留冻结 v2 台账不变，由 [global_triage_v3.py](../tools/global_triage_v3.py) 通过 **`L6-v3-a3-errata`（34 条）**直接纠正全部 34 条二进制证伪项：`.dynsym #134` `0x4dc6d0`（`__cxa_thread_atexit_impl`）、颠倒回调 `0x436010`/`0x436020`、`0x537da0` `Cursor::read_line`、14 条 ZST `std::io::Empty`、2 条 `Cursor::is_read_vectored`、`0x9302a0` `libm::sqrtf`、`0x930b20`/`0x9492c0` `libc++abi`、`0x94b530`/`0x94b540` `libunwind::_Unwind_{SetGR,GetIP}`、3 条 `UnwindCursor` 虚表串读（`0x94bb60`/`0x94be40`/`0x94be50`）与 6 条 `reqwest/src/connect.rs` 虚表项。
 - **B1（`0x43c3c0` → `L6-v3-b1`，`real-missing: 3 → 2`）**：[v3_task_b1_43c3c0.tsv](../fixtures/v3_task_b1_43c3c0.tsv) / `v3_task_b1_43c3c0.py` 实证 `0x43c3c0`（175 B / 55 指令）为 `drop_in_place<std::io::error::Error>`（`na:other/drop-glue`，与 `0x45f160`/`0x4da5d0` `160/175 B` 同体、14/14 Linux 引用、0 游戏 ICF），启发式 `real-missing` 清零。
-- **B2–B6 源码修复蓝图**：[v3_gap_b2_effect_drawer.tsv](../fixtures/v3_gap_b2_effect_drawer.tsv)（`0x4eb2c0`，证实 `cross_platform_helpers.tsv:36` 为全表唯一误标）、[v3_gap_b3_signal_handler.tsv](../fixtures/v3_gap_b3_signal_handler.tsv)（`0x4b9490` Linux-only `SIGUSR1`/`SIGUSR2`）、[v3_gap_b4_crash_reporter.tsv](../fixtures/v3_gap_b4_crash_reporter.tsv)（`0x438220` 的启动条件及五份原件中的 `rustls` 字符串，单凭字符串无法确定目录查询实际使用的 TLS 后端）、[v3_gap_b5_game_server.tsv](../fixtures/v3_gap_b5_game_server.tsv)（`0x438830`/`0x4500c0`，新发现 `B5-04..B5-06` 三处差异含 `start` 遗漏清零 `cached_port`）与 [v3_gap_b6_backend_drop.tsv](../fixtures/v3_gap_b6_backend_drop.tsv)（`0x3b7dd0` 五端 `Drop` 与 LSDA 路径，0 `Drop` 于 client/server）。
+- **B2–B6 源码修复蓝图**：[v3_gap_b2_effect_drawer.tsv](../fixtures/v3_gap_b2_effect_drawer.tsv)（`0x4eb2c0`，当时只在 `cross_platform_helpers.tsv:36` 校正类别，另两条历史调用说明的后续勘误见 §731）、[v3_gap_b3_signal_handler.tsv](../fixtures/v3_gap_b3_signal_handler.tsv)（`0x4b9490` Linux-only `SIGUSR1`/`SIGUSR2`）、[v3_gap_b4_crash_reporter.tsv](../fixtures/v3_gap_b4_crash_reporter.tsv)（`0x438220` 的启动条件及五份原件中的 `rustls` 字符串，单凭字符串无法确定目录查询实际使用的 TLS 后端）、[v3_gap_b5_game_server.tsv](../fixtures/v3_gap_b5_game_server.tsv)（`0x438830`/`0x4500c0`，新发现 `B5-04..B5-06` 三处差异含 `start` 遗漏清零 `cached_port`）与 [v3_gap_b6_backend_drop.tsv](../fixtures/v3_gap_b6_backend_drop.tsv)（`0x3b7dd0` 五端 `Drop` 与 LSDA 路径，0 `Drop` 于 client/server）。
 
 ### 229.2 Task C / D / E / F：1,739 条 `unknown` 与分母外 `H_rest` 审计（0 新增漏检游戏方法）
 
@@ -7077,13 +7077,15 @@ P=.reference/venv/bin/python
 
 ## 235. Linux 诊断信号与回溯
 
-〔观测〕[B3](../fixtures/v3_gap_b3_signal_handler.tsv)的 Linux 2.0.60 入口 `0x4b9490` 是 155 字节的独立 FDE。`GraphwarRootNode::ready` 在 `0x3a2e2b` 取其地址，经 `0x9ba7c0` 在 `0x3a2e41 / 0x3a2e4c` 注册 10、12，随后安装 panic hook，再进入上次报告处理。Android arm64、Windows x64、macOS 双架构 2.0.60 的同一入口均先安装 panic hook，未见这两次注册。〔推断〕源码采用 Linux 条件和 C ABI。〔未知〕原标识符、可见性以及注册代码是否由单独的辅助方法内联。
+〔观测〕[B3](../fixtures/v3_gap_b3_signal_handler.tsv)的 Linux 2.0.60 入口 `0x4b9490` 是 155 字节的独立 FDE。`GraphwarRootNode::ready` 在 `0x3a2e2b` 取其地址，经 `0x9ba7c0` 在 `0x3a2e41 / 0x3a2e4c` 注册 10、12，随后安装 panic hook，再进入上次报告处理。Android arm64、Windows x64、macOS 双架构 2.0.60 的同一入口均先安装 panic hook，未见这两次注册。〔推断〕源码采用 Linux 条件和 C ABI。〔未知〕可见性以及注册代码是否由单独的辅助方法内联。
+
+〔观测〕Linux 2.0.50 的 `.symtab` 直接给出 `graphwarrust::backtracer::handle_interrupt`（`0x1e9780`，242 字节）。`INode::ready` 在 `0x1be1ab` 取其地址，经 `0x867450` 调用 `signal`。将两个 RIP 相对位移归零后，`0x1be1ab..0x1be1cf` 与 2.0.60 的 `0x3a2e2b..0x3a2e4f` 注册序列 36 字节相同。旧处理器在 `0x1e97e7` 经 `0x8667e0` 调用 `Backtrace::force_capture`（`0x5b9110`）。〔推断〕2.0.60 沿用旧名，现行源码与全局表采用 `handle_interrupt`。目标版未保留该符号，若取得目标版实名则以实名为准。v2 的 `signal_handler` 是暂名，v3 缺口表继续按当时来源引用它。
 
 〔逐位〕[原机码探针](../tools/signal_handler_oracle.py)和[11 条记录](../fixtures/signal_handler_truth.jsonl)保留三次注册的参数顺序，模拟旧处理器、相同处理器和失败返回。注册返回值未改变后续步骤。处理器输出 `Signal <有符号十进制编号>\n`，在 `0x4b94c9` 强制抓栈，再按 Display 写 `Backtrace: <内容>\n`。两个输出都写 fd 1。模拟零帧时内容为 `unsupported backtrace`，合成游标并令符号解析失败时打印两行 `<unknown>`，尾部共两个换行，随后经 `0x4b94fe` 释放。
 
 〔观测〕探针在抓栈锁 `0x9c3a10` 已占用时到达 `0x8f5d73` 的 futex 等待边界。在任一输出位置注入 `EPIPE` 都抵达打印失败 panic 入口，未执行系统等待和 panic 展开。〔推断〕信号打断持有同一把锁的线程时可能无法前进。[Linux 信号安全说明](https://man7.org/linux/man-pages/man7/signal-safety.7.html)解释了异步重入的限制。[Rust 的强制抓栈](https://doc.rust-lang.org/std/backtrace/struct.Backtrace.html#method.force_capture)不受回溯环境变量开关影响。
 
-〔观测〕复原端在 `ready` 注册[适配器](../../compat/runtime/linux_signals.rs)，回调只用原子操作暂存编号。`process` 取出一批请求，依序调用 [`backtracer::signal_handler`](../../src/backtracer.rs) 输出并抓栈。适配器在 64 位目标最多暂存 63 次，队满时舍弃新到请求。对操作系统已经合并的信号无从补计。扩展退出时仅在处理器仍属本扩展时恢复先前的信号配置。重复安装、被其他处理器接管、队满、清空和再次安装由独立测试子进程验证。
+〔观测〕复原端在 `ready` 注册[适配器](../../compat/runtime/linux_signals.rs)，回调只用原子操作暂存编号。`process` 取出一批请求，依序调用 [`backtracer::handle_interrupt`](../../src/backtracer.rs) 输出并抓栈。适配器在 64 位目标最多暂存 63 次，队满时舍弃新到请求。对操作系统已经合并的信号无从补计。扩展退出时仅在处理器仍属本扩展时恢复先前的信号配置。重复安装、被其他处理器接管、队满、清空和再次安装由独立测试子进程验证。
 
 〔观测〕[场景对照](../tools/signal_scene.py)只在独立回环网络内以空用户目录启动子进程，用 pidfd 向自己的测试进程逐次发 12、10、10。`RUST_BACKTRACE` 与 `RUST_LIB_BACKTRACE` 都设为 0。在主线程暂停一帧期间，原版在恢复前打印，开发版和玩家版在恢复后打印。各端三次都输出正确信号编号和非空回溯。**复原端抓到的是处理请求时的主循环栈**。主循环卡死时无法及时响应，不能用它替代原版现场栈。未测试所有并发时序和卸载中信号竞态。
 
@@ -13151,7 +13153,9 @@ libs=(--player "$P99" --player "$V99" --player "$P96" --player "$Z96")
 
 〔观测〕按 COFF 的 `.text` 节定义及辅助记录的尺寸划分相邻输入。开头两块有 CRT 入口，随后 16 块在 `[0x1390,0x1e314a)` 内，下一块仅 5 个分配相关入口。含 `graphwarrust` 的 1,760 条函数符号记录全在中间这 16 块内，包括泛型实例，未去重。每块均有一组互异的 `.llvm.` 数字后缀。`evaluate_token / evaluate_recursive / simplify_recursive / mutate_fine_tune` 分别在 `0x2cab0 / 0x2cbd0 / 0x2ce80 / 0x2fba0`，同属 `[0x24d50,0x49223)`。首项是局部符号，其余三项为外部符号。
 
-〔观测〕旧对照 `early2026` 的 249 处库路径含另一提交 `129f3b9964af4d4a709d1383930ade12dfe7c081`。同口径的 16 块中仅 15 块有上述后缀，1,932 条项目相关记录中，四个入口都是外部符号。该样本名沿用归档名，不据此推断构建日期。
+〔观测〕旧对照 `early2026` 的 249 处库路径含另一提交 `129f3b9964af4d4a709d1383930ade12dfe7c081`。同口径的 16 块中仅 15 块有上述后缀，1,932 条项目相关记录中，四个入口都是外部符号。
+
+〔逐位〕Windows 历史样本 `graphwarrust-early2026.dll` 与 Steam 应用 `3066840` 的 Windows 仓库 `3066842` 清单 `6777726757469505804` 中的 `graphwarrust.dll` 逐字节相同。二者均为 36,551,301 字节，SHA-256 为 `05c1830b2449e92b48c036bcbab5213e393c7ec90c817ea44dc3f9cd743a0540`。〔观测〕两份 DLL 的 COFF 时间戳字段均为 `0x66a941a2`（2024-07-30 19:40:18 UTC）。`early2026` 和 `win_old` 仅作归档标签。这个字段不能单独证明发布日期，映像相同也不能确定旧副本的取得时间。C-12 的同机对照另用 Windows 2.0.60（`ab490af6…b69fb8`），历史数学表的采样环境仍按 [§137](#137-windows-11-与-wine-的同机数值对照) 和 [§359](#359-两台处理器的-x87-舍入) 分列。
 
 〔推断〕2.0.60 适合用 16 个编译单元与本地 ThinLTO 做对照。节分块、后缀及数学库中的同形片段仍不足以唯一确定 Cargo 配置、MinGW 发行包或链接命令。
 
@@ -17767,4 +17771,98 @@ M=.reference/steam/sniper-3.0.20261110.268881/x86_64-linux-gnu/libm-2.31.so
 "$P" -B re/tools/prefire_continuous.py --binary "$B/prefire" --libm231 "$M"
 "$P" -B re/tools/test_ballistic_residuals.py
 cargo test --offline --locked --example prefire
+```
+
+## 728. 三份 Steam 历史包的来源
+
+〔观测〕SteamCMD 对应用 `3066840` 的三次下载分别返回下列 depot、清单及独立目录。表中目录相对于 `.reference/steam/`。版本取自包内的 `project.binary`。[离线检查](../tools/depot_history.py)固定三个目录共 12 个文件及 Windows 内嵌包的 SHA-256，只读本地样本。它不能从文件本身还原下载过程，也不能用来给录像指定房主、平台或录制版本。
+
+| 版本 | 平台 | Depot | Manifest | 目录 | Rust 库 SHA-256 |
+|---|---|---:|---:|---|---|
+| 2.0.50 | Linux | 3066841 | 4723880696326450501 | `2024-07-30` | `6eee7bb855d7fc46f6c9e9bb90bb233100b157e10b27c06c8fb9ba07e510db29` |
+| 2.0.50 | Windows | 3066842 | 6777726757469505804 | `2024-07-30-windows` | `05c1830b2449e92b48c036bcbab5213e393c7ec90c817ea44dc3f9cd743a0540` |
+| 2.0.54 | Linux | 3066841 | 5474053714991950359 | `2026-08-19` | `1fe7a7a3f24d8dc7daf19f122fb2c4d57b08127460823cd589726b1f1d6db5c4` |
+
+- 〔逐位〕2.0.50 Linux 库的摘要与 `e11ed015` 归档相同。Windows 库与本地 `graphwarrust-early2026.dll` 每一字节都相同，COFF 时间字为 `0x66a941a2`。保留历史文件名和表键，不按 `early2026` 推定发布时间。C-12 的目标 Windows 库仍按 §525 单独识别。
+- 〔逐位〕2.0.50 两端都是 Godot 4.2.2 的 v2 包。独立包与内嵌包各 589、586 项，共有路径 582 条，513 项内容相同，含全部 104 个 `.gd`。其余为 UID 缓存和 68 项资源，后者仅 304 个内部 ID 中的 139 个不同。资源路径相同不保证文件相同。
+- 〔逐位〕Linux 与 Mac 2.0.54 共有 692 项，459 项相同，含全部 105 个 `.gdc`。变动的 7 个字体、6 个 MP3、3 个 WAV 容器的受检载荷相同。〔观测〕在 Pillow 13.0.0、WebP 1.6.0 下，162 个字节不同的纹理容器中，150 个 RGBA 不同，79 个 alpha 不同，3 个非零 alpha 掩膜不同。未由此判定任何游戏碰撞或实际画面差异。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/depot_history.py --check
+python3 -B re/tools/depot_history.py --check --pixels
+"$P" -B re/tools/test_depot_history.py
+```
+
+## 729. Linux 旧版的模块与方法名
+
+〔观测〕[旧符号复算](../tools/linux_history_names.py)先核对 §728 两个 2.0.50 样本、旧 Windows 别名、Android 和 Windows 2.0.60、四版 Mac 的符号与摘要。[模块表](../fixtures/jul24_modules.tsv)按 Android 这 82 个模块逐行列出定义和引用。以下口径都限各自样本。
+
+- Linux 2.0.50 的 `.symtab` 有 1,315 条已定义 FUNC 的修饰名含 `graphwarrust`。从解名后路径的任意位置得到 [§8 归档](02-module-map.md)的 78 个模块。直接以项目模块开头的有 77 个模块、705 个入口。排去 13 个 serde 实现，重现旧表 76 个有计数的模块和 692 个入口，含普通 515、闭包 105、冷分支 36、初始化 36。旧表的 387 个方法名按模块内叶名去重，未保留同名方法的类型区别。本次不重判旧表行号范围。
+- 加入 OBJECT 后模块数为 79。`0x86a010` 的 `graphwar_id_maker::GraphwarIdMaker::get_unique_id::CURRENT_ID` 是 4 字节 LOCAL OBJECT，初值为 1。扫描器现要求模块名后还有 `::`，从而排除泛型参数中的根类型 `graphwarrust::GraphwarExtension`。目标 Android 模块数仍为 82。
+- [方法表](../fixtures/jul24_methods.tsv)按模块、类型、方法分组。515 个普通入口形成 388 键。另有 4 键只见冷分支、36 键只见闭包。当前源码按同类型命中 387 个普通键、含父名 427 个键。唯一没有同名声明的是旧版 `GraphwarDrawUtil::set_plane_transform`。旧版有符号不足以证明目标仍有独立边界。
+- Android 缺 26 个旧普通键的独立符号，合并四版 Mac 后还差 17。其中 7 个也见于目标 Windows，另 9 个见于旧 Windows。余下的 `backtracer::handle_interrupt` 在 Linux 2.0.50 有独立符号。〔推断〕按 §235 的注册与回调证据采用该名，目标 Linux 已删符号，标识符本身未获直接证明。已冻结的 v2 名称和 SG-03 的时序差异均保留。
+
+〔逐位〕[离线执行](../tools/linux_history_contracts.py)替换抓栈、输出和注册接口，三版各试三组注册返回值和三个回调入参。只归零 RIP 寻址与直接调用的相对位移时，三版 36 字节注册片段相同，两个 2026 版本的 155 字节回调相同。另在仅回环网络中对原版和新编开发、普通、录像库各跑 §235 的 `signal_scene.py`。〔观测〕原版三次均在恢复前打印，三份复原库均在恢复后打印。进程级投递不确定原版是哪条线程收信号。
+
+〔观测〕旧 Linux 的 `get_join_address`（`0x1c6680`）九组输入均先查 LAN，缺项再查 Broker。`GraphwarLongPressAnimation` 的 `start/stop`（`0x1b6540/0x1b65f0`）各执行两次，每次发起一次重绘。四个冷入口 `0x8b440/0x9cb60/0x9c150/0x9bf90` 还给出特效、事件判别、目录处理、目标移除四个父名及对应位置。冷入口地址不能当成父函数地址，旧版布局也不直接套用到目标。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/linux_history_names.py --check
+"$P" -B re/tools/linux_history_contracts.py
+```
+
+〔逐位〕[回调体对照](../tools/signal_body.py)取 1.99.1 普通与录像库、1.96.0 普通与 v0 库。四份优化库与原版 `0x4b9490` 各有 13 个引用。只归零这 13 个四字节位移，其余字节与位置相同，归一后 155 字节的 SHA-256 为 `9ddc55968a68d6aeff467540d368443559e80b0cd462f59f52c04f0f97d1b5a2`。另核打印模板、格式化、抓栈、析构与异常路径的引用目标。每库均拒绝五个错接负例。
+
+〔观测〕四份库的 `ready+0x1b` 都调用 `install`，两次注册传入的都是 `record`。后者只更新待处理值。`process` 交换该值后才在 `+0x5d`（录像）或 `+0x6d`（其余三份）调用 `handle_interrupt`。上述字节比较不包括被调函数内部、收信线程或现场栈。实际等待次序以 §235 的场景对照为准。
+
+```bash
+# 四个变量分别指向未剥离符号的已构建 Linux 动态库文件
+.reference/venv/bin/python -B re/tools/signal_body.py --check --negative \
+  --player "$PLAYER" --player "$VIDEO" --player "$PLAYER96" --player "$V0"
+```
+
+## 730. 已定义符号与导入项
+
+〔观测〕`readelf -sW` 的 `Value` 是第二列，判定导入项要看第七列 `Ndx`。先前五个读表处错误地将第二列和 `UND` 比较。下表合并 `.dynsym` 与 `.symtab` 的 FUNC 行，保留两表重复。另从 ELF64 节表直接读取 `st_shndx`，检查对应定义的地址、大小和去版本名。两份已剥离的 Linux 库只见动态表，后两行的 2 个地址不代表库中只有 2 个函数。
+
+| 样本 | 原始行 | UND | 已定义行 | 不同的 `.text` 起点 |
+|---|---:|---:|---:|---:|
+| Android 2.0.60 | 18,793 | 244 | 18,549 | 12,609 |
+| Linux 2.0.50 | 13,086 | 286 | 12,800 | 11,870 |
+| Linux 2.0.54 | 129 | 127 | 2 | 2 |
+| Linux 2.0.60 | 131 | 129 | 2 | 2 |
+
+〔逐位〕上述导入项都在零地址且长度为零。用空缓存分别重建 `name_to_addr.tsv`、`sym_match.tsv`、`seq_align.tsv`，743、1,300、13,263 行及七张序列中间表、旧 Linux 符号报告与修正前相同。保留 `seq_align.py` 预注册正文及摘要。没有据此重判每个历史命名。
+
+〔观测〕[名称普查](../fixtures/name_crate_audit.tsv)按已定义的不同名字计数。Android 为 17,640，项目归属 970。Linux 2.0.60 为 2，项目归属 0。四份物证都须匹配摘要才能生成台账。Android 已交付且落到地址的行按现行表为 326，旧汇总为 327。故意改回旧数会使 `--check` 失败。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/test_defined_elf_funcs.py
+"$P" -B re/tools/name_crate_audit.py --check
+for v in android-2.0.60 2024-07-30 2026-08-19 2026-08-28; do
+  LC_ALL=C readelf -sW ".reference/steam/$v/libgraphwarrust.so" |
+    awk '$4=="FUNC"{if($7=="UND")u++;else d++}END{print u,d}'
+done
+```
+
+## 731. 棋盘坐标变换与镜像判断
+
+〔观测〕§729 唯一没有同名源码声明的旧普通方法是 `GraphwarDrawUtil::set_plane_transform`。在 Linux 2.0.50 中，`EffectDrawer`、`EntityDrawer`、`GraphwarPlane` 的 `draw` 分别从 `0x1246b2 / 0x14e917 / 0x126dfe` 调用 `0x195210`。Windows 2.0.50 中三处从 `0x18011767a / 0x18011438b / 0x180172cc9` 调用 `0x18004ab50`。Windows 地址是首选基址加 RVA。
+
+〔观测〕旧 Windows 助手从 `0x18004ac02` 调 `get_team_overview`（`0x18004a550`），在本体内计算水平镜像。另一个独立入口 `is_reversed`（`0x18004ab10`）也在 `0x18004ab14` 查询队伍。整段 `.text` 的 E8/E9 相对目标扫描找回以上三处变换调用，未找到去往 `is_reversed` 的直接调用或跳转。已改正[跨平台表](../fixtures/cross_platform_helpers.tsv)中“前者调用后者”的描述。未排除取地址、间接调用或优化前源码的调用关系。
+
+〔逐位〕[离线对照](../tools/plane_transform_history.py)从旧助手起点或后续绘制体的首次取尺寸调用处开始，替换控件尺寸、队伍概览及对象检查，停在画布接口。每条路径交叉 8 组尺寸（含正负零）与 16 组布尔值。设队伍字节按顺序为 `a,b,c,d`，尺寸为 `w,h`。平移取 `(w/2,h/2)`，旋转取正零，纵向缩放取 `−w/50`，横向取 `w/50` 并在 `(b && !a) || (d && !c)` 时反号。
+
+- 两个 2.0.50 助手、Linux 2.0.54 和 Linux、Windows、Android 2.0.60 的四组三处绘制，共 14 条原件路径。六份本机编译的优化库各三处，另有 18 条。共 4,096 组画布调用的五个 f32 参数逐位吻合。另核旧 Windows 独立谓词 16 组。错误调用目标、反转横向符号和丢失有符号零三个反例均被拒绝。
+- 〔未知〕2.0.60 是否保留同名源码方法。现有证据支持保留三处变换与 `entity_drawer::team_mirror`。未检验 Mac、实际队伍生成、无客户端路径或光栅化，不能据此判断整帧一致。
+
+```bash
+# L 为四份 Linux 库所在目录，另两项指向 Windows x64 与 Android arm64 优化库
+.reference/venv/bin/python -B re/tools/plane_transform_history.py --negative \
+  --player "$L/player/libgw2_rebuild.so" --player "$L/video/libgw2_rebuild.so" \
+  --player "$L/player96/libgw2_rebuild.so" --player "$L/p96v0/libgw2_rebuild.so" \
+  --player "$WINDOWS_DLL" --player "$ANDROID_SO"
 ```

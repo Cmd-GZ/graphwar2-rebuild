@@ -45,8 +45,8 @@ fn delivery_and_restore() {
         assert_eq!(unsafe { libc::raise(signal) }, 0);
     }
     println!("raised");
-    dispatch(crate::backtracer::signal_handler);
-    dispatch(crate::backtracer::signal_handler);
+    dispatch(crate::backtracer::handle_interrupt);
+    dispatch(crate::backtracer::handle_interrupt);
 
     // Fill every position, then verify overflow preserves outstanding work.
     for _ in 1..usize::BITS {

@@ -13,7 +13,7 @@ pub const OS_NAME_FALLBACK: &str = "unknown";
 pub const PANIC_LOG_CAP: usize = 10240;
 
 #[cfg(target_os = "linux")]
-pub(crate) extern "C" fn signal_handler(signal: libc::c_int) {
+pub(crate) extern "C" fn handle_interrupt(signal: libc::c_int) {
     println!("Signal {signal}");
     let trace = std::backtrace::Backtrace::force_capture();
     println!("Backtrace: {trace}");

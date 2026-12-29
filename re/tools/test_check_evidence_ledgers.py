@@ -625,6 +625,21 @@ class TestCheckEvidenceLedgers(unittest.TestCase):
             self.assertTrue(any("non-248 real-missing set" in e for e in errors), errors)
             self.assertTrue(any("L6-v2-d34 entry at 0x4b9490" in e for e in errors), errors)
 
+    def test_v2_signal_name_stays_historical_only(self) -> None:
+        for file, field, before, after in (
+            ("global_triage.tsv", "name", "handle_interrupt", "signal_handler"),
+            ("v2_task_d34_calls_lea.tsv", "concrete_symbol", "signal_handler", "handle_interrupt"),
+        ):
+            with self.subTest(file=file), tempfile.TemporaryDirectory() as tmp:
+                fx = copy_ledgers(Path(tmp))
+                path = fx / file
+                _, rows = cel.read_tsv_rows(path)
+                symbol, = (r[field] for _, r in rows if r["addr"] == "0x4b9490")
+                self.assertIn(before, symbol)
+                mutate_tsv_row(path, "addr", "0x4b9490", field, symbol.replace(before, after))
+                errors, _ = cel.validate_ledgers(fx, self.elf_index)
+                self.assertTrue(any("0x4b9490" in e and "L6-v2-d34" in e for e in errors), errors)
+
     def test_v3_a2_unexpected_cross_table_offdenom_duplicate_rejected(self) -> None:
         """Task A2 Neg 1: Re-using an off-denom FDE from C1 inside C48 (replacing a distinct
         C48 row so per-table counts stay unchanged) MUST be caught by global cross-table seen_off."""

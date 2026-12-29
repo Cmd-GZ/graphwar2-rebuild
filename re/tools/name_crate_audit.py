@@ -8,8 +8,9 @@
 但「判据换了以后，每个构建到底多认/少认了多少名字」必须能**独立复算**，而不是
 信某次运行的控制台输出。
 
-    .venv/bin/python tools/name_crate_audit.py            # 写 fixtures/name_crate_audit.tsv
-    .venv/bin/python tools/name_crate_audit.py --print    # 只打印，不写文件
+    .reference/venv/bin/python re/tools/name_crate_audit.py            # 写 fixtures/name_crate_audit.tsv
+    .reference/venv/bin/python re/tools/name_crate_audit.py --check    # 复算并逐字节核对
+    .reference/venv/bin/python re/tools/name_crate_audit.py --print    # 只打印，不写文件
 
 ## 三个口径（同一批符号，只换判据）
 
@@ -29,6 +30,7 @@
 
 import argparse
 import collections
+import hashlib
 import os
 import re
 import subprocess
@@ -47,17 +49,35 @@ import sym_match as SM    # noqa: E402
 # 参考二进制的根（与 sym_match/three_way_match 同一个解析方式；子 agent 的克隆层级更深）
 GW2 = SM.GW2
 
+# These are specimen labels. "early2026" also occurs in Windows depot
+# 3066842, manifest 6777726757469505804. Keep the legacy cache names.
+def _windows_path(label, *other):
+    paths = [
+        os.path.join(GW2, ".reference", "windows", "graphwarrust-" + label + ".dll"),
+        os.path.join(GW2, ".reference", "steam", "windows-" + label, "graphwarrust.dll"),
+    ]
+    paths.extend(os.path.join(GW2, ".reference", "steam", d, "graphwarrust.dll") for d in other)
+    return next((p for p in paths if os.path.isfile(p)), paths[0])
+
+
+BUILD_SHA256 = {
+    "android-2.0.60": "8a612e954a030f86184667e88ec25797c9af538c2ab28b63549fe2b46b9554df",
+    "linux-2026-08-28": "9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187",
+    "windows-2.0.60": "ab490af6686122487656966997c4bae396098dd18fb4af67213d4f5236b69fb8",
+    "windows-early2026": "05c1830b2449e92b48c036bcbab5213e393c7ec90c817ea44dc3f9cd743a0540",
+}
+
 BUILDS = [
     # (标签, 格式, 路径, 说明)
     ("android-2.0.60", "elf-arm64",
      os.path.join(GW2, ".reference/steam/android-2.0.60/libgraphwarrust.so"),
      "名字来源（未 strip，.symtab）"),
     ("windows-2.0.60", "pe-x86_64",
-     os.path.join(GW2, ".reference/steam/windows-2.0.60/graphwarrust.dll"),
+     _windows_path("2.0.60"),
      "名字来源（COFF 符号表）"),
     ("windows-early2026", "pe-x86_64",
-     os.path.join(GW2, ".reference/steam/windows-early2026/graphwarrust.dll"),
-     "上一版，仅作对照"),
+     _windows_path("early2026", "2024-07-30-windows"),
+     "历史样本，清单 6777726757469505804，仅作对照"),
     ("linux-2026-08-28", "elf-x86_64",
      os.path.join(GW2, ".reference/steam/2026-08-28/libgraphwarrust.so"),
      "**目标**（被 strip，应 0 个名字）"),
@@ -81,12 +101,12 @@ COLS = ["build", "format", "symbols", "game_total", "sym_prefix_only", "sym_impl
 
 
 def elf_symbols(path):
-    """唯一定义的 `FUNC` 符号名（`.symtab`；stripped 时为空）。"""
-    out = subprocess.run(["readelf", "-sW", path], capture_output=True, text=True).stdout
+    """Defined FUNC names in both symbol tables. The Ndx column identifies imports."""
+    out = subprocess.run(["readelf", "-sW", path], capture_output=True, text=True, check=True).stdout
     names = set()
     for line in out.splitlines():
         f = line.split()
-        if len(f) < 8 or f[3] != "FUNC" or f[1] == "UND":
+        if len(f) < 8 or f[3] != "FUNC" or f[6] == "UND":
             continue
         names.add(f[7])
     return sorted(names)
@@ -117,8 +137,6 @@ def is_prefix_only(n):
 
 
 def census(tag, fmt, path, note):
-    if not os.path.exists(path):
-        return None, None
     names = elf_symbols(path) if fmt.startswith("elf") else pe_symbols(path)
     dem = dict(zip(names, NB.demangle(names)))
     game = [n for n in names if rust_sym.is_game_name(n)]
@@ -164,8 +182,6 @@ def delivered_rows():
     out = []
     for rel, cols, ai, side in DELIVERED:
         p = os.path.join(REPO, rel)
-        if not os.path.exists(p):
-            continue
         for line in open(p, encoding="utf-8"):
             if line.startswith("#") or not line.strip():
                 continue
@@ -181,17 +197,21 @@ def delivered_rows():
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--print", dest="do_print", action="store_true",
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="与已有台账逐字节比较，不写文件")
+    mode.add_argument("--print", dest="do_print", action="store_true",
                     help="只打印，不写 fixtures/name_crate_audit.tsv")
     ap.add_argument("--out", default=os.path.join(REPO, "fixtures/name_crate_audit.tsv"))
     o = ap.parse_args(argv)
 
     rows, states = [], {}
     for tag, fmt, path, note in BUILDS:
+        if not os.path.isfile(path):
+            ap.error("缺少构建样本：" + path)
+        with open(path, "rb") as src:
+            if hashlib.sha256(src.read()).hexdigest() != BUILD_SHA256[tag]:
+                ap.error("构建样本指纹不符：" + tag)
         row, extra = census(tag, fmt, path, note)
-        if row is None:
-            sys.stderr.write("跳过（文件不存在）：%s\n" % path)
-            continue
         rows.append(row)
         states[tag] = extra
 
@@ -199,8 +219,8 @@ def main(argv=None):
     landed = {k for _rel, k, _a, _s in drows}
 
     L = []
-    L.append("# 由 tools/name_crate_audit.py 生成，不要手改（重跑会覆盖）。")
-    L.append("# 判据（唯一实现在 tools/rust_sym.py，**不是**子串匹配）：legacy mangling")
+    L.append("# 由 re/tools/name_crate_audit.py 生成。ELF 计两张符号表已定义 FUNC 的去重名称，排除 UND。")
+    L.append("# 判据（唯一实现在 re/tools/rust_sym.py，**不是**子串匹配）：legacy mangling")
     L.append("#   `_ZN<len><elem><elem>…17h<hex>E` 逐段按**十进制长度前缀**切分，")
     L.append("# 取路径首段（或 `<SELF as TRAIT>` 的 SELF 首段）作为 crate 名。")
     L.append("#   direct      `_ZN12graphwarrust…`                    首段就是 crate 名")
@@ -274,10 +294,14 @@ def main(argv=None):
         L.append("\t".join([side, str(tot), str(len(lost_keys)), str(len(lost_addrs))]))
 
     text = "\n".join(L) + "\n"
-    if o.do_print:
+    if o.check:
+        with open(o.out, "rb") as old:
+            if old.read() != text.encode("utf-8"):
+                ap.error("普查与磁盘台账不符")
+    elif o.do_print:
         sys.stdout.write(text)
     else:
-        with open(o.out, "w", encoding="utf-8") as fh:
+        with open(o.out, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
         sys.stderr.write("写出 %s（%d 个构建）\n" % (o.out, len(rows)))
     for r in rows:

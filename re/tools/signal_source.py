@@ -36,9 +36,9 @@ def verify(root):
         return (root / rel).read_text(encoding="utf-8")
 
     bt = read("src/backtracer.rs")
-    check_method(bt, "signal_handler", '''
+    check_method(bt, "handle_interrupt", '''
         #[cfg(target_os = "linux")]
-        pub(crate) extern "C" fn signal_handler(signal: libc::c_int) {
+        pub(crate) extern "C" fn handle_interrupt(signal: libc::c_int) {
             println!("Signal {signal}");
             let trace = std::backtrace::Backtrace::force_capture();
             println!("Backtrace: {trace}");
@@ -54,7 +54,7 @@ def verify(root):
     check_method(node, "process", '''
         fn process(&mut self, _delta: f64) {
             #[cfg(target_os = "linux")]
-            crate::linux_signals::dispatch(crate::backtracer::signal_handler);
+            crate::linux_signals::dispatch(crate::backtracer::handle_interrupt);
     ''')
     check_method(read("src/lib.rs"), "on_stage_deinit", '''
         fn on_stage_deinit(stage: godot::init::InitStage) {

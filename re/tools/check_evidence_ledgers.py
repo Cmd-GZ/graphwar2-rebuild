@@ -1242,8 +1242,8 @@ def _validate_v2_ledgers(
                 old = '"graphwarrust::backtracer::signal_handler [Linux-only extern ""C"" fn(c_int) for SIGUSR1/SIGUSR2]"'
                 if (cls, sub, sym) != ("real-missing", "backtracer", old):
                     errors.append(f"{key}: {layer} entry at {addr:#x} changed the historical SG-03 signal")
-                cls, sub, sym = "implemented", "entry:no-loc", "graphwarrust::backtracer::signal_handler"
-                evid += "；SG-03 名称推断，抓栈延后，见 fixtures/v3_gap_b3_signal_handler.tsv"
+                cls, sub, sym = "implemented", "entry:no-loc", "graphwarrust::backtracer::handle_interrupt"
+                evid += "；SG-03 名称据 Linux 2.0.50 推断，抓栈延后，见 docs/06-verification.md §235 与 fixtures/v3_gap_b3_signal_handler.tsv"
             record_in_denom(layer, tsv_name, addr, cls, sub, module, sym, "entry", evid)
 
     # 5-6. v2_task_e13_short.tsv (286) & v2_task_e2_short.tsv (273)

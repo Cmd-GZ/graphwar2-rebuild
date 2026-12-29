@@ -157,8 +157,11 @@ TOOL_VERSION = "2"      # 2 = 模块分母改由未 strip 符号表定（78 → 
 #   只用 binutils（`readelf` + `c++filt`，与 `e11ed015` 的 `docs/02` §18.9 同一套），不引第三方库。
 #   返回 None = 这份二进制不在本机（SKIP），不让它变成硬依赖。
 # ---------------------------------------------------------------------------
-_MOD_ANY = re.compile(r"graphwarrust(?:\[[0-9a-f]+\])?::([A-Za-z0-9_]+)(?:::|\b)")
-_MOD_DEF = re.compile(r"^graphwarrust::([A-Za-z0-9_]+)::")
+# Require a path below the module. A bare crate-root type can occur inside a
+# generic argument, e.g. a binding parameterized by graphwarrust::GraphwarExtension.
+_MOD_PATH = r"graphwarrust(?:\[[0-9a-f]+\])?::([A-Za-z0-9_]+)::"
+_MOD_ANY = re.compile(r"\b" + _MOD_PATH)
+_MOD_DEF = re.compile("^" + _MOD_PATH)
 _SYM_LINE = re.compile(r"^\s*\d+:\s+([0-9a-f]+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$")
 
 
@@ -1183,7 +1186,7 @@ def module_denominator_audit(rows, loc_lit, android=None, legacy=None):
         "# module_denom_audit.tsv —— 模块分母三方差集表（T112；模块 78 → %d）" % len(android),
         "# 口径/判据/正负对照：fixtures/module_denom_plan.txt（§A 判据、§B 正对照、§C 负对照）",
         "# 主证据：%s（arm64 2.0.60，`.symtab` 未 strip）" % os.path.relpath(ANDROID_SO, REPO_ROOT),
-        "# 旁证：docs/02 §8 A 表的 78 个名字（2024-07-30 x86-64 未 strip 版；本机**没有**那份二进制，只能用已入库的表）",
+        "# 旁证：docs/02 §8 A 表的 78 个名字（Linux 2.0.50，仅 FUNC；含 OBJECT 的 79 项另见 fixtures/jul24_modules.tsv）",
         "# 列：module | android=J1'（任意路径出现）| matrix=矩阵 scope | src_top=src/<模块> 顶层同名文件"
         " | verdict=判定 | android_j1=J1 定义路径的 FUNC/OBJECT 条数"
         " | loc_lit=Linux .so alloc 段里 `src/<模块>.rs` 字面量次数（0 = 旧 Location 口径的盲区）"

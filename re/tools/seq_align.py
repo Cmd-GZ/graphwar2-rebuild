@@ -4,7 +4,8 @@
 ## 一句话
 
 两条**有序**函数序列 —— A = x86-64 `2026-08-28`（13,263，体量 = 下一条起点 − 本起点）、
-B = Android `2.0.60` arm64 `.symtab` 的 FUNC（18,793 个符号 → **12,609 个不同 .text 起点**，体量 = `st_size`）——
+B = Android `2.0.60` arm64 已定义 FUNC（观测到 `.symtab` 18,548 行及 `.dynsym` 1 行
+→ **12,609 个不同 .text 起点**，体量 = `st_size`）——
 做**保序全局对齐**（带状 DP + sum-product 前后向 → 每格匹配后验），
 让 12,736 个一个 `Location` 都不引用的 x86 函数拿到「顺序推断」的对侧 arm64 函数（及其名字）。
 
@@ -109,6 +110,7 @@ PREREG = {
     "seq": {
         "x86": "funcstarts_ghidra_va.pkl（值域实测 = ELF VA 0x37b940..0x94eb84，即 x86 .text）",
         "x86_size": "下一条起点 − 本起点；最后一条用 .text 末尾补",
+        # 保留预注册原文及其哈希。旧计数含两表共 244 行 UND，均在 .text 外。
         "arm64": "android-2.0.60 .symtab 的 STT_FUNC（18,793 条 → .text 内 12,609 个不同起点）",
         "arm64_size": "st_size",
     },
@@ -166,11 +168,11 @@ def text_bounds(so):
 
 
 def func_symbols(so):
-    """`[(mangled, addr, size)]`：`.symtab` 里已定义的 FUNC（与 tools/sym_match.py 同口径）。"""
+    """readelf -sW 的已定义 FUNC 行（含动态表重复项）。"""
     rows = []
     for line in readelf("-sW", so).splitlines():
         p = line.split()
-        if len(p) < 8 or p[3] != "FUNC" or p[1] == "UND":
+        if len(p) < 8 or p[3] != "FUNC" or p[6] == "UND":
             continue
         try:
             rows.append((p[7], int(p[1], 16), int(p[2])))
@@ -708,7 +710,7 @@ def cmd_truth(args):
     write_tsv(wpath(work, "arm64.seq.tsv"), ["addr", "size", "name"],
               [dict(addr="0x%x" % a, size=s, name=n) for a, s, n in arms],
               comment=["任务 93 · arm64 序列：android-2.0.60 .symtab STT_FUNC ∩ .text，不同起点，size = st_size"])
-    print("x86 %d  arm64 %d（符号条目 %d）" % (len(xs), len(arms), len(func_symbols(ARM64_SO))))
+    print("x86 %d  arm64 %d（已定义 FUNC 行 %d）" % (len(xs), len(arms), len(func_symbols(ARM64_SO))))
 
     sys.path.insert(0, HERE)
     import callgraph_fingerprint as F
@@ -997,7 +999,6 @@ def cmd_selftest(args):
     cfg = dict(PREREG)
     js, qb, mg, fo, st, _ = align(sa, sb, cfg)
     hit = sum(1 for i, j in m.items() if int(js[i]) == j)
-    hitall = sum(1 for i in range(len(sa)) if int(js[i]) == m.get(i, -2))
     print("自检①（保序 + 15%% 删 + 300 插入 + 3%% 增 + 18%% 体量噪声）：%d/%d = %.1f%%  格数 %d"
           % (hit, len(m), 100.0 * hit / len(m), st["cells"]))
     print("   档位标定（q_min=%s tier_margin=%s）："

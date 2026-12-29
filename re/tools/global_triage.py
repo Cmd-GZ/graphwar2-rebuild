@@ -1741,11 +1741,11 @@ def v2_d34_entries(starts, cov, previous):
                 module = f"src/{m.group(1)}.rs"
         evid = f"{grade} {subtask} {owner}；见 fixtures/{tsv_name} 与 {tool_path}"
         if addr == 0x4B9490:
-            if (cls, sub, module) != (CLS_REAL, "backtracer", "src/backtracer.rs") or not sym.startswith(
-                    '"graphwarrust::backtracer::signal_handler [Linux-only extern ""C""'):
+            old = '"graphwarrust::backtracer::signal_handler [Linux-only extern ""C"" fn(c_int) for SIGUSR1/SIGUSR2]"'
+            if (cls, sub, module, sym) != (CLS_REAL, "backtracer", "src/backtracer.rs", old):
                 raise ValueError(f"{tsv_name} {addr:#x}: expected the historical SG-03 signal")
-            cls, sub, sym = CLS_IMPL, "entry:no-loc", "graphwarrust::backtracer::signal_handler"
-            evid += "；SG-03 名称推断，抓栈延后，见 fixtures/v3_gap_b3_signal_handler.tsv"
+            cls, sub, sym = CLS_IMPL, "entry:no-loc", "graphwarrust::backtracer::handle_interrupt"
+            evid += "；SG-03 名称据 Linux 2.0.50 推断，抓栈延后，见 docs/06-verification.md §235 与 fixtures/v3_gap_b3_signal_handler.tsv"
         out[addr] = dict(
             cls=cls, sub=sub, layer="L6-v2-d34", module=module,
             name=sym, attributed="entry", evid=evid,

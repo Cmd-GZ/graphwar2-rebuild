@@ -306,14 +306,14 @@ class Elf:
         return None
 
     def func_symbols(self):
-        """[(mangled, addr, size)]：`.symtab` 里已定义的 FUNC。stripped ⇒ []。"""
+        """readelf -sW 的已定义 FUNC 行（含动态表重复项）。无 .symtab 时返回 []。"""
         if ".symtab" not in self.sec:
             return []
         rows = []
         for line in subprocess.run(["readelf", "-sW", self.path],
                                    capture_output=True, text=True).stdout.splitlines():
             p = line.split()
-            if len(p) < 8 or p[3] != "FUNC" or p[1] == "UND":
+            if len(p) < 8 or p[3] != "FUNC" or p[6] == "UND":
                 continue
             try:
                 rows.append((p[7], int(p[1], 16), int(p[2])))
@@ -963,8 +963,8 @@ class Matcher:
         for x, f in self.x86.items():
             for v in f["consts"]:
                 ix[v].append(x)
-        keys = [v for v, l in ia.items()
-                if len(l) <= RARE and v in ix and len(ix[v]) <= RARE]
+        keys = [v for v, hits in ia.items()
+                if len(hits) <= RARE and v in ix and len(ix[v]) <= RARE]
         got = 0
         for a, fa in self.arm.items():
             if a in self.mp:
@@ -1153,7 +1153,6 @@ class Matcher:
                 runs.append(cur)
 
         n = 0
-        GAP = -0.9
         for run in runs:
             for (i1, j1), (i2, j2) in zip(run, run[1:]):
                 da, dx = i2 - i1, j2 - j1

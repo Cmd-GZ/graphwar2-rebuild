@@ -2535,7 +2535,7 @@ impl INode for GraphwarRootNode {
     /// the 60 Hz backend runtime, state transitions, and HTTP debug logger polling.
     fn process(&mut self, _delta: f64) {
         #[cfg(target_os = "linux")]
-        crate::linux_signals::dispatch(crate::backtracer::signal_handler);
+        crate::linux_signals::dispatch(crate::backtracer::handle_interrupt);
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_process();
         self.process_media_capture_frame();
