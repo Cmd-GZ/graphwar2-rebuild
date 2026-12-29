@@ -314,9 +314,7 @@
         let batch = p.borrow().event_queue.borrow_mut().drain_tags();
         assert_eq!(batch[0], Event::ClearObstacles);
         assert!(batch.iter().filter(|&&ev| ev == Event::AddObstacle).count() >= 5);
-        let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(
-            &generator.modules,
-        );
+        let paths = GraphwarPathCalculator { modules: generator.modules.clone() }.calculate_paths();
         assert!(paths[&1].contains(&2) && paths[&2].contains(&1));
         assert!(p.borrow().event_queue.borrow().is_empty());
     }

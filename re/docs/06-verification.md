@@ -7364,6 +7364,7 @@ export CARGO_HOME="$PWD/.reference/cargo-home" CARGO_TARGET_DIR="$PWD/.reference
 P=.reference/venv/bin/python
 cargo build --release --locked --offline -p gw2-rebuild --no-default-features --features player-build
 # 可追加 --previous 指定按同样参数编译的 795b8b1f 玩家库。
+# §719 之前使用 V32 格键的元组方向版本改传 --tuple-player，见 §720。
 for mode in -B -BO; do
   "$P" "$mode" re/tools/level_generator_oracle.py --check
   "$P" "$mode" re/tools/path_grid_oracle.py --check --player "$CARGO_TARGET_DIR/release/libgw2_rebuild.so"
@@ -17574,4 +17575,54 @@ P=.reference/venv/bin/python
 
 ```bash
 .reference/venv/bin/python -B re/tools/campaign_layout_matrix.py --check --negative --player "$PLAYER" --previous "$BEFORE_02e2853b"
+```
+
+## 719. 路径计算器的接收者和方向向量
+
+〔观测〕在五份 2.0.60 镜像的普通房验收回调里，[接收者探针](../tools/path_receiver.py)跟到 `calculate_paths` 的参数。位置、障碍查询共用这个栈槽。空布局返回后，士兵和队伍查询走另一个槽。两槽指向同一分配块，弱计数从 2 经 3、4、3 回到 2。下表两列偏移相对调用者栈指针，只比较槽关系。
+
+| 原件 | 回调 | 路径 | 士兵/队伍 | 路径槽 | 共享扩容入口 |
+|---|---|---|---|---|---|
+| Linux | 0x4661a0 | 0x467530 | +0x78 | +0x88 | 0x460d00 |
+| Android | 0x3db8a8 | 0x3dca1c | +0x20 | +0x28 | 0x3ed7b0 |
+| Windows | 0x1800d6cb0 | 0x18004d490 | +0x88 | +0xa0 | 0x1801a3cb0 |
+| Mac Intel | 0x17b130 | 0x13fb60 | +0x58 | +0x40 | 0x594c70 |
+| Mac ARM | 0x81d9c | 0x11e8a0 | +0x28 | +0x30 | 0x4c7fc8 |
+
+〔观测〕每份原件和新旧各六份玩家库分别走一次空布局和九次失败。控制模块查找、实体枚举、起点返回值、线程局部种子、扩容及去重结果，在指定借用前注入共享计数上限。记录实际 panic 参数里的坐标、种子增量及当时的计数。四次取空值、五次借用失败，各次均停在入口，未展开栈。保留坐标集合但对调内外位置查找、修改列号、让两槽别名三种负例均被拒绝。
+
+| 失败顺序 | 原件行列 | 此版行列 | 已取种子数 |
+|---|---|---|---|
+| 外层位置模块、枚举 | 45:108、49:38 | 26:108、30:38 | 0、1 |
+| 内层位置、障碍模块 | 59:108、60:113 | 40:108、41:113 | 1、1 |
+| 内层枚举、候选位置借用 | 65:45、66:48 | 46:45、47:48 | 2、2 |
+| 起点借用、缺失 | 86:37、86:70 | 63:37、63:70 | 3、3 |
+| 障碍借用 | 105:71 | 73:71 | 3 |
+
+〔观测〕两份 Mac 原件的六处调用共用一个扩容入口，Rust v0 别名集合均为 `V32`、`vector2d::Vector2D<i32>`。新库五份保留泛型名的构建与之相符，`9f30d6fa` 的对应集合是 `V32` 和 `(i32, i32)`。Linux 1.96.0 旧式符号构建和其余三份原件各自不足以确定这个集合。
+
+〔推断〕普通房与战役统一构造持有 `modules: Weak<_>` 的 `GraphwarPathCalculator`，按 `&self` 调用，按单个起点和障碍查询分出两个私有方法。格键和栈用 `V32`，上下方向用 `Vector2D<i32>`。九列与原件一致，行偏移分三段。旧版显式传 `&Weak` 也能产生相同的传址关系和方向字节。共享入口还允许在边界转换并交换两种向量。〔未知〕原始签名、字段名与可见性、内联方法的名字及正常对局能否触发上述错误。
+
+## 720. 半格寻路的跨平台访问次序
+
+〔观测〕[跨平台探针](../tools/path_grid_cross.py)使用 §719 五份原件及新旧各一份 Android、Windows 玩家库。执行模块登记、`set_position`、寻路、实际插入、扩容及遮罩查询。固定管理器存储、地形和散列种子，提供分配器、同步及运行库替身。Windows 先核对独立建表的键、横纵坐标、半径和控制区，再按 Linux 参照装入相同表和遮罩。按每个起点依次比较借还、入栈、出栈查询、记录命中及释放。分平台处理控制组宽度和延迟初始化的锁。以下各列均按单份镜像统计。
+
+| 输入 | 起点 | 探测 | 读遮罩 | 扩容 | 归一事件 | Linux、Android、Windows 作用域事件 |
+|---|---:|---:|---:|---:|---:|---:|
+| §243 七图 | 22 | 167 | 159 | 79 | 1,662 | 1,254 |
+| 补充五图 | 20 | 460 | 460 | 115 | 3,276 | 2,192 |
+
+〔逐位〕格心浮点字节、实际读取的索引和遮罩值、有序结果的有效元素、扩容前容量和已写元素与参照一致。上下方向先 `(0,1)` 后 `(0,-1)`，初次扩到四个元素。作用域事件和归一事件有重合，不相加。
+
+〔观测〕`left` 的向左入栈首次触发 4→8，`corridor` 两个起点的栈容量均到 32。`blocked` 封住中心，五人各自只能到自己。`straight` 放通三格后两端互达。`lane` 十个横向占位让命中向量扩到 16。实测新旧方向类型的路径完全相同。反转命中行、改动查找或释放顺序、删去左扩容等扰动均被拒绝。测试限于离线客体和选定布局，不外推到随机种子、设备运行或整局。
+
+复跑使用保留符号的优化库，`L` 取 Linux v0，`A` 取 Android ARM64，`W64` 取 Windows GNU。`--tuple-player` 指 `9f30d6fa` 的元组方向。仅 Linux 七图工具另接受 `--previous` 指 §243 的 `795b8b1f` 元组格键。旧式 Linux 符号只用接收者探针，缺泛型名时七图工具会报错。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/path_receiver.py --check --negative --originals-only
+"$P" -B re/tools/path_grid_cross.py --check --negative --originals-only
+"$P" -B re/tools/path_receiver.py --check --negative --player "$L" --player "$A" --player "$W64"
+"$P" -B re/tools/path_grid_cross.py --check --negative --player "$A" --player "$W64"
+"$P" -B re/tools/path_grid_oracle.py --check --player "$L"
 ```

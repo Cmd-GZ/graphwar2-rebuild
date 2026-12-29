@@ -537,7 +537,7 @@
                         |xy| obstacles.borrow().is_obstacle(&xy.into()),
                         || {
                             called = true;
-                            let paths = GraphwarPathCalculator::calculate_paths(&container);
+                            let paths = GraphwarPathCalculator { modules: container.clone() }.calculate_paths();
                             assert_eq!(
                                 &paths,
                                 candidate.paths.as_ref().unwrap(),

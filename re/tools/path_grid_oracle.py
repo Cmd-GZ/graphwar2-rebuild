@@ -1,6 +1,7 @@
 """Run 2.0.60 Linux grid searches, trace key writes and check both macOS callers.
 
 Use --player to compare an unstripped optimized Linux build on the same tables.
+Use --tuple-player for the intermediate V32 grid with tuple directions.
 With --previous, exercise the tuple-key implementation as a negative control.
 """
 
@@ -37,7 +38,7 @@ from grid_sites import (
 from level_generator_oracle import Oracle
 from linux_oracle import REF_DIR, SHA256, LinuxOracle, _require
 from macos_symbols import images
-from player_machine import Machine
+from player_machine import Machine, player_elf_machines
 from scoring_inputs import ScoringInputs
 from v2_task_d12_calls import LinuxElf
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
@@ -488,7 +489,7 @@ def put(m, p, *values):
 class Player(ScoringInputs, Machine):
     """Exercise real type lookup, borrowing, traversal, vector growth and table insertion."""
 
-    def __init__(self, path, previous):
+    def __init__(self, path, previous, *, tuple_directions=False):
         super().__init__(path)
         self.cell = "(i32, i32)" if previous else V32
         self.path = self.one(
@@ -513,6 +514,7 @@ class Player(ScoringInputs, Machine):
         self.wr(ctrl, b"\xff" * 32)
         self.empty = struct.pack("<QQQQ", ctrl, 0, 0, 0)
         self.previous = previous
+        self.label = " previous" if previous else " tuple-player" if tuple_directions else " player"
         self.missing = False
         self.container, self.weak = self.alloc(72), self.alloc(8)
         put(self, self.container, 2, 2, 0)
@@ -560,7 +562,8 @@ class Player(ScoringInputs, Machine):
         )
         # RawVec<u32>::grow_one can share a PC with unrelated specializations.
         # Observe only the cell stack and vertical directions in this function.
-        self.grow = {one(grow(element)) for element in (self.cell, "(i32, i32)")}
+        direction = "(i32, i32)" if previous or tuple_directions else "vector2d::Vector2D<i32>"
+        self.grow = {one(grow(element)) for element in (self.cell, direction)}
         _require(self.grow.isdisjoint(self.sites(grow("u32"))), "ambiguous cell growth")
         for pc in self.grow | {self.obstacle, self.lookup} | self.inserts.keys():
             self.uc.hook_add(UC_HOOK_CODE, self.record, begin=pc, end=pc)
@@ -683,7 +686,7 @@ class Player(ScoringInputs, Machine):
         try:
             self.invoke(self.path, self.alloc(48), self.weak)
         except Stopped:
-            print(" previous" if self.previous else " player", "synthetic missing origin ->", failure)
+            print(self.label, "synthetic missing origin ->", failure)
             return
         raise AssertionError(f"missing {failure}")
 
@@ -738,7 +741,7 @@ class Player(ScoringInputs, Machine):
             control += ["probe"] * len(visits) + ["row", "o0", "p1", "O2", "P3"]
         control += ["p0", "P2"]
         if trace:
-            print(" previous" if self.previous else " player", self.log)
+            print(self.label, self.log)
         _require(
             self.log == (control if self.previous else scope), (name, "borrow order", self.log, scope)
         )
@@ -754,7 +757,7 @@ class Player(ScoringInputs, Machine):
             _require(self.cells == unique, (name, "seen insertions"))
             _require(not self.tables and not self.vecs, (name, "unreleased grid storage"))
         print(
-            " previous" if self.previous else " player",
+            self.label,
             len(self.cells),
             "seen calls,",
             len(unique),
@@ -770,16 +773,19 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--check", action="store_true", help="Run checks (default)")
     p.add_argument("--trace", action="store_true")
-    p.add_argument("--player", type=Path, help="Optimized Linux player with V32 and updated lifetimes")
-    p.add_argument("--previous", type=Path, help="Negative control built with the old tuple keys")
+    add = dict(type=Path, action="append", default=[])
+    p.add_argument("--player", **add, help="Linux player with V32 keys and Vector2D<i32> directions")
+    p.add_argument("--tuple-player", **add, help="Linux player with V32 keys but tuple directions")
+    p.add_argument("--previous", **add, help="Negative control built with the old tuple keys")
     args = p.parse_args()
     check_sites()
     missing_origin()
-    players = [
-        Player(path, previous)
-        for path, previous in [(args.player, False), (args.previous, True)]
-        if path
-    ]
+    players = []
+    machines = player_elf_machines(args.player, args.tuple_player, args.previous)
+    _require(all(arch == 62 for arch in machines.values()), "expected x86-64 Linux player")
+    for role, paths in (("player", args.player), ("tuple", args.tuple_player), ("previous", args.previous)):
+        for path in paths:
+            players.append(Player(path, role == "previous", tuple_directions=role == "tuple"))
     keys = check_keys(LinuxOracle(), "V32", args.trace)
     for m in players:
         _require(m.keys == keys, m.cell)
@@ -801,7 +807,9 @@ def main():
             m.compare(g, name, rows, args.trace)
     for m in players:
         m.missing_origin()
+    _require((len(EXPECTED), nrows, nprobes, scope_count) == (7, 22, 167, 1254), "coverage")
     print(len(EXPECTED), "boards,", nrows, "origins,", nprobes, "queries,", scope_count, "scope events")
+    print("players", len(args.player), "tuple-player", len(args.tuple_player), "previous", len(args.previous))
 
 
 if __name__ == "__main__":

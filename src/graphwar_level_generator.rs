@@ -73,10 +73,10 @@ impl GraphwarLevelGenerator {
     }
 
     fn check_layout(modules: Weak<RefCell<GraphwarModuleContainer>>) -> bool {
-        let calculator = modules.clone();
-        let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+        let calculator = GraphwarPathCalculator { modules: modules.clone() };
+        let paths = calculator.calculate_paths();
         #[cfg(all(test, not(feature = "player-build")))]
-        let paths = generation_flow_tests::path_rows(&calculator, paths);
+        let paths = generation_flow_tests::path_rows(&calculator.modules, paths);
 
         let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&modules).unwrap();
         let soldier_manager = soldier_manager.borrow();

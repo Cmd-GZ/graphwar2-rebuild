@@ -19,7 +19,7 @@
         let modules = Rc::new(RefCell::new(crate::graphwar_module_container::GraphwarModuleContainer::new()));
         modules.borrow_mut().add_module(positions.clone());
         modules.borrow_mut().add_module(probe.manager.clone());
-        GraphwarPathCalculator::calculate_paths(&Rc::downgrade(&modules))
+        GraphwarPathCalculator { modules: Rc::downgrade(&modules) }.calculate_paths()
     }
 
     #[test]

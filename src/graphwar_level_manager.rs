@@ -269,8 +269,8 @@ impl GraphwarLevelManager {
                     }
                 }
 
-                let calculator = Rc::downgrade(modules);
-                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                let paths = calculator.calculate_paths();
                 let mut reached = false;
                 if let Some(path) = paths.get(soldier_id) {
                     reached = path.iter().any(|id| id == target_id);
@@ -402,8 +402,8 @@ impl GraphwarLevelManager {
                     }
                 }
 
-                let calculator = Rc::downgrade(modules);
-                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                let paths = calculator.calculate_paths();
                 let mut reached = false;
                 if let Some(path) = paths.get(soldier_id) {
                     reached = path.iter().any(|id| id == target_id);
@@ -466,8 +466,8 @@ impl GraphwarLevelManager {
 
                 let accept = Box::new(|| {
                     let soldier_manager = soldier_manager.borrow();
-                    let calculator = Rc::downgrade(modules);
-                    let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                    let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                    let paths = calculator.calculate_paths();
                     let mut valid = true;
                     for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
                         for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
@@ -542,8 +542,8 @@ impl GraphwarLevelManager {
                 let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
 
                 let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
-                let calculator = Rc::downgrade(modules);
-                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                let paths = calculator.calculate_paths();
 
                 let mut valid = soldier_pos.pos_x < -10.0;
                 if let Some(path) = paths.get(soldier_id) {
@@ -650,8 +650,8 @@ impl GraphwarLevelManager {
                     }
                 }
 
-                let calculator = Rc::downgrade(modules);
-                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                let paths = calculator.calculate_paths();
                 let mut reached = false;
                 if let Some(path) = paths.get(soldier_id) {
                     reached = path.iter().any(|id| id == target_id);
@@ -717,8 +717,8 @@ impl GraphwarLevelManager {
                 let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
 
                 let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
-                let calculator = Rc::downgrade(modules);
-                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                let paths = calculator.calculate_paths();
 
                 let mut valid = soldier_pos.pos_x < -10.0;
                 if let Some(path) = paths.get(soldier_id) {
@@ -800,8 +800,8 @@ impl GraphwarLevelManager {
 
                 let accept = Box::new(|| {
                     let soldier_manager = soldier_manager.borrow();
-                    let calculator = Rc::downgrade(modules);
-                    let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                    let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                    let paths = calculator.calculate_paths();
                     let mut valid = true;
                     for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
                         for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
@@ -877,8 +877,8 @@ impl GraphwarLevelManager {
                 let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
 
                 let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
-                let calculator = Rc::downgrade(modules);
-                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                let paths = calculator.calculate_paths();
 
                 let mut valid = soldier_pos.pos_x < -10.0;
                 if let Some(path) = paths.get(soldier_id) {
@@ -963,8 +963,8 @@ impl GraphwarLevelManager {
 
                 let accept = Box::new(|| {
                     let soldier_manager = soldier_manager.borrow();
-                    let calculator = Rc::downgrade(modules);
-                    let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                    let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                    let paths = calculator.calculate_paths();
                     let mut valid = true;
                     for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
                         for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
@@ -1119,8 +1119,8 @@ impl GraphwarLevelManager {
                 let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
 
                 let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
-                let calculator = Rc::downgrade(modules);
-                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                let paths = calculator.calculate_paths();
 
                 let mut valid = soldier_pos.pos_x < -10.0;
                 if let Some(path) = paths.get(soldier_id) {
@@ -1205,8 +1205,8 @@ impl GraphwarLevelManager {
 
                 let accept = Box::new(|| {
                     let soldier_manager = soldier_manager.borrow();
-                    let calculator = Rc::downgrade(modules);
-                    let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                    let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                    let paths = calculator.calculate_paths();
                     let mut valid = true;
                     for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
                         for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
@@ -1282,8 +1282,8 @@ impl GraphwarLevelManager {
 
                 let accept = Box::new(|| {
                     let soldier_manager = soldier_manager.borrow();
-                    let calculator = Rc::downgrade(modules);
-                    let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                    let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                    let paths = calculator.calculate_paths();
                     let mut valid = true;
                     for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
                         for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
@@ -1421,8 +1421,8 @@ impl GraphwarLevelManager {
                 let soldier_id = soldier_manager.get_all_soldiers().next().unwrap();
 
                 let soldier_pos = pos_manager.get_position(*soldier_id).unwrap();
-                let calculator = Rc::downgrade(modules);
-                let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                let paths = calculator.calculate_paths();
 
                 let mut valid = soldier_pos.pos_x < -10.0;
                 if let Some(path) = paths.get(soldier_id) {
@@ -1513,8 +1513,8 @@ impl GraphwarLevelManager {
 
                 let accept = Box::new(|| {
                     let soldier_manager = soldier_manager.borrow();
-                    let calculator = Rc::downgrade(modules);
-                    let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                    let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                    let paths = calculator.calculate_paths();
                     let mut valid = true;
                     for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
                         for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
@@ -1589,8 +1589,8 @@ impl GraphwarLevelManager {
 
                 let accept = Box::new(|| {
                     let soldier_manager = soldier_manager.borrow();
-                    let calculator = Rc::downgrade(modules);
-                    let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                    let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                    let paths = calculator.calculate_paths();
                     let mut valid = true;
                     for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
                         for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
@@ -1665,8 +1665,8 @@ impl GraphwarLevelManager {
 
                 let accept = Box::new(|| {
                     let soldier_manager = soldier_manager.borrow();
-                    let calculator = Rc::downgrade(modules);
-                    let paths = GraphwarPathCalculator::calculate_paths(&calculator);
+                    let calculator = GraphwarPathCalculator { modules: Rc::downgrade(modules) };
+                    let paths = calculator.calculate_paths();
                     let mut valid = true;
                     for soldier_id in soldier_manager.get_soldiers_from_owner(player_id) {
                         for opponent_id in soldier_manager.get_soldiers_from_owner(bot_id) {
