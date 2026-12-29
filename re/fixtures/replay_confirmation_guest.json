@@ -1,0 +1,30 @@
+{
+  "controls": {
+    "counts": {
+      "L>L": 60,
+      "O>O": 6,
+      "T>L": 45,
+      "T>O": 3,
+      "calls": 114,
+      "gzips": 8,
+      "rows": 114,
+      "ticks": 3099,
+      "windows": 8
+    },
+    "input_sha256": "b0e7990dab03b65ea95f32e000b487f7c46dd65f09c7ebfd7cc433b519836b6f",
+    "saves_sha256": "8354c0eb5ad2528719d7355ac16e7e9dacbe69f39e7a526324be57e9e5437512"
+  },
+  "counts": {
+    "L>L": 856,
+    "O>O": 342,
+    "T>L": 342,
+    "T>O": 161,
+    "calls": 1701,
+    "gzips": 518,
+    "rows": 1701,
+    "ticks": 186821,
+    "windows": 518
+  },
+  "input_sha256": "89bc9f22f54310fb1b5879a384dc2176b2d57bfba3a5b270a8bfe3538ce9a362",
+  "saves_sha256": "19ba431a62e5544f3a1b11fd882bd1c823e0061b3c9d2313d2e10e38ce506d91"
+}

@@ -1,0 +1,188 @@
+{
+  "all_orders": {
+    "due": [
+      [
+        "O",
+        78
+      ],
+      [
+        "L",
+        181
+      ]
+    ],
+    "order": "TLO",
+    "ticks_per_trial": 294,
+    "trials": {
+      "L_extra": {
+        "offsets": [
+          0,
+          1
+        ],
+        "rows": 3,
+        "save_sha256": "943539e01b6ffadf7b0ebb925ae59a03f8c490a57135a5154f2ae26651204622"
+      },
+      "L_silent": {
+        "offsets": [
+          0,
+          -1
+        ],
+        "rows": 2,
+        "save_sha256": "0391e167ce2f22fbee33192a5c95605d41090562bb5ecb379e0c1ade1c6ccae9"
+      },
+      "O_extra": {
+        "offsets": [
+          1,
+          0
+        ],
+        "rows": 3,
+        "save_sha256": "ad78f15ff5f53c89ceaeb8004a48086d29cfdee92644e6d3c874be6c86f88434"
+      },
+      "O_silent": {
+        "offsets": [
+          -1,
+          0
+        ],
+        "rows": 2,
+        "save_sha256": "0391e167ce2f22fbee33192a5c95605d41090562bb5ecb379e0c1ade1c6ccae9"
+      },
+      "base": {
+        "offsets": [
+          0,
+          0
+        ],
+        "rows": 2,
+        "save_sha256": "0391e167ce2f22fbee33192a5c95605d41090562bb5ecb379e0c1ade1c6ccae9"
+      }
+    }
+  },
+  "earlier_only": {
+    "due": [
+      [
+        "L",
+        102
+      ],
+      [
+        "O",
+        118
+      ]
+    ],
+    "order": "LOT",
+    "ticks_per_trial": 171,
+    "trials": {
+      "L_extra": {
+        "offsets": [
+          0,
+          -1
+        ],
+        "rows": 3,
+        "save_sha256": "45da992b054847ed6ce5f77195785f3ea5daecd0c5d51730b36d58cfff04fa48"
+      },
+      "L_silent": {
+        "offsets": [
+          -2,
+          -1
+        ],
+        "rows": 2,
+        "save_sha256": "affec8c869247f44f6e15e3b7d999b34dc5488dff8ad547000d0ca0b98b9b36c"
+      },
+      "O_extra": {
+        "offsets": [
+          -1,
+          0
+        ],
+        "rows": 3,
+        "save_sha256": "5179258db22a3c48e0a50ff64889814e7cfd0034f68c82b7b7ea58fa9309da89"
+      },
+      "O_silent": {
+        "offsets": [
+          -1,
+          -2
+        ],
+        "rows": 2,
+        "save_sha256": "affec8c869247f44f6e15e3b7d999b34dc5488dff8ad547000d0ca0b98b9b36c"
+      },
+      "base": {
+        "offsets": [
+          -1,
+          -1
+        ],
+        "rows": 2,
+        "save_sha256": "affec8c869247f44f6e15e3b7d999b34dc5488dff8ad547000d0ca0b98b9b36c"
+      }
+    }
+  },
+  "mixed_repeat": {
+    "due": [
+      [
+        "L",
+        85
+      ],
+      [
+        "L",
+        110
+      ],
+      [
+        "O",
+        115
+      ]
+    ],
+    "order": "TLO",
+    "ticks_per_trial": 168,
+    "trials": {
+      "L_extra": {
+        "offsets": [
+          1,
+          1,
+          0
+        ],
+        "rows": 5,
+        "save_sha256": "145e46d5156a71a58f41a004c79a704188989bae55e746cc41d4dd58b178764e"
+      },
+      "L_silent": {
+        "offsets": [
+          1,
+          -1,
+          0
+        ],
+        "rows": 4,
+        "save_sha256": "a3aa8fd45c95eea14e6ede7b960f31333704e50bcc961d87917c2521abd51a7d"
+      },
+      "O_extra": {
+        "offsets": [
+          1,
+          0,
+          1
+        ],
+        "rows": 5,
+        "save_sha256": "83bd9c1c07eb752462e0c1fb074b64ed6a16f7e4181dabea6aaf616c48a08fca"
+      },
+      "O_silent": {
+        "offsets": [
+          1,
+          0,
+          -1
+        ],
+        "rows": 4,
+        "save_sha256": "a3aa8fd45c95eea14e6ede7b960f31333704e50bcc961d87917c2521abd51a7d"
+      },
+      "base": {
+        "offsets": [
+          1,
+          0,
+          0
+        ],
+        "rows": 4,
+        "save_sha256": "a3aa8fd45c95eea14e6ede7b960f31333704e50bcc961d87917c2521abd51a7d"
+      },
+      "drop_repeat": {
+        "offsets": [
+          0,
+          0,
+          0
+        ],
+        "rows": 3,
+        "save_sha256": "a3f3a8fbf16b9ce4dfcdd05071269af7cff5687b1cc184280b112e1b20db5706"
+      }
+    }
+  }
+}

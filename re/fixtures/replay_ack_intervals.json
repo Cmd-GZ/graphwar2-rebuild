@@ -1,0 +1,96 @@
+{
+  "first": {
+    "acknowledgements": {
+      "chosen_forced": 101,
+      "chosen_forced_variable": 101,
+      "chosen_variable": 687,
+      "forced_every_order": 101,
+      "forced_some_order": 670,
+      "repeated": 501,
+      "total": 1189,
+      "variable_every_order": 686,
+      "variable_some_order": 687
+    },
+    "endpoints_sha256": "d800796d47e5e28874178ef0c47e1a08b7ae860dfee2954dd19d02ebdbb9160b",
+    "files": {
+      "ambiguous": 187,
+      "forced": 36,
+      "total": 226
+    },
+    "kinds": {
+      "L_fixed": 341,
+      "L_forced": 61,
+      "L_variable": 506,
+      "O_fixed": 161,
+      "O_forced": 40,
+      "O_variable": 181
+    },
+    "orders": {
+      "LOT": 16,
+      "LTO": 42,
+      "OTL": 19,
+      "TLO": 149
+    },
+    "windows": {
+      "ambiguous_every_order": 330,
+      "ambiguous_some_order": 330,
+      "chosen_ambiguous": 330,
+      "chosen_forced": 70,
+      "chosen_forced_ambiguous": 70,
+      "chosen_unique": 169,
+      "forced_every_order": 70,
+      "forced_some_order": 328,
+      "rows": 1690,
+      "total": 499,
+      "unique_across_orders": 169,
+      "unique_every_order": 169
+    }
+  },
+  "previous": {
+    "acknowledgements": {
+      "chosen_forced": 101,
+      "chosen_forced_variable": 0,
+      "chosen_variable": 586,
+      "forced_every_order": 101,
+      "forced_some_order": 670,
+      "repeated": 501,
+      "total": 1189,
+      "variable_every_order": 17,
+      "variable_some_order": 586
+    },
+    "endpoints_sha256": "e252ef98c909a231f1fd1a6cec648c809d3c01ca52eb118529078de477a6b4b4",
+    "files": {
+      "ambiguous": 166,
+      "forced": 36,
+      "total": 226
+    },
+    "kinds": {
+      "L_fixed": 402,
+      "L_forced": 61,
+      "L_variable": 445,
+      "O_fixed": 201,
+      "O_forced": 40,
+      "O_variable": 141
+    },
+    "orders": {
+      "LOT": 16,
+      "LTO": 42,
+      "OTL": 19,
+      "TLO": 149
+    },
+    "windows": {
+      "ambiguous_every_order": 3,
+      "ambiguous_some_order": 275,
+      "chosen_ambiguous": 275,
+      "chosen_forced": 70,
+      "chosen_forced_ambiguous": 15,
+      "chosen_unique": 224,
+      "forced_every_order": 70,
+      "forced_some_order": 328,
+      "rows": 1690,
+      "total": 499,
+      "unique_across_orders": 224,
+      "unique_every_order": 224
+    }
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "closed": {
+    "files": 226,
+    "files_requiring_early": 36,
+    "min_early_per_file": 101,
+    "min_early_per_window": 28,
+    "rows": 1690,
+    "windows": 499
+  },
+  "counts": {
+    "L_ack": 856,
+    "L_repeat": 342,
+    "L_silent_previous": 62,
+    "O_ack": 342,
+    "O_repeat": 161,
+    "O_silent_previous": 40,
+    "cut": 16,
+    "groups": 1181,
+    "interleaved": 3,
+    "mixed": 158,
+    "multi": 275,
+    "repeated": 277,
+    "rows": 1701,
+    "same_arrival_distinct_due": 14,
+    "same_arrival_mixed": 7,
+    "slots": 1223,
+    "tied_groups": 3,
+    "visible": 1198,
+    "windows": 518
+  },
+  "orders": {
+    "closed": {
+      "LOT/LTO/OLT": 65,
+      "LOT/LTO/OLT/OTL/TLO/TOL": 346,
+      "LOT/OLT": 18,
+      "LOT/OLT/OTL": 69,
+      "OTL/TLO/TOL": 1
+    },
+    "closed_constant_delay": {
+      "LOT/LTO/OLT": 39,
+      "LOT/LTO/OLT/OTL/TLO/TOL": 255,
+      "LOT/OLT": 14,
+      "LOT/OLT/OTL": 53,
+      "LTO": 9,
+      "OTL": 6,
+      "none": 123
+    },
+    "closed_files_no_early": {
+      "LOT/LTO/OLT": 19,
+      "LOT/LTO/OLT/OTL/TLO/TOL": 10,
+      "LOT/OLT": 5,
+      "LOT/OLT/OTL": 5,
+      "LTO": 3,
+      "LTO/TLO/TOL": 8,
+      "OTL": 9,
+      "OTL/TLO/TOL": 72,
+      "TLO/TOL": 59,
+      "none": 36
+    },
+    "closed_no_early": {
+      "LOT/LTO/OLT": 43,
+      "LOT/LTO/OLT/OTL/TLO/TOL": 54,
+      "LOT/OLT": 15,
+      "LOT/OLT/OTL": 57,
+      "LTO": 9,
+      "LTO/TLO/TOL": 73,
+      "OTL": 11,
+      "OTL/TLO/TOL": 149,
+      "TLO/TOL": 71,
+      "none": 17
+    },
+    "files": {
+      "LOT/LTO/OLT": 43,
+      "LOT/LTO/OLT/OTL/TLO/TOL": 152,
+      "LOT/OLT": 16,
+      "LOT/OLT/OTL": 19,
+      "OTL/TLO/TOL": 1
+    },
+    "visible": {
+      "LOT/LTO/OLT": 66,
+      "LOT/LTO/OLT/OTL/TLO/TOL": 351,
+      "LOT/OLT": 18,
+      "LOT/OLT/OTL": 69,
+      "OTL/TLO/TOL": 1
+    }
+  },
+  "plan_sha256": "f0918fcef2d643160189562f8fd5240a6591ccae1cfa105b97a3173f6981a318",
+  "prefix": {
+    "no_nonnegative": 17,
+    "no_single_delay": 123,
+    "order_mode_checks": 9324,
+    "split_delta": 0,
+    "tied": 2
+  }
+}
