@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import hashmap_order_runner as runner
 import hashmap_order_scene as scene
 import gdext_startup as startup
-from hashmap_order_static import resolve_rebuilt_rs_sites
+from hashmap_order_static import _copied_base_store, resolve_rebuilt_rs_sites
 
 from hashmap_order_analysis import checked_thread, expand_canonical, release_site_ordinals
 from hashmap_order_scene import (
@@ -125,6 +125,38 @@ def sample_truth_row(name: str, *, polling: bool = False) -> dict:
 
 
 class HashMapOrderTests(unittest.TestCase):
+    def test_paired_load_through_copied_base(self):
+        from types import SimpleNamespace
+
+        def scan(rows, base="rax", off=0):
+            items = [SimpleNamespace(address=i, mnemonic=m, op_str=ops)
+                     for i, (m, ops) in enumerate(rows)]
+            return _copied_base_store(items, 1, base, off)
+
+        sample = [
+            ("mov", "rdi, rax"), ("mov", "rax, qword ptr [rax]"),
+            ("mov", "rdx, qword ptr [rdi + 8]"), ("mov", "rsi, rbx"),
+            ("movabs", "r8, 0x1234567890123456"), ("lea", "rcx, [rax + 1]"),
+            ("mov", "qword ptr [rdi], rcx"),
+        ]
+        self.assertEqual(scan(sample), (6, "rdi"))
+        self.assertEqual(scan([
+            ("mov", "r9, r11"), ("mov", "r11, qword ptr [r11 + 8]"),
+            ("mov", "rax, qword ptr [r9 + 0x10]"), ("lea", "r12, [r11 + 1]"),
+            ("mov", "qword ptr [r9 + 8], r12"),
+        ], "r11", 8), (4, "r9"))
+        for i, op, args in [
+            (0, "mov", "rdi, rbx"), (1, "mov", "rax, qword ptr [rdi]"),
+            (2, "mov", "rdx, qword ptr [rsi + 8]"), (2, "mov", "rdx, qword ptr [rdi + 0x10]"),
+            (2, "mov", "rdi, qword ptr [rdi + 8]"), (3, "mov", "rdi, rbx"),
+            (3, "mov", "eax, ebx"), (3, "call", "rsi"), (5, "lea", "rcx, [rax + 2]"),
+            (6, "mov", "qword ptr [rdi], rsi"), (6, "mov", "qword ptr [rax], rcx"),
+        ]:
+            with self.subTest(i=i, op=op, args=args):
+                self.assertIsNone(scan(sample[:i] + [(op, args)] + sample[i + 1:]))
+        for i in range(len(sample)):
+            self.assertIsNone(scan(sample[:i]))
+
     def test_live_profiles_are_independent_of_the_archived_count(self):
         specs = resolve_selected_scenarios("p5_client_screens")
         _, truth = load_truth_file(OUT)
@@ -311,6 +343,23 @@ class HashMapOrderTests(unittest.TestCase):
         self.assertNotIn("PRIVATE", message)
         self.assertLessEqual(len(message.partition(" stdout=")[2]), 400)
 
+    def test_final_trace_cannot_substitute_for_both_output_streams_closing(self):
+        for closed in ((), (1,), (2,), (1, 1)):
+            def emit(cb):
+                payload = dict(kind="final_trace", done=True, trace={})
+                cb["message"]({"type": "send", "payload": payload}, None)
+                cb["detached"]("process-terminated", None)
+                # An unterminated crash banner can be left in an open pipe's tail.
+                if closed == (1,):
+                    cb["output"](27, 2, b"Program crashed with signal 11")
+                for fd in closed:
+                    cb["output"](27, fd, b"")
+
+            with self.subTest(closed=closed), \
+                    patch.object(runner.threading.Event, "wait", lambda event, timeout=None: event.is_set()), \
+                    self.assertRaisesRegex(runner.TraceFailure, "drained=False"):
+                self._fake_skip(emit)
+
     def test_skip_final_trace_and_timeout_still_fail_closed(self):
         def finish(done, trace, error=False):
             def emit(cb):
@@ -319,6 +368,8 @@ class HashMapOrderTests(unittest.TestCase):
                 payload = dict(kind="final_trace", done=done, trace=trace)
                 cb["message"]({"type": "send", "payload": payload}, None)
                 cb["detached"]("process-terminated", None)
+                cb["output"](27, 1, b"")
+                cb["output"](27, 2, b"")
             return emit
 
         self.assertEqual(self._fake_skip(finish(True, {})), "verified")
@@ -657,6 +708,20 @@ class HashMapOrderTests(unittest.TestCase):
             actual = [row(0, "map::HashMap<u32, alloc::vec::Vec<u32>>"),
                       row(1, f"map::HashMap<{key}, u32>"), row(2, f"set::HashSet<{key}>")]
             self.assertEqual(compare_thread_ledgers(orig, actual)["diffs"], [])
+            inner = caller.removesuffix("s")
+            for i in (1, 2):
+                item = actual[i]
+                item["label"] = item["label"].replace(
+                    ">::calculate_paths", ">::calculate_path <- <GraphwarPlanePosManager>::get_all_positions"
+                )
+            self.assertEqual(compare_thread_ledgers(orig, actual)["diffs"], [])
+            for invalid in (inner, inner + "_other"):
+                bad = reb_ev(0, simplify_rebuilt_stack([
+                    "<std::collections::hash::map::HashMap<u32, alloc::vec::Vec<u32>>>::new", invalid,
+                ]))
+                self.assertFalse(canonical_reb(bad, []).startswith("PathCalculator::"))
+            impostor = dict(actual[1], label=actual[1]["label"].replace("calculate_path ", "calculate_path_extra "))
+            self.assertNotEqual(canonical_reb(impostor, []), "PathCalculator::occupants")
             swapped = [actual[0], actual[2], actual[1]]
             self.assertEqual(len(compare_thread_ledgers(orig, swapped)["diffs"]), 2)
             actual[0] = row(0, "map::HashMap<u32, bool>")

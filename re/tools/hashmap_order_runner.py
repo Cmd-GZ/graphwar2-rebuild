@@ -11,6 +11,7 @@ import time
 
 import frida
 
+from godot_expected import ANSI, FATAL
 from id_lifetime_analysis import require
 from id_lifetime_cases import CHACHA_PIN, HOST, REMOTE, SEED_A
 from id_lifetime_probe import ensure_loopback_only, make_isolated_env, stage_target
@@ -597,8 +598,17 @@ class _FailureContext:
         self.carry = {1: b"", 2: b""}
         self.mark = "unseen"
         self.signal = None
+        self.first_error = None
+        self.pending_tabs = (
+            ("FacesContainer", "HatsScroll", "SkinsContainer")
+            if scenario_name == "p5_client_screens" else ()
+        )
         self.maps, self.snapshot = [], "unavailable"
         self.frames = []
+
+    @property
+    def diagnostic_failed(self):
+        return self.first_error is not None
 
     def feed(self, pid, fd, data):
         # stdout and stderr can interleave in the middle of a marker or frame.
@@ -606,6 +616,29 @@ class _FailureContext:
         self.carry[fd] = tail[:2048]
         for raw in lines:
             line = raw.decode("utf-8", "replace").removesuffix("\r")
+            # Only keep fixed categories. Engine errors can include player data or local paths.
+            clean = ANSI.sub("", line).strip()
+            if self.first_error is None and FATAL.search(clean):
+                kind = "engine"
+                for token, category in (
+                    ("SCRIPT ERROR:", "script"),
+                    ("[panic ", "panic"),
+                    ("panicked", "panic"),
+                    ("MISSING button", "missing-button"),
+                    ("triangulat", "triangulation"),
+                    ("RID allocation", "rid-leak"),
+                    ("resources still in use", "resources"),
+                    ("signal ", "signal"),
+                ):
+                    if token in clean:
+                        kind = category
+                        break
+                self.first_error = (self.mark, fd, kind)
+            if fd == 1 and line.startswith("PLAYER_TAB "):
+                if self.pending_tabs and line == "PLAYER_TAB " + self.pending_tabs[0]:
+                    self.pending_tabs = self.pending_tabs[1:]
+                else:
+                    self.first_error = self.first_error or (self.mark, fd, "tab-sequence")
             if fd == 1 and line.startswith("PHASE_MARK ") and line[11:] in self.marks:
                 self.mark = line[11:]
                 if self.mark == "boot_ready" and self.signal is None:
@@ -791,8 +824,11 @@ def run_traced(
                 elif message.get("type") == "send":
                     p = message.get("payload")
                     if isinstance(p, dict) and p.get("kind") == "final_trace":
+                        if done_evt.is_set():
+                            script_errors.append("duplicate final trace")
+                            return
                         pushed_trace[0] = p.get("trace")
-                        pushed_done[0] = bool(p.get("done"))
+                        pushed_done[0] = p.get("done") is True
                         done_evt.set()
 
             script.on("message", on_msg)
@@ -803,7 +839,7 @@ def run_traced(
                 time.sleep(0.02)
             if done_evt.is_set():
                 trace = pushed_trace[0]
-                detached_evt.wait(timeout=3.0)
+                timed_out = not detached_evt.wait(timeout=3.0)
             else:
                 timed_out = not detached_evt.is_set()
                 trace = pushed_trace[0] or (script.exports_sync.flush() if not detached_evt.is_set() else None)
@@ -822,7 +858,7 @@ def run_traced(
                     pass
             if detach_reason == "process-terminated" and not kill_requested:
                 # Frida can deliver the final stderr chunk just after detaching.
-                drained.wait(timeout=0.1)
+                drained.wait(timeout=0.5)
             try:
                 dev.off("output", on_output)
             except Exception:
@@ -831,13 +867,17 @@ def run_traced(
     # Frida's detached event has no exit status. A marker cannot replace final_trace.
     stage_info = f"scenario={scenario_name} last_stdout_mark={context.mark} "
     if not (pushed_done[0] and not script_errors and trace is not None
-            and not crash_reported and context.signal is None):
+            and detach_reason == "process-terminated" and not timed_out and not kill_requested
+            and drained.is_set() and not crash_reported and context.signal is None
+            and not context.diagnostic_failed and not context.pending_tabs):
         raise TraceFailure(
             f"{target} run failed: done={pushed_done[0]} {stage_info}"
             f"final_trace={done_evt.is_set()} trace_present={trace is not None} "
             f"timed_out={timed_out} kill_requested={kill_requested} detached={detach_reason} "
             f"crash_reported={crash_reported} returncode=unknown "
-            f"errs={script_errors} {context.summary()}"
+            f"diagnostic_failed={context.diagnostic_failed} first_error={context.first_error} "
+            f"missing_tabs={len(context.pending_tabs)} "
+            f"drained={drained.is_set()} errs={script_errors} {context.summary()}"
         )
     return annotate_and_verify(
         target, trace, orig_fdes, rebuilt_syms, release_fn_names, release_site_ranks

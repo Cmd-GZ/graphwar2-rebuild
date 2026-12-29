@@ -665,6 +665,13 @@ func _initialize() -> void:
 	# ------------------------------------------------------------------
 	# 5) 进树：`_ready` / `_process` / **Plane 的 _draw** 真的被引擎调到
 	# ------------------------------------------------------------------
+	# AdContainer uses an absolute path. Keep the plane on its standalone draw path.
+	var ad_host := Node.new()
+	ad_host.name = ROOT_CLASS
+	var ad_holder := preload("res://tools/recovered_ad_holder_stub.gd").new()
+	ad_holder.name = "Ad_holder"
+	ad_host.add_child(ad_holder)
+	root.add_child(ad_host)
 	root.add_child(root_node)
 	# ⚠️ `--script` 模式下 `_initialize()` 跑在第一帧**之前**：这一刻 `root`（那个
 	# `Window`）自己还没 `inside_tree`（实测），所以这里只能断言"父子关系已建立"，
@@ -720,6 +727,7 @@ func _initialize() -> void:
 	var plane_id: int = plane.get_instance_id()
 	var drawer_id: int = drawer.get_instance_id()
 	root_node.queue_free()
+	ad_host.queue_free()
 	await process_frame
 	await process_frame
 	ok(not is_instance_valid(root_node), "GraphwarRootNode 被 queue_free 回收")

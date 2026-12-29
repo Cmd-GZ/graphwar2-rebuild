@@ -18,6 +18,8 @@ import tempfile
 import time
 from typing import TYPE_CHECKING, Any, Callable
 
+from godot_expected import verify_godot_diagnostics, verify_import
+
 if TYPE_CHECKING:
     from self_audit import AuditContext, StepResult, StepSpec
 
@@ -49,6 +51,124 @@ def parse_selftest_coverage(output: str) -> dict[str, int] | None:
         "expected": int(match.group(3)),
         "missing": int(match.group(4)),
     }
+
+
+HEADLESS_SERVER_PORT = 35245
+
+# Reviewed script names. A partial client tree must not quietly shrink the suite.
+PRINTED_CHECKS = frozenset(
+    f"{name}_check.gd"
+    for name in (
+        "assemble base_classes curve_on_screen draw_classes entity_drawer function_drawer gdext "
+        "obstacle_drawer plane_on_screen play_flow process_loop recovered_view signal_classes "
+        "spike_class"
+    ).split()
+)
+HEADLESS_CHECKS = PRINTED_CHECKS.union(
+    f"{name}_check.gd"
+    for name in (
+        "audio_replay curve_replay drawer_subscriptions entity_replay global_broker lan_broadcast "
+        "media_capture server_lifetime setup_messages setup_rows"
+    ).split()
+)
+
+
+def _check_summary(name: str, log: str) -> int:
+    """Require the named script's terminal record, including its own count."""
+    label = "SPIKE" if name == "spike_class_check.gd" else name.removesuffix("_check.gd").upper()
+    rows = [s for s in log.splitlines() if s.startswith(label + " ")]
+    if len(rows) != 1:
+        raise ValueError(f"expected one {label} summary, got {len(rows)}")
+    if name == "media_capture_check.gd":
+        pattern = r"MEDIA_CAPTURE checks=([1-9]\d*) failures=0"
+    else:
+        suffix = {
+            "server_lifetime_check.gd": f", port {HEADLESS_SERVER_PORT}",
+            "setup_rows_check.gd": ", 60 steps",
+            "setup_messages_check.gd": ", 21 steps",
+        }.get(name, "")
+        pattern = label + r" ([1-9]\d*) passed, 0 failed" + suffix
+    if name == "setup_messages_check.gd" and re.search(r"^[ \t]*TITLES ", log, re.M):
+        raise ValueError("paired setup printed titles instead of checking them")
+    match = re.fullmatch(pattern, rows[0])
+    if not match or re.search(r"^[ \t]*(?:FAIL(?:ED:)? |SKIP )", log, re.M):
+        raise ValueError(f"failed or incomplete {label} summary")
+    verify_godot_diagnostics(name, log)
+    if name in PRINTED_CHECKS:
+        # These scripts print one success line from each ok() call.
+        lines = log.splitlines()
+        end = lines.index(rows[0])
+        successes = [i for i, line in enumerate(lines) if line.startswith("ok   ") and line[5:].strip()]
+        if len(successes) != int(match[1]) or successes[-1] >= end:
+            raise ValueError(f"{label} assertions differ from the summary")
+    return int(match[1])
+
+
+def _selftest_groups(script: Path) -> dict[str, int]:
+    source = script.read_text(encoding="utf-8")
+    tables = re.findall(r"^const GROUP_EXPECT := \{\n(.*?)^\}$", source, re.M | re.S)
+    if len(tables) != 1:
+        raise ValueError("missing or duplicate GROUP_EXPECT")
+    expected = {}
+    for line in tables[0].splitlines():
+        row = re.fullmatch(r'\s*"(\w+)":\s*([1-9]\d*),?\s*', line)
+        if not row or row[1] in expected:
+            raise ValueError("bad GROUP_EXPECT entry")
+        expected[row[1]] = int(row[2])
+    if not expected:
+        raise ValueError("empty GROUP_EXPECT")
+    return expected
+
+
+def verify_selftest(log: str, script: Path | None = None) -> dict[str, int]:
+    """Check the complete group ledger and completion marker, in addition to exit status."""
+    verify_godot_diagnostics("selftest", log)
+    coverage = parse_selftest_coverage(log)
+    if (
+        not coverage
+        or log.count("@@SELFTEST_COVERAGE") != 1
+        or not coverage["groups"]
+        or not coverage["checks"]
+        or coverage["checks"] != coverage["expected"]
+        or coverage["missing"]
+        or re.search(r"^[ \t]*(?:SKIP |FAIL |SCRIPT ERROR:|@@SELFTEST_(?:SKIP|TIMEOUT))", log, re.M)
+    ):
+        raise ValueError(f"missing selftest coverage: {coverage}")
+    expected = (
+        f"@@SELFTEST_COVERAGE groups={coverage['groups']} checks={coverage['checks']} "
+        f"expected={coverage['expected']} missing=0(claimed 0 / degraded 0 / silent 0)"
+    )
+    if expected not in log.splitlines():
+        raise ValueError("incomplete or degraded coverage summary")
+    groups = re.findall(
+        r"^@@SELFTEST_GROUP (\S+) +checks=(\d+) +fails=0 +skips=0 +total=(\d+)$",
+        log, re.M,
+    )
+    if (
+        len(set(name for name, _, _ in groups)) != coverage["groups"]
+        or len(groups) != log.count("@@SELFTEST_GROUP")
+        or len(groups) != coverage["groups"]
+    ):
+        raise ValueError("missing, skipped, failed or duplicate group")
+    if script is not None and {name: int(n) for name, n, _ in groups} != _selftest_groups(script):
+        raise ValueError("selftest groups differ from GROUP_EXPECT")
+    checks = 0
+    for name, n, total in groups:
+        checks += int(n)
+        if checks != int(total):
+            raise ValueError(f"inconsistent group total in {name}")
+    if checks != coverage["checks"]:
+        raise ValueError("inconsistent coverage")
+    if (
+        re.findall(r"^SELFTEST .*$", log, re.M) != [f"SELFTEST {checks} passed, 0 failed"]
+        or re.findall(r"^@@SELFTEST_DONE.*$", log, re.M) != ["@@SELFTEST_DONE code=0"]
+    ):
+        raise ValueError("selftest did not finish")
+    markers = re.findall(r"^(?:@@SELFTEST_(?:GROUP|COVERAGE|DONE)|SELFTEST) ", log, re.M)
+    if markers != ["@@SELFTEST_GROUP "] * len(groups) + ["@@SELFTEST_COVERAGE ", "SELFTEST ", "@@SELFTEST_DONE "]:
+        raise ValueError("out-of-order selftest report")
+    return coverage
+
 
 
 def _stage_godot_repo_links(repo_root: Path, ref_dir: Path, stage_root: Path) -> None:
@@ -481,6 +601,9 @@ def _godot_failure(proc: subprocess.CompletedProcess[str]) -> str:
     result = [s for s in stdout if s.startswith(("SELFTEST ", "@@SELFTEST_TIMEOUT"))]
     errors = [s for s in stderr if s.lstrip().startswith(("ERROR:", "SCRIPT ERROR:", "thread "))]
     highlights = result[-1:] + reasons[:4] + errors[:2]
+    if proc.returncode == 124:
+        groups = [s for s in stdout if s.startswith("@@SELFTEST_GROUP ")]
+        highlights.extend(groups[-1:])
     if not highlights:
         return sa.summarize_output(proc.stdout, proc.stderr)
     if proc.returncode == 124 and stderr:
@@ -569,7 +692,12 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             for d in (home, data, cfg, cache, pics):
                 d.mkdir(parents=True, exist_ok=True)
             (cfg / "user-dirs.dirs").write_text(f'XDG_PICTURES_DIR="{pics}"\n', encoding="utf-8")
-            env = ctx.cargo_env()
+            env = ctx.cargo_env().copy()
+            # The paired trace mode emits titles instead of comparing them.
+            env.pop("GW2_SETUP_TRACE", None)
+            env.pop("GW2_SETUP_ROWS", None)
+            # The optional table dump is not part of the group ledger.
+            env.pop("GW2_SELFTEST_GROUP_DUMP", None)
             env.update({
                 "HOME": str(home),
                 "XDG_DATA_HOME": str(data),
@@ -587,26 +715,40 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             [str(godot), "--headless", "--path", str(staged_client), "--import"],
             ctx.repo_root, _mk_env("import"), timeout=300,
         )
-        if imp.returncode != 0:
+        error = None
+        if imp.returncode:
+            error = _godot_failure(imp)
+        else:
+            try:
+                verify_import(f"{imp.stdout}\n{imp.stderr}")
+            except ValueError as exc:
+                error = f"import (rc=0 rejected): {exc}"
+        if error is not None:
             return sa.StepResult(
                 name=spec.name,
                 group=spec.group,
                 cmd="godot --headless --import",
-                rc=imp.returncode,
+                rc=imp.returncode or 1,
                 duration_s=time.monotonic() - t0,
                 status="fail",
-                summary_tail=_godot_failure(imp),
+                summary_tail=error,
             )
 
         scripts = sorted((staged_client / "tools").glob("*_check.gd"))
         failures: list[str] = []
-        passed = 0
+        found = {p.name for p in scripts}
+        missing = sorted(HEADLESS_CHECKS - found)
+        unknown = sorted(found - HEADLESS_CHECKS)
+        if missing or unknown:
+            failures.append(f"script inventory differs: missing={missing} unexpected={unknown}")
+        skipped: list[str] = []
+        completed: dict[str, int] = {}
         for sc in scripts:
             extra_args: list[str] = []
             if sc.name == "lan_broadcast_check.gd":
                 extra_args = ["--", "--broadcast-port=0"]
             elif sc.name == "server_lifetime_check.gd":
-                extra_args = ["--", "--broadcast-port=0", "--server-port=35245"]
+                extra_args = ["--", "--broadcast-port=0", f"--server-port={HEADLESS_SERVER_PORT}"]
             cmd = [
                 str(godot),
                 "--headless",
@@ -618,7 +760,15 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             ]
             proc = _run_headless(cmd, ctx.repo_root, _mk_env(sc.stem), timeout=120)
             if proc.returncode == 0:
-                passed += 1
+                output = f"{proc.stdout}\n{proc.stderr}"
+                if re.search(r"^[ \t]*SKIP ", output, re.M):
+                    skipped.append(sc.name)
+                    failures.append(f"{sc.name}: skipped assertions")
+                    continue
+                try:
+                    completed[sc.name] = _check_summary(sc.name, output)
+                except ValueError as exc:
+                    failures.append(f"{sc.name}: {exc}")
             else:
                 failures.append(
                     f"{sc.name} (rc={proc.returncode}): "
@@ -637,28 +787,20 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             "--selftest",
         ]
         st = _run_headless(st_cmd, ctx.repo_root, _mk_env("selftest"), timeout=300)
-        cov = parse_selftest_coverage(f"{st.stdout}\n{st.stderr}")
-        selftest_ok = (
-            st.returncode == 0
-            and cov is not None
-            and cov["missing"] == 0
-            and cov["checks"] == cov["expected"]
-            and cov["checks"] > 0
-        )
-        if not selftest_ok:
-            if st.returncode != 0:
-                failures.append(
-                    f"selftest (rc={st.returncode}): "
-                    f"{_godot_failure(st)}"
-                )
-            elif cov is None:
-                failures.append("selftest returned rc=0 but @@SELFTEST_COVERAGE line was missing")
+        output = f"{st.stdout}\n{st.stderr}"
+        cov = parse_selftest_coverage(output)
+        selftest_ok = False
+        if st.returncode != 0:
+            failures.append(f"selftest (rc={st.returncode}): {_godot_failure(st)}")
+        else:
+            try:
+                verify_selftest(output, staged_client / "tools" / "selftest.gd")
+            except (ValueError, OSError) as exc:
+                failures.append(f"selftest (rc=0 rejected): {exc}")
             else:
-                failures.append(
-                    f"selftest degraded (rc=0 rejected): checks={cov['checks']} expected={cov['expected']} "
-                    f"missing={cov['missing']} groups={cov['groups']}"
-                )
+                selftest_ok = True
 
+        passed = len(completed)
         cov_str = (
             f"{cov['checks']}/{cov['expected']} (groups={cov['groups']}, missing={cov['missing']})"
             if cov is not None
@@ -678,6 +820,9 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             details={
                 "check_scripts_total": len(scripts),
                 "check_scripts_passed": passed,
+                "check_scripts_missing": missing,
+                "check_scripts_skipped": skipped,
+                "check_assertion_counts": completed,
                 "selftest_ok": selftest_ok,
                 "selftest_coverage": cov,
             },

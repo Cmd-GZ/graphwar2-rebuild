@@ -230,6 +230,7 @@ func _check_ad_container() -> void:
 	# ② 先验模拟树的桌面脚本，再显式卸载它，保留只有父子控件的反例。
 	var rn: Node = GraphwarRootNode.new()
 	rn.name = "GraphwarRootNode"
+	rn.call("build_scene_graph")
 	root.add_child(rn)
 	await process_frame
 	var ad := rn.get_node_or_null("Ad_holder")
@@ -264,6 +265,7 @@ func _check_ad_container() -> void:
 		return
 	var rn2: Node = GraphwarRootNode.new()
 	rn2.name = "GraphwarRootNode"
+	rn2.call("build_scene_graph")
 	root.add_child(rn2)
 	await process_frame
 	var old_ad := rn2.get_node_or_null("Ad_holder")

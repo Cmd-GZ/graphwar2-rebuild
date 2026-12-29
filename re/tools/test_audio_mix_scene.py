@@ -1,9 +1,13 @@
 """Integrity controls for C-34 counters and selftest completion, without a debugger."""
 
 import json
+from pathlib import Path
+import subprocess
 import unittest
+from unittest.mock import patch
 
-from audio_mix_scene import read_counts, read_selftest, replay_text
+from audio_mix_scene import check_cleanup, read_counts, read_selftest, replay_text, run_scene
+from godot_audio_watch import HZ16, HZ44, ONE, stopped
 
 
 def sample(**changes):
@@ -21,6 +25,19 @@ SELFTEST 3 passed, 0 failed
 
 
 class MixCounts(unittest.TestCase):
+    def test_stopped_conversion_inputs_survive_the_child_summary(self):
+        args = HZ16, False, 0x7FC01234, ONE, ONE, HZ44
+        report = stopped("oversized", 1 << 63, args, 0x9C2000)
+        self.assertEqual(report, (
+            "MIX stopped oversized step=8000000000000000 tag=0 rate=7fc01234 "
+            "pitch=3f800000 speed=3f800000 out=472c4400 cfg=467a0000 rem=1c2000"
+        ))
+        for rc in (0, 255):
+            proc = subprocess.CompletedProcess([], rc, REPORT + report + "\n")
+            with patch("audio_mix_scene.subprocess.run", return_value=proc), self.assertRaises(RuntimeError) as err:
+                run_scene(Path("child"), [], [], {}, 1)
+            self.assertIn(report, str(err.exception))
+
     def test_unretained_counts_and_hold_control(self):
         for options in ({"zero_other": 1}, {"output_other": 1}, {}):
             log = sample(other=1, **options)
@@ -44,6 +61,8 @@ class MixCounts(unittest.TestCase):
         for log in (
             "",
             sample() * 2,
+            sample().replace('"pending": 0', '"pending": 3, "pending": 0'),
+            "MIX []",
             sample(stops=12),
             sample(matched=0),
             sample(pending=1),
@@ -61,6 +80,14 @@ class MixCounts(unittest.TestCase):
         ):
             with self.subTest(log=log), self.assertRaises(ValueError):
                 read_counts(log, False)
+
+    def test_cleanup_requires_a_standalone_done(self):
+        for held in (False, True):
+            prefix = "RETAINED 1\n" if held else ""
+            check_cleanup(prefix + "DONE\n", held)
+            for bad in ("", "TRACE: DONE\n", "NOT_DONE\n", "DONE\nDONE\n", "DONE\nDONE pending\n"):
+                with self.subTest(held=held, bad=bad), self.assertRaises(ValueError):
+                    check_cleanup(prefix + bad, held)
 
     def test_coverage_requires_all_groups_and_successful_exit(self):
         log = REPORT + sample()
@@ -81,6 +108,9 @@ class MixCounts(unittest.TestCase):
             ("SELFTEST_COVERAGE", "ABSENT"),
             ("@@SELFTEST_DONE", "  SKIP failed\n@@SELFTEST_DONE"),
             ("@@SELFTEST_DONE", "ERROR: unexpected\n@@SELFTEST_DONE"),
+            ("@@SELFTEST_DONE", "ERROR: Parse JSON failed. Error at line 0: got 'not'\n@@SELFTEST_DONE"),
+            ("@@SELFTEST_DONE", "@@SELFTEST_DONE\nthread 'mix' panicked"),
+            ("@@SELFTEST_DONE", "Program crashed with signal 11\n@@SELFTEST_DONE"),
         ):
             with self.subTest(old=old, new=new), self.assertRaises(ValueError):
                 read_selftest(log.replace(old, new), False)

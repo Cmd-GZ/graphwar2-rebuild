@@ -800,6 +800,8 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
         proc.stdout, proc.stderr = "", "unclassified problem"
         self.assertEqual(sal._godot_failure(proc), "unclassified problem")
 
+    import_ok = "Initialize godot-rust (test)\n[ DONE ] first_scan_filesystem\n"
+
     def test_godot_timeout_after_success_marker_is_a_failed_run(self) -> None:
         output = (
             b"@@SELFTEST_COVERAGE groups=34 checks=783 expected=783 missing=0(claimed 0)\n"
@@ -819,17 +821,20 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
             (root / "client" / "assets").mkdir(parents=True)
             scripts = root / "client" / "tools"
             scripts.mkdir()
-            (scripts / "one_check.gd").touch()
+            (scripts / "gdext_check.gd").touch()
             spec = mock.Mock(group="godot")
             spec.name = "headless"
 
             def engine(cmd, **kw):
                 self.assertGreater(kw["timeout"], 0)
+                if "--import" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, self.import_ok, "")
                 if "--selftest" in cmd:
                     raise subprocess.TimeoutExpired(cmd, kw["timeout"], output=output, stderr=b"late\xff")
-                return subprocess.CompletedProcess(cmd, 0, "", "")
+                return subprocess.CompletedProcess(cmd, 0, "ok   case\n" * 24 + "GDEXT 24 passed, 0 failed\n", "")
 
-            with mock.patch.object(sal.subprocess, "run", side_effect=engine):
+            with mock.patch.object(sal, "HEADLESS_CHECKS", {"gdext_check.gd"}), \
+                    mock.patch.object(sal.subprocess, "run", side_effect=engine):
                 result = sal.run_godot_suite(ctx, spec)
             self.assertEqual(result.status, "fail")
             self.assertNotEqual(result.rc, 0)
@@ -837,6 +842,134 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
             self.assertEqual(result.details["selftest_coverage"]["checks"], 783)
             self.assertFalse(result.details["selftest_ok"])
             self.assertIn("did not exit", result.summary_tail)
+
+    def test_independent_checks_need_their_own_success_summary(self) -> None:
+        names = {p.name for p in (REPO_ROOT / "client/tools").glob("*_check.gd")}
+        self.assertEqual(names, sal.HEADLESS_CHECKS)
+        self.assertEqual(len(names), 24)
+        for name, line, count in (
+            ("spike_class", "ok   case\n" * 27 + "SPIKE 27 passed, 0 failed", 27),
+            ("media_capture", "MEDIA_CAPTURE checks=14 failures=0", 14),
+            ("server_lifetime", "SERVER_LIFETIME 25 passed, 0 failed, port 35245", 25),
+            ("setup_messages", "SETUP_MESSAGES 227 passed, 0 failed, 21 steps", 227),
+            ("setup_rows", "SETUP_ROWS 1213 passed, 0 failed, 60 steps", 1213),
+        ):
+            self.assertEqual(sal._check_summary(name + "_check.gd", line), count)
+        for name, log in (
+            ("recovered_view", "SCRIPT ERROR: Expected host absent\nRECOVERED_VIEW 4 passed, 0 failed"),
+            ("signal_classes", "SIGNAL_CLASSES 174 passed, 0 failed"),
+            ("server_lifetime", "SERVER_LIFETIME 25 passed, 0 failed, port 0"),
+            ("server_lifetime", "SERVER_LIFETIME 25 passed, 0 failed, port 35246"),
+            ("setup_rows", "SETUP_ROWS 1213 passed, 0 failed, 24 steps"),
+            ("setup_messages", "SETUP_MESSAGES 227 passed, 0 failed, 20 steps"),
+            ("setup_messages", "TITLES []\nSETUP_MESSAGES 227 passed, 0 failed, 21 steps"),
+        ):
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                sal._check_summary(name + "_check.gd", log)
+        ok = "ok   flow\n" * 230 + "PLAY_FLOW 230 passed, 0 failed\n"
+        self.assertEqual(sal._check_summary("play_flow_check.gd", ok), 230)
+        for bad in (
+            "", "OTHER 230 passed, 0 failed", ok * 2, ok.replace("230", "0"),
+            ok.replace("0 failed", "1 failed"), "      SKIP unavailable replay\n" + ok,
+            "FAIL test\n" + ok, "SCRIPT ERROR: bad handler\n" + ok,
+        ):
+            with self.subTest(log=bad), self.assertRaises(ValueError):
+                sal._check_summary("play_flow_check.gd", bad)
+
+    def test_godot_assertion_lines_match_terminal_count(self) -> None:
+        from test_godot_expected import SIGNAL_LOG, view_records
+
+        printed = {p.name for p in (REPO_ROOT / "client/tools").glob("*_check.gd")
+                   if 'print("ok   %s"' in p.read_text(encoding="utf-8")}
+        self.assertEqual(printed, sal.PRINTED_CHECKS)
+        ok = "ok   one\nok   two\n"
+        for name in sorted(printed):
+            label = "SPIKE" if name == "spike_class_check.gd" else name.removesuffix("_check.gd").upper()
+            diagnostics = {
+                "recovered_view_check.gd": "".join(view_records()),
+                "signal_classes_check.gd": SIGNAL_LOG,
+            }.get(name, "")
+            summary = f"{label} 2 passed, 0 failed\n"
+            self.assertEqual(sal._check_summary(name, ok + summary + diagnostics), 2)
+            for bad in (summary, "ok   one\n" + summary, ok * 2 + summary, summary + ok,
+                        "ok   \n" * 2 + summary):
+                with self.subTest(name=name, report=bad), self.assertRaises(ValueError):
+                    sal._check_summary(name, bad + diagnostics)
+
+    def test_godot_suite_rejects_missing_script_and_unfinished_selftest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ctx = mock.Mock(repo_root=root, ref_dir=root / "ref", target_dir=root / "target")
+            ctx.cargo_env.return_value = {}
+            ctx.godot_bin_path.return_value = Path(sys.executable)
+            ctx.dev_so_path.return_value = root / "dev.so"
+            ctx.replays_dir_path.return_value = root / "replays"
+            ctx.dev_so_path.return_value.touch()
+            server = ctx.target_dir / "debug" / "examples" / "serve_match"
+            server.parent.mkdir(parents=True)
+            server.touch()
+            (root / "client" / "assets").mkdir(parents=True)
+            scripts = root / "client" / "tools"
+            scripts.mkdir()
+            (scripts / "selftest.gd").write_text('const GROUP_EXPECT := {\n    "one": 2,\n}\n')
+            spec = mock.Mock(group="godot")
+            spec.name = "headless"
+            success = (
+                "@@SELFTEST_GROUP one checks=2 fails=0 skips=0 total=2\n"
+                "@@SELFTEST_COVERAGE groups=1 checks=2 expected=2 missing=0(claimed 0 / degraded 0 / silent 0)\n"
+                "SELFTEST 2 passed, 0 failed\n@@SELFTEST_DONE code=0\n"
+            )
+            summary = "ok   flow\n" * 230 + "PLAY_FLOW 230 passed, 0 failed\n"
+
+            overrides = {
+                "GW2_SETUP_TRACE": "paired", "GW2_SETUP_ROWS": "other",
+                "GW2_SELFTEST_GROUP_DUMP": "1",
+            }
+            ctx.cargo_env.return_value = overrides.copy()
+
+            def audit(st=success, report=summary, editor=self.import_ok):
+                def engine(cmd, **kw):
+                    self.assertTrue(overrides.keys().isdisjoint(kw["env"]))
+                    text = st if "--selftest" in cmd else report if "--script" in cmd else editor
+                    return subprocess.CompletedProcess(cmd, 0, text, "")
+
+                with mock.patch.object(sal, "HEADLESS_CHECKS", {"play_flow_check.gd"}), \
+                        mock.patch.object(sal.subprocess, "run", side_effect=engine):
+                    return sal.run_godot_suite(ctx, spec)
+
+            self.assertEqual(audit().status, "fail")
+            (scripts / "play_flow_check.gd").touch()
+            self.assertEqual(audit().status, "pass")
+            for evidence in ("", "ERROR: broken\n" + self.import_ok, "Initialize godot-rust (x)\n",
+                             "[ DONE ] first_scan_filesystem\n"):
+                with self.subTest(evidence=evidence):
+                    self.assertEqual(audit(editor=evidence).status, "fail")
+            for bad in ("ERROR: broken", "CrashHandlerException: oh", "Program crashed with signal 11"):
+                self.assertEqual(audit(st=success + bad).status, "fail")
+                self.assertEqual(audit(report=summary + bad).status, "fail")
+            self.assertEqual(ctx.cargo_env.return_value, overrides)
+            group, coverage, summary_line, done = success.splitlines()
+            for lines in (
+                [coverage, group, summary_line, done],
+                [group, summary_line, coverage, done],
+                [group, coverage, done, summary_line],
+            ):
+                with self.subTest(order=lines):
+                    self.assertEqual(audit("\n".join(lines)).status, "fail")
+            skipped = audit(report="      SKIP unavailable replay\n" + summary)
+            self.assertEqual(skipped.status, "fail")
+            self.assertEqual(skipped.details["check_scripts_passed"], 0)
+            self.assertEqual(skipped.details["check_scripts_skipped"], ["play_flow_check.gd"])
+            for log in (
+                success.split("\n", 1)[1], success.replace("one", "two"), success * 2,
+                success.replace("degraded 0", "degraded 1"),
+                success.rsplit("@@", 1)[0], success.replace("total=2", "total=3"),
+                success.replace("skips=0", "skips=1"), success + "@@SELFTEST_SKIP failed\n",
+                success.replace("2 passed", "1 passed"), success + "@@SELFTEST_TIMEOUT\n",
+            ):
+                with self.subTest(log=log):
+                    self.assertEqual(audit(log).status, "fail")
+
 
     def test_selftest_coverage_parser_detects_full_and_degraded_runs(self) -> None:
         full_out = (

@@ -18367,3 +18367,33 @@ done
 # 用本批 level_player_loans.py 检查旧库时另加 --shared。
 "$P" -B re/tools/root_command_scope.py --check --player "$PLAYER" --player "$VIDEO" --player "$V0"
 ```
+
+## 753. 场景结束时还要核对哪些输出
+
+〔观测〕用 `c7ba121c` 的 Linux 玩家库和开发库复查 §225 的场景及 §573 的音频退出。测试脚本可能同时打印成功行和引擎错误。最短的反例是 `p5_client_screens`。原驱动在玩家页按名称找 `faces`、`hats`、`skins` 三个按钮。Linux 2.0.60 每次都报一次找不到按钮，仍然发出 `scenario_done` 和完整跟踪。此前对照支持已执行路径的建表计数，不能证明切过这三个页签。
+
+〔观测〕[场景驱动](../tools/hashmap_order_scenarios.py)现在先核对皮肤页和三个页签，用 `TabBar.get_tab_rect` 取中心并变换到视口，分别发送鼠标按下和释放。每次等八帧，依次核对当前索引及 `FacesContainer / HatsScroll / SkinsContainer` 在树中可见，再退回菜单。普通库和原件的主线程业务数仍为 212，去除轮询后各 140。未改参考夹具。这里验证的是无窗口模拟点击。
+
+〔观测〕另有两处观察器漏记或错分，与 [C-30](CONFLICTS.md) 的旧记录分开。
+
+- 普通库（SHA-256 前缀 `eefb6b34`）的 `GraphwarPathCalculator::calculate_paths` 在 `0x491257` 把基址从 RAX 复制到 RDI。`0x49125a` 的读覆盖 RAX，接着从 RDI 加八读取另一字。`0x49126e` 取得递增值，`0x491272` 通过 RDI 写回。[静态扫描](../tools/hashmap_order_static.py)补认这一组连续关系后，库内观测点由 76 处变为 77 处，该函数相对偏移为 `+0x72 / +0x1ba / +0x347`。录像库（`4066a228`）仍为 78 处，三处为 `+0x71 / +0x1d6 / +0x383`。
+- 开发库（`7685bca2`）的 `p1_mid` 首房归一化第 116 项（从零起）只在有限回溯里看到单数 `calculate_path` 和 `HashMap<V32, u32>`。[归类](../tools/hashmap_order_analysis.py)先辨别网格和占位表，复数 `calculate_paths` 才可标为结果表。此次两房服务端分别 137、140 项，主线程业务 402，去掉轮询后 321。未重现旧库第 136 项的分歧。
+
+〔观测〕[跟踪器](../tools/hashmap_order_runner.py)要求唯一终态、两条输出管道读至结尾，处理不带换行的尾行。超时、强制终止、脚本错误、场景诊断和未完成的页签检查均失败。Frida 的 `process-terminated` 不提供进程退出码。三种库各有一次完整的 11 场对照通过，普通和录像库另启 `--strict-main`。同轮另有普通和开发库各一次在 `p3_bot4_rematch` 收到完成标记却报错，原记录只保留错误标志。增加阶段、通道和首错类别后，另一次原件在 `m1_play_active` 后打印两次 `Invalid polygon data, triangulation failed.`。〔未知〕前两次是否同因，不能从复跑成功回填，亦不能归入 C-35 的首次录制。
+
+〔观测〕[无窗口检查](../tools/self_audit_live.py)核对导入、脚本清单、对应汇总、退出及整份输出。14 份脚本逐项打印成功行，要求行数和汇总一致且都在汇总前。另 10 份核对各自的完成行。视图的 33 条预期诊断按消息、位置、首帧及挂载方式核对次数，按钮信号测试单独核对一次预期的重入报错和调用者，见[逐项规则](../tools/godot_expected.py)。组装测试给独立平面配好广告占位，视图测试在入树前建立节点，线协议反例用能返回解析状态的 JSON 接口。旧的这三份含额外错误的输出都被拒绝。向每份正常检查输出末尾分别加五种错误，120 个反例全部拒绝。本次实跑 24 份脚本通过，自测按 `GROUP_EXPECT` 逐组核对次数及累计值，34 组共 783 项，无跳过。此处仅核对回归执行情况。
+
+〔观测〕[音频检查](../tools/audio_mix_scene.py)另核对唯一完成行、混音字段、配对数和未归还记录。原件和普通库各跑水平与斜线、原样与临时保留生成器共八次，均无未完成配对。开发库自测原样运行时 1,424 次标识一致，另 18 次不同，其中 5 次步长为零、1 次为 65,536。另一次延长 20 个生成器的引用，1,428 次标识一致且步长为 23,777。两轮均正常退出，没有重现 C-34 的高位步长。保留引用只用作对照，未改玩家代码。
+
+复跑时准备隔离的本地回环网络和各自导入的客户端副本。`P` 指向含 Frida 的 Python，`PLAYER / VIDEO / DEBUG` 是三个客户端目录。
+
+```bash
+export GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match"
+"$P" -B re/tools/self_audit.py --only godot --target-dir "$CARGO_TARGET_DIR"
+"$P" -B re/tools/audio_mix_scene.py --check --client "$PLAYER"
+"$P" -B re/tools/audio_mix_scene.py --check --client "$DEBUG" --selftest "$GW2_NET_SERVER"
+for dir in "$PLAYER" "$VIDEO"; do
+    "$P" -B re/tools/hashmap_order_scene.py --check --client "$dir" --all --p1-tail --strict-main
+done
+"$P" -B re/tools/hashmap_order_scene.py --check --client "$DEBUG" --all --p1-tail
+```

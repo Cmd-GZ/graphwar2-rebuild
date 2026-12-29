@@ -45,6 +45,27 @@ class Diagnostics(unittest.TestCase):
                 ctx.feed(21, 2, b"Program crashed with signal 6\n[1] PRIVATE - [0x1056]\n")
             self.assertIn(expected, ctx.summary())
 
+    def test_first_error_only_retains_role_and_phase(self):
+        ctx = runner._FailureContext("p5_client_screens")
+        ctx.feed(1, 1, b"PHASE_MARK p5_player_screen\nPHASE_MARK PRIVATE\n")
+        ctx.feed(1, 2, b"ERROR: MISSING button input_text=PRIVATE\n")
+        ctx.feed(1, 1, b"PHASE_MARK scenario_done\nSCRIPT ERROR: PRIVATE\n")
+        self.assertEqual(ctx.first_error, ("p5_player_screen", 2, "missing-button"))
+        self.assertNotIn("PRIVATE", ctx.summary())
+
+    def test_player_screen_needs_three_distinct_visited_tabs(self):
+        def complete(sequence):
+            ctx = runner._FailureContext("p5_client_screens")
+            for panel in sequence:
+                ctx.feed(1, 1, b"PLAYER_")
+                ctx.feed(1, 1, b"TAB " + panel + b"\n")
+            return not ctx.pending_tabs and not ctx.diagnostic_failed
+
+        correct = [b"FacesContainer", b"HatsScroll", b"SkinsContainer"]
+        self.assertTrue(complete(correct))
+        for wrong in ([], correct[:-1], correct * 2, correct[::-1], [b"faces", *correct]):
+            self.assertFalse(complete(wrong))
+
     def test_partial_crash_banner_does_not_discard_stack(self):
         ctx = runner._FailureContext("p1_mid")
         ctx.feed(11, 2, b"ith signal 11\n[1] PRIVATE - [0x777777770123]\n")
@@ -64,6 +85,57 @@ class Diagnostics(unittest.TestCase):
                 suite.HashMapOrderTests()._fake_skip(emit)
             self.assertIn("done=True", str(err.exception))
             self.assertNotIn("PRIVATE", str(err.exception))
+
+    def test_final_trace_does_not_excuse_an_engine_error(self):
+        def report(fd, line):
+            def emit(cb):
+                payload = dict(kind="final_trace", done=True, trace={})
+                cb["message"]({"type": "send", "payload": payload}, None)
+                cb["detached"]("process-terminated", None)
+                cb["output"](27, fd, line[:3])
+                cb["output"](27, fd, line[3:])
+                cb["output"](27, 1, b"")
+                cb["output"](27, 2, b"")
+            return suite.HashMapOrderTests()._fake_skip(emit)
+
+        for fd in (1, 2):
+            self.assertEqual(report(fd, b"WARNING: change in a future release"), "verified")
+            for line in (
+                b"SCRIPT ERROR: PRIVATE", b"\033[91mERROR:\033[0m PRIVATE",
+                b"thread 'main' panicked at PRIVATE",
+            ):
+                with self.subTest(fd=fd, line=line), self.assertRaises(runner.TraceFailure) as err:
+                    report(fd, line)
+                self.assertIn("diagnostic_failed=True", str(err.exception))
+                self.assertNotIn("PRIVATE", str(err.exception))
+
+    def test_final_trace_cannot_hide_forced_exit_or_detachment(self):
+        def finish(reason, *, done=True, repeat=False):
+            def emit(cb):
+                payload = dict(kind="final_trace", done=done, trace={})
+                for _ in range(2 if repeat else 1):
+                    cb["message"]({"type": "send", "payload": payload}, None)
+                if reason:
+                    cb["detached"](reason, None)
+                cb["output"](27, 1, b"")
+                cb["output"](27, 2, b"")
+            return emit
+
+        # Emulate the existing three-second deadline without sleeping.
+        with patch.object(runner.threading.Event, "wait", lambda event, timeout=None: event.is_set()):
+            run = suite.HashMapOrderTests()._fake_skip
+            self.assertEqual(run(finish("process-terminated")), "verified")
+            for emit, expected in (
+                (finish(None), "timed_out=True kill_requested=True"),
+                (finish("process-replaced"), "detached=process-replaced"),
+                (finish("device-lost"), "detached=device-lost"),
+                (finish("connection-terminated"), "detached=connection-terminated"),
+                (finish("application-requested"), "detached=application-requested"),
+                (finish("process-terminated", done="false"), "done=False"),
+                (finish("process-terminated", repeat=True), "duplicate final trace"),
+            ):
+                with self.subTest(expected=expected), self.assertRaisesRegex(runner.TraceFailure, expected):
+                    run(emit)
 
     def test_scene_propagates_exact_scenario(self):
         specs = scene.resolve_selected_scenarios("p1_mid,p5_client_screens")

@@ -352,6 +352,38 @@ def resolve_rebuilt_force_update_cb(so_path: Path) -> int:
     return matches[0]
 
 
+def _copied_base_store(insns, k, base, offset):
+    """Follow an adjacent pair of loads when the first replaces the base itself."""
+    if k == 0 or k + 3 >= len(insns):
+        return None
+    save, low, high = insns[k - 1:k + 2]
+    reg = r"r(?:[abcd]x|[sd]i|[bs]p|[89]|1[0-5])"
+    saved = re.fullmatch(rf"({reg}), {base}", save.op_str)
+    if save.mnemonic != "mov" or not saved or saved[1] == base:
+        return None
+    alias = saved[1]
+    off = " + 8" if offset else ""
+    if low.mnemonic != "mov" or low.op_str != f"{base}, qword ptr [{base}{off}]":
+        return None
+    hi = re.fullmatch(rf"({reg}), qword ptr \[{alias} \+ (8|16|0x10)\]", high.op_str)
+    if high.mnemonic != "mov" or not hi or int(hi[2], 0) != offset + 8 or hi[1] in (base, alias):
+        return None
+    # Only cross independent full-width moves, never a branch or a register clobber.
+    for j in range(k + 2, min(k + 8, len(insns) - 1)):
+        step = insns[j]
+        dst = step.op_str.partition(", ")[0]
+        if not re.fullmatch(reg, dst) or dst in (base, alias):
+            return None
+        if step.mnemonic in ("mov", "movabs"):
+            continue
+        store = insns[j + 1]
+        if (step.mnemonic == "lea" and step.op_str == f"{dst}, [{base} + 1]"
+                and store.mnemonic == "mov" and store.op_str == f"qword ptr [{alias}{off}], {dst}"):
+            return store.address, alias
+        return None
+    return None
+
+
 def extract_rebuilt_release_k0_sites(so_path: Path) -> tuple[list[dict], dict[int, str]]:
     """Extract all RandomState::new::KEYS k0 write sites from an optimized release libgw2_rebuild.so."""
     data = so_path.read_bytes()
@@ -359,7 +391,7 @@ def extract_rebuilt_release_k0_sites(so_path: Path) -> tuple[list[dict], dict[in
     t_va, t_off, t_sz = secs[".text"][3], secs[".text"][4], secs[".text"][5]
     text = data[t_off : t_off + t_sz]
     got_va, got_off = secs[".got"][3], secs[".got"][4]
-    rela_va, rela_off, rela_sz = secs[".rela.dyn"][3], secs[".rela.dyn"][4], secs[".rela.dyn"][5]
+    rela_off, rela_sz = secs[".rela.dyn"][4:6]
     fdes = parse_fdes(data, secs[".eh_frame"])
     fde_starts = [a for a, _ in fdes]
 
@@ -447,6 +479,12 @@ def extract_rebuilt_release_k0_sites(so_path: Path) -> tuple[list[dict], dict[in
                     off0 = int(m_base.group(2), 0) if m_base.group(2) else 0
                     if off0 not in (0, 8):
                         continue
+                    if lhs == base:
+                        copied = _copied_base_store(insns, k, base, off0)
+                        if copied is not None:
+                            addr, reg = copied
+                            found[addr] = dict(addr=addr, reg=reg, off=off0, delta=1, fn=a)
+                            continue
                     hi_hex = f"qword ptr [{base} + {hex(off0 + 8) if off0 + 8 >= 10 else off0 + 8}]"
                     hi_dec = f"qword ptr [{base} + {off0 + 8}]"
                     aliases = {base}
@@ -549,7 +587,7 @@ def static_check() -> None:
 
     site_set = {f"0x{s['addr']:x}" for s in sites}
     gw_site_set = {f"0x{s['addr']:x}" for s in sites if s["fn"] <= 0x524518}
-    rows = [l.split("\t") for l in LEDGER.read_text().splitlines() if l and not l.startswith("#")]
+    rows = [line.split("\t") for line in LEDGER.read_text().splitlines() if line and not line.startswith("#")]
     require(rows[0] == [
         "scope", "ordinal", "orig_site", "orig_delta", "canonical_tag",
         "event_name", "phase_or_trigger", "container_kind", "multi_map_field_order", "evidence",

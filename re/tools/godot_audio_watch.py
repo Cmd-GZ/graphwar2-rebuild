@@ -1,6 +1,6 @@
 """Read the Linux 4.7.2 resampler in an isolated child started by audio_mix_scene.
 
-Use four hardware execution breakpoints. Report only counts. The generator
+Use four hardware execution breakpoints. Report counts plus numeric inputs on a stop. The generator
 tag is a type observation at the sample site, not an object lifetime proof.
 """
 
@@ -15,6 +15,17 @@ SET_RATE, RATE, ENTER, STEP = 0xE74A10, 0x3B93CF0, 0x3AF3EC5, 0x3AF3F10
 PLAYBACK, GENERATOR = 0x81962A8, 0x818EB60
 MAX_STOPS = 32768
 HZ16, ONE, HZ44 = 0x467A0000, 0x3F800000, 0x472C4400
+
+
+def stopped(reason, step, sample, position=None):
+    """Keep the actual conversion inputs separate from the configured stream rate."""
+    configured, tag, rate, pitch, speed, output = sample
+    residue = "" if position is None else f" rem={position % (128 << 16):06x}"
+    return (
+        f"MIX stopped {reason} step={step:016x} tag={int(tag)}"
+        f" rate={rate:08x} pitch={pitch:08x} speed={speed:08x}"
+        f" out={output:08x} cfg={configured:08x}{residue}"
+    )
 
 
 def install():
@@ -78,16 +89,15 @@ def install():
                 return False
             if pc != STEP or key not in playback:
                 raise RuntimeError("unmatched step")
-            configured, tag, rate, pitch, speed, output = playback.pop(key)
-            if (configured, pitch, speed, output) != (HZ16, ONE, ONE, HZ44):
-                raise RuntimeError("unexpected test configuration")
+            sample = playback.pop(key)
+            configured, tag, rate, pitch, speed, output = sample
             step = reg("rdi") & ((1 << 64) - 1)
+            if (configured, pitch, speed, output) != (HZ16, ONE, ONE, HZ44):
+                print(stopped("configuration", step, sample), flush=True)
+                return True
             if step >= 1 << 40:
                 position = number(obj + 0x5C0)
-                print(
-                    f"MIX stopped oversized step={step:#x} aligned={step == 1 << 63} tag={int(tag)} residue={position % (128 << 16):#x}",
-                    flush=True,
-                )
+                print(stopped("oversized", step, sample, position), flush=True)
                 return True
             group = "matched" if tag else "other"
             if rate == HZ16 and step == 23777:
@@ -99,7 +109,7 @@ def install():
                 if (rate & 0x7FFFFFFF) == 0:
                     stats["zero_rate_" + group] += 1
             else:
-                print(f"MIX stopped unclassified step={step:#x} tag={int(tag)}", flush=True)
+                print(stopped("unclassified", step, sample), flush=True)
                 return True
             stats[group] += 1
             return False

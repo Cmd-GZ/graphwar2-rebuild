@@ -178,12 +178,18 @@ EXTRA_CASES_GD = r'''
 		if not await wait_screen("PlayerScreen"): quit(1); return
 		await wait_frames(15)
 		mark("p5_player_screen")
-		press_key(screen_node("PlayerScreen"), "faces")
-		await wait_frames(8)
-		press_key(screen_node("PlayerScreen"), "hats")
-		await wait_frames(8)
-		press_key(screen_node("PlayerScreen"), "skins")
-		await wait_frames(8)
+		var tabs := screen_node("PlayerScreen").find_child("TabContainer", true, false) as TabContainer
+		if tabs == null or tabs.current_tab != 0 or tabs.get_tab_count() != 3:
+			push_error("Missing player tabs"); quit(1); return
+		var names := ["SkinsContainer", "FacesContainer", "HatsScroll"]
+		for index in [1, 2, 0]:
+			if not click_player_tab(tabs.get_tab_bar(), index):
+				push_error("Player tab not hit"); quit(1); return
+			await wait_frames(8)
+			var panel := tabs.get_current_tab_control()
+			if tabs.current_tab != index or panel == null or panel.name != names[index] or not panel.is_visible_in_tree():
+				push_error("Player tab not active"); quit(1); return
+			print("PLAYER_TAB ", panel.name)
 		press_key(screen_node("PlayerScreen"), "exit_player_settings")
 		if not await wait_screen("MainMenu"): quit(1); return
 		await wait_frames(10)
@@ -239,10 +245,33 @@ EXTRA_CASES_GD = r'''
 		mark("m1_exited_to_lobby")
 '''
 
+# Player settings uses a TabBar, not GraphwarButton commands.
+TAB_CLICK_GD = r'''
+func click_player_tab(bar: TabBar, idx: int) -> bool:
+	if not bar.is_visible_in_tree() or bar.is_tab_disabled(idx):
+		return false
+	var point := bar.get_global_transform_with_canvas() * bar.get_tab_rect(idx).get_center()
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	root.push_input(motion, true)
+	if root.gui_get_hovered_control() != bar:
+		return false
+	for down in [true, false]:
+		var evt := InputEventMouseButton.new()
+		evt.position = point
+		evt.global_position = point
+		evt.button_index = MOUSE_BUTTON_LEFT
+		evt.pressed = down
+		evt.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		root.push_input(evt, true)
+	return true
+'''
+
 CUSTOM_DRIVER = DRIVER_GDSCRIPT.replace(
     '\telse:\n\t\tpush_error("Unknown scenario: " + scenario)',
     EXTRA_CASES_GD + '\n\telse:\n\t\tpush_error("Unknown scenario: " + scenario)',
-)
+) + TAB_CLICK_GD
 
 
 @dataclass(frozen=True)

@@ -16,9 +16,10 @@ import subprocess
 from pathlib import Path
 
 from audio_frame_scene import PATHS, SCENE, check_ui, fixture
+from godot_expected import verify_godot_diagnostics
 from godot_pair import REPO_ROOT, isolated_home, pair
 from replay_start_scene import REPLAY_READY
-from self_audit_live import parse_selftest_coverage
+from self_audit_live import verify_selftest
 
 MONITOR = Path(__file__).resolve().with_name("godot_audio_watch.py")
 HOLD = """
@@ -87,7 +88,7 @@ def run_scene(home, program, args, environment, limit):
         errors="replace",
         check=False,
     )
-    if result.returncode:
+    if result.returncode or re.search(r"^MIX stopped", result.stdout, re.M):
         reason = "no monitor report"
         for line in result.stdout.splitlines():
             if line.startswith(
@@ -103,11 +104,21 @@ def run_scene(home, program, args, environment, limit):
 
 
 def read_counts(log, held):
+    verify_godot_diagnostics("audio mix", log)
     if re.search(
         r"Python Exception|Error occurred in Python|^SCRIPT ERROR:|^MIX stopped", log, re.M
     ):
         raise ValueError("monitor or scene error")
-    [stats] = [json.loads(s[4:]) for s in log.splitlines() if s.startswith("MIX ")]
+    def counters(fields):
+        result = dict(fields)
+        if len(result) != len(fields):
+            raise ValueError("duplicate mix field")
+        return result
+
+    [row] = [s[4:] for s in log.splitlines() if s.startswith("MIX ")]
+    stats = json.loads(row, object_pairs_hook=counters)
+    if not isinstance(stats, dict):
+        raise ValueError("invalid mix record")
     required = {"pending", "matched", "set", "stops"}
     groups = ("other", "matched")
     optional = {"other"} | {
@@ -155,6 +166,16 @@ def replay_text(held):
     return text
 
 
+def check_cleanup(log, held):
+    if (
+        re.search(r"^ERROR:", log, re.M)
+        or log.count("DONE\n") != 1
+        or re.findall(r"^DONE.*$", log, re.M) != ["DONE"]
+        or re.findall(r"^RETAINED (.*)$", log, re.M) != (["1"] if held else [])
+    ):
+        raise ValueError("incomplete replay or cleanup")
+
+
 def replay(work, original, rebuilt):
     for case in PATHS:
         views = []
@@ -183,12 +204,10 @@ def replay(work, original, rebuilt):
                     env,
                     125,
                 )
-                if (
-                    re.search(r"^ERROR:", log, re.M)
-                    or log.count("DONE\n") != 1
-                    or re.findall(r"^RETAINED (.*)$", log, re.M) != (["1"] if held else [])
-                ):
-                    raise ValueError(home.name + ": incomplete replay or cleanup")
+                try:
+                    check_cleanup(log, held)
+                except ValueError as exc:
+                    raise ValueError(f"{home.name}: {exc}") from exc
                 [row] = [json.loads(x[7:]) for x in log.splitlines() if x.startswith("RESULT ")]
                 views.append(check_ui(row))
                 print(home.name, read_counts(log, held), flush=True)
@@ -196,48 +215,8 @@ def replay(work, original, rebuilt):
             raise ValueError(f"{case}: UI or sounds differed")
 
 
-def read_selftest(log, held):
-    coverage = parse_selftest_coverage(log)
-    if (
-        not coverage
-        or log.count("@@SELFTEST_COVERAGE") != 1
-        or not coverage["groups"]
-        or not coverage["checks"]
-        or coverage["checks"] != coverage["expected"]
-        or coverage["missing"]
-        or re.search(r"^  SKIP |^SCRIPT ERROR:", log, re.M)
-    ):
-        raise ValueError(f"missing selftest coverage: {coverage}")
-    groups = re.findall(
-        r"^@@SELFTEST_GROUP (\S+) +checks=(\d+) +fails=0 +skips=0 +total=(\d+)$",
-        log,
-        re.M,
-    )
-    if (
-        len(set(name for name, _, _ in groups)) != coverage["groups"]
-        or len(groups) != log.count("@@SELFTEST_GROUP")
-        or len(groups) != coverage["groups"]
-    ):
-        raise ValueError("missing, skipped, failed or duplicate group")
-    checks = 0
-    for name, n, total in groups:
-        checks += int(n)
-        if checks != int(total):
-            raise ValueError(f"inconsistent group total in {name}")
-    if checks != coverage["checks"]:
-        raise ValueError("inconsistent coverage")
-    result = re.findall(r"^SELFTEST (\d+) passed, (\d+) failed$", log, re.M)
-    if result != [(str(coverage["checks"]), "0")] or re.findall(
-        r"^@@SELFTEST_DONE code=(.*)$", log, re.M
-    ) != ["0"]:
-        raise ValueError("selftest did not finish")
-    # The malformed JSON fixture deliberately emits one parser diagnostic.
-    for error in re.findall(r"^ERROR: (.*)$", log, re.M):
-        if (
-            not error.startswith("Parse JSON failed. Error at line 0:")
-            or "got 'not'" not in error
-        ):
-            raise ValueError("unexpected engine error")
+def read_selftest(log, held, script=None):
+    coverage = verify_selftest(log, script)
     held_counts = re.findall(r"^RETAINED (.+)$", log, re.M)
     if (held and (len(held_counts) != 1 or int(held_counts[0]) <= 0)) or (
         not held and held_counts
@@ -264,6 +243,7 @@ def selftest(work, program, server):
         env = dict(
             isolated_home(home), GW2_SNAPSHOT=str(snapshot), GW2_NET_SERVER=str(server.resolve())
         )
+        env.pop("GW2_SELFTEST_GROUP_DUMP", None)
         if held:
             extra = once(script, "func _initialize() -> void:\n", HOLD)
             extra = once(
@@ -277,7 +257,7 @@ def selftest(work, program, server):
             env,
             350,
         )
-        coverage, stats, n = read_selftest(log, held)
+        coverage, stats, n = read_selftest(log, held, runner.with_name("selftest.gd"))
         print(home.name, coverage, stats, "retained", n, flush=True)
 
 

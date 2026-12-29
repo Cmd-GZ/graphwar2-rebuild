@@ -3759,7 +3759,10 @@ func _wire_decode(buf: PackedByteArray) -> Dictionary:
 	return {"frames": frames, "rest": buf.slice(offset), "bad_utf8": bad_utf8}
 
 func _wire_parse(line: String) -> Dictionary:
-	var v: Variant = JSON.parse_string(line)
+	var json := JSON.new()
+	if json.parse(line) != OK:
+		return {}
+	var v: Variant = json.data
 	if not (v is Dictionary):
 		return {}
 	var d: Dictionary = v
