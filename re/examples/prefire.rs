@@ -2,12 +2,17 @@
 //! grading in separate processes so predictions can be frozen before scoring.
 //! An open starts the control/weighted pair. A trial starts one fixed opening
 //! assignment and returns the same profile, followed by one wire list per turn.
-use gw2_rebuild::_scaffold::recording::{placement_preimages, recording_views};
+//! --send-trial and --receive split that trial across two processes so
+//! the room and recorder can run under independently selected math libraries.
+use gw2_rebuild::_scaffold::recording::{
+    placement_preimages, recording_views, recording_views_for_teams,
+};
 use gw2_rebuild::_scaffold::replaydiff::{
     compare_batch, Batch, Inputs, Msg, Policy, Predictor, Replay, ReplayInput, ShotInput,
 };
 use gw2_rebuild::graphwar_event::GraphwarEvent;
-use serde::Deserialize;
+use gw2_rebuild::graphwar_mode_manager::FunctionMode;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
@@ -59,11 +64,11 @@ struct Model {
 }
 
 impl Model {
-    fn predict(
+    fn send(
         &mut self,
         turn: &Turn,
         teams: &BTreeMap<i64, String>,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<(Vec<ShotInput>, Vec<Msg>), String> {
         for &id in &turn.removed {
             self.positions.remove(&i64::from(id));
             self.predictor.apply_input(ReplayInput::Removed(id));
@@ -100,20 +105,76 @@ impl Model {
             });
         }
         if batch.shots.is_empty() {
-            return Ok(vec![]);
+            return Ok((vec![], vec![]));
         }
         let prediction = self.predictor.predict(&batch, 0);
         if !prediction.invalid.is_empty() {
             return Err("invalid predicted messages".into());
         }
-        let mode = self.predictor.function_mode();
-        let output = recording_views(&batch.shots, mode, &prediction.msgs)?;
-        Ok(output
-            .recorded
-            .iter()
-            .map(|m| format!(r#"{{"{}":{}}}"#, m.kind, m.body_raw))
-            .collect())
+        Ok((batch.shots, prediction.msgs))
     }
+
+    fn predict(
+        &mut self,
+        turn: &Turn,
+        teams: &BTreeMap<i64, String>,
+    ) -> Result<Vec<String>, String> {
+        let (shots, messages) = self.send(turn, teams)?;
+        if shots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let output = recording_views(&shots, self.predictor.function_mode(), &messages)?;
+        Ok(wires(&output.recorded))
+    }
+}
+
+fn wires(messages: &[Msg]) -> Vec<String> {
+    messages
+        .iter()
+        .map(|m| format!(r#"{{"{}":{}}}"#, m.kind, m.body_raw))
+        .collect()
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delivery {
+    mode: FunctionMode,
+    teams: Vec<(i64, bool)>,
+    wires: Vec<String>,
+}
+
+fn receive(line: &str) -> Result<Value, String> {
+    let raw: BTreeMap<String, Value> = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    if raw.len() != 3 {
+        return Err("invalid delivery".into());
+    }
+    let d: Delivery = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    let mut owners = BTreeSet::new();
+    for &(owner, _) in &d.teams {
+        if owner <= 0 || !owners.insert(owner) {
+            return Err("invalid or repeated owner".into());
+        }
+    }
+    if d.teams.is_empty() && d.wires.is_empty() {
+        return Ok(json!([]));
+    }
+    let mut messages = Vec::with_capacity(d.wires.len());
+    for wire in &d.wires {
+        // Validate framing without re-encoding the decimal tokens.
+        let _: serde::de::IgnoredAny = serde_json::from_str(wire).map_err(|e| e.to_string())?;
+        let m = Msg::parse_wire(wire).map_err(|e| e.to_string())?;
+        if m.kind == "FunctionPoints"
+            && !owners.remove(&m.get_i64("owner_id").ok_or("missing owner")?)
+        {
+            return Err("unknown or repeated shot".into());
+        }
+        messages.push(m);
+    }
+    if !owners.is_empty() || d.teams.is_empty() {
+        return Err("delivery does not cover the specified shooters".into());
+    }
+    let output = recording_views_for_teams(d.teams, d.mode, &messages)?;
+    Ok(json!(wires(&output.recorded)))
 }
 
 struct Game {
@@ -213,7 +274,12 @@ fn opening(wires: &[String], mut trial: Option<u64>) -> Result<(Game, Value), St
 }
 
 fn predict(state: &mut Option<Game>, line: &str) -> Result<Value, String> {
+    forecast(state, line, false)
+}
+
+fn forecast(state: &mut Option<Game>, line: &str, room_only: bool) -> Result<Value, String> {
     let (wires, trial) = match serde_json::from_str(line).map_err(|e| e.to_string())? {
+        Input::Open(_) if room_only => return Err("fixed trial required".into()),
         Input::Open(wires) => (wires, None),
         Input::Trial((wires, n)) => (wires, Some(n)),
         Input::Turn(turn) => {
@@ -221,6 +287,17 @@ fn predict(state: &mut Option<Game>, line: &str) -> Result<Value, String> {
             if game.weighted.is_none() {
                 // Serde also accepts positional arrays for named structs.
                 serde_json::from_str::<Objects>(line).map_err(|e| e.to_string())?;
+            }
+            if room_only {
+                if game.weighted.is_some() {
+                    return Err("fixed trial required".into());
+                }
+                let (shots, messages) = game.primary.send(&turn, &game.teams)?;
+                return Ok(json!(Delivery {
+                    mode: game.primary.predictor.function_mode(),
+                    teams: shots.iter().map(|s| (s.owner, s.flip)).collect(),
+                    wires: wires(&messages),
+                }));
             }
             let first = game.primary.predict(&turn, &game.teams)?;
             return match &mut game.weighted {
@@ -256,19 +333,32 @@ fn grade(line: &str) -> Result<Value, String> {
 }
 
 fn main() -> Result<(), String> {
-    let grading = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [arg] if arg == "--predict" => false,
-        [arg] if arg == "--grade" => true,
-        _ => return Err("usage: prefire --predict | --grade (JSONL on stdin)".into()),
-    };
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let action =
+        match args.as_slice() {
+            [arg]
+                if matches!(
+                    arg.as_str(),
+                    "--predict" | "--grade" | "--send-trial" | "--receive"
+                ) =>
+            {
+                arg.as_str()
+            }
+            _ => return Err(
+                "usage: prefire --predict | --grade | --send-trial | --receive (JSONL on stdin)"
+                    .into(),
+            ),
+        };
     let mut state = None;
     let mut stdout = io::BufWriter::new(io::stdout().lock());
     for (i, line) in io::stdin().lock().lines().enumerate() {
         let line = line.map_err(|e| e.to_string())?;
-        let row = if grading {
-            grade(&line)
-        } else {
-            predict(&mut state, &line)
+        let row = match action {
+            "--predict" => predict(&mut state, &line),
+            "--grade" => grade(&line),
+            "--send-trial" => forecast(&mut state, &line, true),
+            "--receive" => receive(&line),
+            _ => unreachable!(),
         }
         .map_err(|err| format!("line {}: {err}", i + 1))?;
         writeln!(stdout, "{row}").map_err(|e| e.to_string())?;
@@ -319,6 +409,39 @@ mod tests {
         assert_eq!(predict(&mut state, &open).unwrap(), profile);
         assert_eq!(predict(&mut state, EMPTY).unwrap(), json!([[], []]));
         assert_eq!(predict(&mut state, shot).unwrap(), pair);
+    }
+
+    #[test]
+    fn split_delivery_preserves_trial_and_rejects_mixed_inputs() {
+        let mut room = None;
+        let mut control = None;
+        let open = json!({"open":[POS, TEAM]}).to_string();
+        let trial = json!({"trial":[[POS, TEAM], 1]}).to_string();
+        let shot = r#"{"turn":{"removed":[],"shots":[[101,"sin(x)+1"]]}}"#;
+        assert!(forecast(&mut room, &open, true).is_err());
+        assert_eq!(
+            forecast(&mut room, &trial, true),
+            predict(&mut control, &trial)
+        );
+        assert!(receive(&trial).is_err());
+        for request in [EMPTY, shot, shot] {
+            let mut packet = forecast(&mut room, request, true).unwrap();
+            let output = receive(&packet.to_string()).unwrap();
+            assert_eq!(output, predict(&mut control, request).unwrap());
+            if request == shot {
+                assert!(!output.as_array().unwrap().is_empty());
+                let mut wrong = packet.clone();
+                wrong["teams"][0][0] = json!(202);
+                assert!(receive(&wrong.to_string()).is_err());
+                wrong["teams"] = json!([[101, false], [101, false]]);
+                assert!(receive(&wrong.to_string()).is_err());
+                wrong["teams"] = packet["teams"].clone();
+                wrong["wires"][0] = json!(format!("{} null", packet["wires"][0].as_str().unwrap()));
+                assert!(receive(&wrong.to_string()).is_err());
+            }
+            packet["observed"] = json!([]);
+            assert!(receive(&packet.to_string()).is_err());
+        }
     }
 
     #[test]

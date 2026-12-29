@@ -34,15 +34,25 @@ pub fn recording_views(
     mode: FunctionMode,
     server: &[Msg],
 ) -> Result<RecordingViews, String> {
+    recording_views_for_teams(shots.iter().map(|s| (s.owner, s.flip)), mode, server)
+}
+
+/// Replay a single room delivery without carrying shooter coordinates or
+/// submitted text across the room / receiver process boundary.
+pub fn recording_views_for_teams(
+    teams: impl IntoIterator<Item = (i64, bool)>,
+    mode: FunctionMode,
+    server: &[Msg],
+) -> Result<RecordingViews, String> {
     let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let mut host =
         ModuleContainerRemoteHost::new(client.event_queue.clone(), Rc::downgrade(&client.modules));
     host.dispatch_graphwar_event(GraphwarEvent::FunctionModeInfo(FunctionModeInfoEvent {
         function_mode: mode,
     }));
-    for shot in shots {
-        let entity_id = u32::try_from(shot.owner).map_err(|_| "invalid owner ID")?;
-        let team = if shot.flip {
+    for (owner, flip) in teams {
+        let entity_id = u32::try_from(owner).map_err(|_| "invalid owner ID")?;
+        let team = if flip {
             GraphwarTeam::Team2
         } else {
             GraphwarTeam::Team1

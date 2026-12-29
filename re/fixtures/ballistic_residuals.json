@@ -1,0 +1,106 @@
+{
+  "axes_sha256": {
+    "batch": "69d550e66018137e56ed3a51e419aa9064e0843eca8cd60a7b3210beb5557b80",
+    "batch_conv": "c28a26ce615b3f6fe25efe706f6a38a4e406e82350ff742b60b634d536525d8a",
+    "fire": "69d550e66018137e56ed3a51e419aa9064e0843eca8cd60a7b3210beb5557b80"
+  },
+  "corpus": {
+    "batches": 1080,
+    "closed": 1088,
+    "empty": 8,
+    "files": 401,
+    "games": 282,
+    "incomplete": 1,
+    "no_window": 115,
+    "shots": 1290,
+    "starts": 1089
+  },
+  "filename_utc": {
+    "Aug": {
+      "batches": 29,
+      "files": 6,
+      "missed": 6
+    },
+    "Jun-Jul": {
+      "batches": 841,
+      "files": 321,
+      "missed": 337
+    },
+    "Oct-Nov": {
+      "batches": 210,
+      "files": 74,
+      "missed": 85
+    }
+  },
+  "forecast_sha256": "22cf30041dc13b5faa6d45c2740e5ca916f36c0623269f20932d65c2f75e2ead",
+  "joint_sha256": "8aec8a025bcef847322352057b67c927e14810803ce98eb624edbc2215eac1f5",
+  "libm_sha256": {
+    "host": "3f8e6b51b408826f4c48e537e5fd5fe955bfc3a78905516994de0d8ff14f9ff9",
+    "steam": "5461e535328078fb72f25f7ca2bf36bc71c415bbf573ccdfa289a7b796ddfdd3"
+  },
+  "raw_hit_to_forced_miss_sha256": "b8b52fdc147ee9b4ac46231ffb4b7edb8490cd5dab913dbf0f360c9a605670d1",
+  "raw_miss_by_host_opening": {
+    "all": 330,
+    "none": 2,
+    "some": 96
+  },
+  "raw_miss_fields": {
+    "coordinate_only": 414,
+    "expression_and_coordinate": 13,
+    "expression_only": 1,
+    "expression_with_host_joint": 14
+  },
+  "raw_to_history_forced": {
+    "hit_hit": 651,
+    "hit_miss": 1,
+    "miss_hit": 403,
+    "miss_miss": 25
+  },
+  "routes": {
+    "host_host": {
+      "batches": 1078,
+      "games": 280,
+      "successful_batch_trials": 16599,
+      "successful_openings": 2143
+    },
+    "host_steam": {
+      "batches": 1078,
+      "games": 280,
+      "successful_batch_trials": 16599,
+      "successful_openings": 2143
+    },
+    "steam_host": {
+      "batches": 1077,
+      "games": 279,
+      "successful_batch_trials": 16598,
+      "successful_openings": 2142
+    },
+    "steam_steam": {
+      "batches": 1076,
+      "games": 278,
+      "successful_batch_trials": 16597,
+      "successful_openings": 2141
+    }
+  },
+  "sample": {
+    "assignments": 2745,
+    "branch_batches": 17368,
+    "branch_shots": 37421,
+    "games": 282,
+    "misses_with_only_one_opening": 185
+  },
+  "sensitive_batches_by_successful_route": {
+    "host_host + host_steam": 3,
+    "steam_host": 1,
+    "steam_host + steam_steam": 1
+  },
+  "verdict_sha256": "76ef423dcda16a66f6f501c5f32e7736f004ec160612b2f511ffb65a0f3b906f",
+  "whole_games": {
+    "all_fixed_pairs": 277,
+    "any_fixed_pair": 282,
+    "host_host_and_steam_host": 277,
+    "host_host_only_over_steam_host": 3,
+    "neither_host_receiver": 0,
+    "steam_host_only_over_host_host": 2
+  }
+}
