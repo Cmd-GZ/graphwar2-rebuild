@@ -17,7 +17,6 @@ from struct import pack
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
-from campaign_dispatch import calls
 from function_fire_batches import install
 from game_client_oracle import HIGH
 from history_recording_pair import History, REGISTRY, RoomSymbols, arm_owner
@@ -26,6 +25,7 @@ from legacy_room import HANDLER, RequestRoom, called
 from linux_oracle import LinuxOracle, REF_DIR, SHA256, emu
 from match_late_input import FD, PLAYERS, edit, phase, submit, values
 from module_registration import INSERT, RECORDER
+from remote_route import decode
 from player_machine import DI, SI, IP, DX, TCP_HANDLER, player_elf_machines, rustc_196
 from replay_storage_pair import linux_sites, player_sites
 from result_authority import frames
@@ -67,6 +67,37 @@ def requests(skip):
 class RecorderRoom(RequestRoom):
     # Use the existing legacy resolver without permitting extra socket operations.
     host = BuiltRoom.host
+
+
+def calls(m, entry):
+    """Keep unresolved call sites and check the live GOT before using relative slots."""
+    insns, targets = decode(m, entry)
+    for i, target in targets.items():
+        ins = insns[i]
+        yield ins.address, ins.address + ins.size, target
+
+
+def legacy_connection_getter(m, registry, client):
+    owner = arm_owner("GraphwarGameClient") + "::"
+    # Inlining can leave only the registry getter. Both client operations
+    # must use exactly one matching call and agree on its receiver.
+    receivers = {
+        owner + "get_module": client,
+        REGISTRY + "::get_module": registry + 24,
+    }
+    getters = [(pc, receivers[n]) for pc, n in m.symbols if n in receivers]
+
+    def getter(op):
+        sites = calls(m, m.one(owner + op))
+        hits = [
+            (pc, arg) for _, _, target in sites for pc, arg in getters if pc == target
+        ]
+        assert len(hits) == 1, ("connection getter", op, hits)
+        return hits[0]
+
+    get, receiver = getter("connect")
+    assert (get, receiver) == getter("disconnect"), "different connection getters"
+    return get, receiver
 
 
 class RecorderSymbols:
@@ -150,29 +181,8 @@ class RecorderSymbols:
         if not self.legacy:
             return super().registered_module(module, client)
         assert module == TCP_HANDLER and client == self.client
-        owner = arm_owner("GraphwarGameClient") + "::"
         registry = self.rq(self.modules)
-        # Inlining can leave only the registry getter. Both client operations
-        # must use exactly one matching call and agree on its receiver.
-        receivers = {
-            owner + "get_module": client,
-            REGISTRY + "::get_module": registry + 24,
-        }
-        getters = [(pc, receivers[n]) for pc, n in self.symbols if n in receivers]
-
-        def getter(op):
-            sites = calls(self, self.one(owner + op))
-            hits = [
-                (pc, arg)
-                for _, _, target in sites
-                for pc, arg in getters
-                if pc == target
-            ]
-            assert len(hits) == 1, ("connection getter", op, hits)
-            return hits[0]
-
-        get, receiver = getter("connect")
-        assert (get, receiver) == getter("disconnect"), "different connection getters"
+        get, receiver = legacy_connection_getter(self, registry, client)
         assert self.rq(registry + 16) == 0
         rc = self.invoke(get, receiver)
         assert self.rq(registry + 16) == 0 and rc and self.rq(rc) == 2
