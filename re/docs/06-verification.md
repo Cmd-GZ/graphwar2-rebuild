@@ -19042,3 +19042,98 @@ python -B re/tools/windows_mutation_threshold.py --check --negative --host-exp -
 ```
 
 〔未知〕历史录制机的浮点环境。C-12 与 C-36 继续单列。
+
+## 779. 目录读取失败时谁拥有日志正文
+
+〔观测〕房间浏览端 `ServerBrokerRequestConnectionClient::process` 会在一次轮询内收集多条通知。暂时无数据就交还已收事件。遇到硬错误时，先取 UTC，**另建正文字符串**，再把时间和正文交给外层打印。旧实现直接把错误借给外层打印。两者可以输出完全相同的字节。
+
+下表为 2.0.60 原件的指令位置。Windows 用 PE RVA，其他列值沿用各原件工具的虚拟地址，均为十六进制。最后一列只指非空正文分配的释放点。
+
+| 原件 | 入口 | 取时 | 构造正文 | 打印 | 释放正文 |
+|---|---|---|---|---|---|
+| Linux x86_64 | 3e5a80 | 3e5bf4 | 3e5c24 | 3e5c6c | 3e5c8b |
+| Windows x86_64 | 1ab170 | 1ab2f2 | 1ab321 | 1ab36b | 1ab38a |
+| macOS x86_64 | d8250 | d83fb | d8428 | d8486 | d84a1 |
+| macOS arm64 | 10da5c | 10dbfc | 10dc24 | 10dc60 | 10dc74 |
+| Android arm64 | 3ea0cc | 3ea210 | 3ea238 | 3ea274 | 3ea288 |
+
+〔观测〕Linux 的四个槽 `9ba768/9ba718/9ba770/9ba5a0` 分别到 `74b510/91ded0/906630/528070`。`3e5c9b` 写失败标记，`3e5ca3 → 3e6430` 析构错误，`3e5ccd` 销毁已收事件，`3e5cf6` 释放向量存储。Windows 的错误清理见 `1ab3a1`。macOS 两架构与 Android 写失败标记分别在 `d84a6/10dc7c/3ea290`。前缀 `Failed to read tcp_stream. ` 连尾空格占 27 字节，初始申请 54 字节、对齐 1。连接丢失时正文有 42 字节。
+
+- 〔逐位〕Linux 原件及改动前后共八份玩家库，含普通、录像、Rust 1.96 两种符号和 1.99.1。每份先收 0、2、5 条 `GameInfo` 再遇 EOF 或长度 4097，六行合并 SHA-256 为 `21be2f44d63d920657d810175c62f97d522b303b53c7a2f2f047558b905230ca`。另验空闲、残缺头、残缺正文、完整事件及替换五种轮询。运行原件轮询、解码和时间格式化，用固定时钟、内存流和分配记录器，在打印入口转给同库格式化函数。
+- 〔逐位〕Windows 原件、改后 GNU 玩家库 `6e0046c4006d` 和改前三份 `60b6a0c58dd0/44a2f58fec82/955e5dd245f8`（文件摘要前缀）。已收 0、2、5 条 `VersionInfo` 各接十种读终点，15 条固定时钟日志合并 SHA-256 为 `fee49c3021c024646f492acbb9bb771f431737dc1e65e0c3da40236e0ee619e8`。两平台旧库均能对上文字，均缺正文分配。〔观测〕错误外盒还随工具链出现 24 与 40 字节两种大小，未把此处指针布局判为逐位一致。
+- 〔观测〕两份 macOS 和一份 Android 各跑 24 个组合及一个附加对照，各拒绝四个变体。运行原件处理切片至真实分配请求。模拟格式化返回容量与长度 `(54,34)`，另换地址返回 `(128,87)`。检查打印与释放确实使用最后的存储。这里没有测移动端真实格式化、事件内部析构或真机输出。
+- 〔观测〕另做 13 个对照。提前写失败标记、额外分配前缀，或让两版 Windows 保留本应释放的 ID 向量、错误分配及单发和广播的版本串，均被拒绝。对照只改模拟现场。
+
+复跑用带符号的本地库，旧库选项分别为 `--previous` 和 `--negative-player`，同类参数可重复。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/broker_request_log.py --check --player "$so" --previous "$old_so"
+"$P" -B re/tools/windows_request_client.py --check --player "$dll" --negative-player "$old_dll"
+"$P" -B re/tools/broker_request_mobile.py --check --negative
+"$P" -B re/tools/request_lifetime_controls.py --check --history
+```
+
+## 780. 目录服务端接收和移除请求连接的次序
+
+〔观测〕SG-09、SG-10、SG-11 分开核查。运行 Windows 2.0.60 原件与 §728 确认的 2.0.50 历史 DLL。以下地址为 RVA。测试用内存流、固定时钟和受控分配器。历史版只补充函数边界，未用旧版枚举数值替换目标版。
+
+### 780.1 接入与构造
+
+〔观测〕2.0.60 在 `1ab660` 内联构造。在源行 72 的接入日志中，`1ab716 → 1ab747 → 1ab78e → 1ab7ae` 依次取时、构造正文、打印、释放，之后才在 `1ab7b8` 取 ID、`1ab7cd` 设非阻塞、`1ab7db` 取时。非阻塞错误的跨文件位置为 `server_broker_request_connection.rs:18:42`。2.0.50 另有独立入口 `da1e0`。复用 ID 时先插入、关闭被替换的旧流，再写入本轮 ID 向量。
+
+两版各跑正常、复用、设置失败、日志展开、设置展开、取时展开和接入失败七条路径，合计另拒绝 11 个变体。异常路径按展开表人工交给清理段，未验证操作系统实际分发异常。
+
+### 780.2 每轮一次读取
+
+〔观测〕主版 `1ac120 → f95d0`，`f96cd → 1ab4c0 → 1ab4e2 → e7860`。旧版 `857c0 → 6acb0`，`6ad9e → da2a0 → da2c0 → d7a40`。两版各十轮九读，各拒绝 14 个变体。表中标签扣除 `1 << 63`，箭头从内层读取到外层连接。写、读均数返回槽中**不同的字节位置**，不意味着写过的所有字节都是有效字段。
+
+| 读终点 | 2.0.60 | 2.0.50 | 写 | 读 |
+|---|---|---|---:|---:|
+| 暂无数据 | 75 → 74 | 73 → 72 | 8 | 8 |
+| 只有一字节头或正文缺一字节 | 74 → 74 | 72 → 72 | 72 | 8 |
+| EOF | 75 → 75 | 73 → 73 | 8 | 8 |
+| VersionInfo | 65 → 65 | 65 → 65 | 72 | 56 |
+| NameInfo | 60 → 60 | 60 → 60 | 72 | 24 |
+
+〔观测〕两种残帧分别保留 1、59 字节，等下一轮补齐。主版源行 47 的读失败日志在 `1ab55c/1ab58b/1ab5d2/1ab5ec`，`1ab5f1` 写返回标签，`1ab5f9` 析构错误。外层源行 90 在 `f9700/f9747/f9798/f97b2`，移除版本先于移除连接。行号改成 48 的对照也必须失败。
+
+### 780.3 单发和广播的错误活到何时
+
+〔观测〕主版 `1ab0b0` 尾调 `e7c40`，旧版 `da4d0 → d7de0`。两版各按单发或广播、有无版本和 16 种写计划跑 64 例，各 12 次成功、52 次失败，另各拒绝 312 个变体。含短写、中断、零写、连接重置及暂不可写。
+
+| 主版 | 日志取时、构造、打印、释放 | 接下来的可见次序 |
+|---|---|---|
+| 广播 `1ab650 → f9080`，源行 109 | `f915d/f91a9/f9204/f921e` | `f936e` 版本 → `f938e` 错误 → `f90f5` 关流 |
+| 单发 `1abc80`，源行 125 | `1abd74/1abdc1/1abe10/1abe2a` | `1abe63` 关流 → `1abeb3` 版本 → `1abed3` 错误 |
+
+〔观测〕主版四处错误或移除日志检查传给打印器的行号、正文、显示函数和释放点，含 `1a67d0/e5b70` 两个字符串显示入口。未取真实终端输出。复原端此前用 `is_ok()/is_err()` 提早消耗临时结果。改成按模式匹配并让日志拥有正文。Rust 1.99.1 的 Linux 调试夹具前后各跟踪 12 次写，单发失败有版本一次，广播失败有、无版本各一次。旧实现先进入错误析构，修改后先打印并析构正文，随后分支的析构入口顺序与上表相符。Linux 调试夹具不能单独证明 Windows 布局。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/windows_broker_oracle.py --check
+for step in ctor read write; do
+  "$P" -B "re/tools/windows_request_$step.py" --check --history --negative
+done
+cargo test --offline --locked -p gw2-re --test windows_broker_truth --no-run
+gdb -q -nx --batch -iex 'set auto-load off' -x re/tools/request_send_order.py --args "$test_binary"
+```
+
+〔逐位〕主版原有 30 条请求夹具复算一致。`test_binary` 取上一步报告的可执行文件，用旧实现重编时另设 `GW2_REQUEST_PREVIOUS=1` 验证能识别旧顺序。〔未知〕复原端目录服务仍属研究驱动。直接调用 DLL 中的方法不能证明原件对外提供独立目录宿主。其他平台有无同样的服务端入口仍需交叉调用证据。三项继续开放。
+
+## 781. 编译器换寄存器后如何核对轮询和录像退出
+
+〔观测〕本轮两类识别器在新增编译产物上原有假设不再成立。均先查实际接收者、目标和后续数据流，未知形态继续报错。
+
+- 目录轮询的两份 Rust 1.96 构建都能看到两处经 `r14` 的交换。第一处分支可跳过整个循环。另一处从 `[rsp+0x90]` 返回位置取首字，与 `1 << 63` 比较。逐项检查跳转路径、接收者、调用目标与注册器。八组共 32 份库各验 29 帧，含 24 条既有夹具。另拒绝 12 份错误尾跳对照。
+- 录像版根节点由 `rbx` 持有。该次构建 `4904cb/4907e4` 取 `r13 = rbx + 0x16fc`，两次调用均经 `a4c238` 到 `VideoFrame::current_tick` 的 `4945b0`，`490580/490899` 读 `[r13]` 作比较。旧产物从栈重取同一根，字段位置相同。旧、新两份库分别配原件，以新建和已有场景检查 19、61 帧，均包含退出后的两帧。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/broker_tick_return.py --check --inline-events --backend-call --player "$so"
+"$P" -B re/tools/replay_clip_exit_scene.py --check --client "$video_project"
+"$P" -B -m unittest discover -s re/tools -p 'test_broker_tick_return.py'
+"$P" -B -m unittest discover -s re/tools -p 'test_replay_clip_exit_scene.py'
+```
+
+〔观测〕本轮客户端首轮自检即使输出 `783/783`，仍因 `Invalid polygon data, triangulation failed.` 被严格检查拒绝。保存首次失败后完整复跑通过。另三次单跑含两次绘制观察均未复现。〔未知〕首次现场缺顶点和调用者，无法判为 §474 或 §756 同因，C-35 保持开放。

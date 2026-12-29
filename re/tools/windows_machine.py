@@ -94,6 +94,10 @@ class WindowsMachine:
         _require(uc.reg_read(x86.UC_X86_REG_RSP) == self.SP + 8)
         return uc.reg_read(x86.UC_X86_REG_RAX), uc.reg_read(x86.UC_X86_REG_RDX)
 
+    def allocator_site(self, symbol):
+        pc, = [q for q, names in self.text.items() if any(n.endswith('___rust_' + symbol) for n in names)]
+        return pc
+
     def memory_imports(self):
         funcs = {
             'memcpy': lambda dest, src, n, _: self.wr(dest, self.rd(src, n)) or dest,
@@ -126,6 +130,5 @@ class WindowsMachine:
         # Fresh memory is already zeroed. Deallocations validate the original layout.
         for symbol, method in [('alloc', allocate), ('dealloc', deallocate),
                                ('realloc', reallocate), ('alloc_zeroed', allocate)]:
-            pc, = [q for q, names in self.text.items() if any(n.endswith('___rust_' + symbol) for n in names)]
-            self.hook(pc, method)
+            self.hook(self.allocator_site(symbol), method)
         return allocations

@@ -126,6 +126,30 @@ class MergedEvents(unittest.TestCase):
         with self.assertRaises(AssertionError):
             merged_events(code, False)
 
+    def test_r14_can_bypass_drain_on_the_first_unlock(self):
+        ops = [
+            ("xchg", "dword ptr [r14], eax"), ("cmp", "eax, 2"), ("jne", "0x12"),
+            ("mov", "rdi, r14"), ("call", "wake"), ("jmp", "0x12"),
+            ("lea", "rsi, [r15 + 0x18]"), ("lea", "rdi, [rsp + 0x90]"), ("call", "read"),
+            ("nop", ""), ("xchg", "dword ptr [r14], eax"), ("cmp", "eax, 2"), ("je", "slow"),
+            ("mov", "rax, qword ptr [rsp + 0x90]"), ("movabs", "rcx, 0x8000000000000000"),
+            ("cmp", "rax, rcx"), ("jne", "some"), ("mov", "rsi, qword ptr [rbp - 0x48]"),
+            ("ret", ""),
+        ]
+        code = [SimpleNamespace(address=i, mnemonic=m, op_str=s) for i, (m, s) in enumerate(ops)]
+        start, tag, _, _, offset = merged_events(code, True, drain_call=code[8])
+        self.assertEqual((start, tag, offset), (13, 17, 0x90))
+        for i in (0, 1, 2, 3, 5, 6, 7, 10, 11, 13, 14, 15, 17):
+            with self.subTest(i=i), self.assertRaises(AssertionError):
+                bad = code.copy()
+                bad[i] = SimpleNamespace(address=i, mnemonic=ops[i][0], op_str="changed")
+                merged_events(bad, True, drain_call=code[8])
+        with self.assertRaises(AssertionError):
+            merged_events(code, True, drain_call=code[4])
+        code[2].op_str = code[5].op_str = "0x11"
+        with self.assertRaises(AssertionError):
+            merged_events(code, True, drain_call=code[8])
+
     def test_preloaded_sentinel_belongs_to_the_shorter_spill(self):
         code = self.code(True)
         code[6].op_str = "rax, qword ptr [rsp + 0xc8]"

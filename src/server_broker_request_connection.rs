@@ -50,8 +50,9 @@ impl<S: PeekRead> ServerBrokerRequestConnectionServer<S> {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Some(None),
             Err(e) => {
                 println!(
-                    "[{}] src/server_broker_request_connection.rs:47 - Failed to read tcp_stream. {e}",
-                    chrono::Utc::now()
+                    "[{}] src/server_broker_request_connection.rs:47 - {}",
+                    chrono::Utc::now(),
+                    format!("Failed to read tcp_stream. {e}")
                 );
                 None
             }
@@ -104,8 +105,9 @@ impl<S: PeekRead> ServerBrokerRequestConnectionClient<S> {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Some(events),
                 Err(e) => {
                     println!(
-                        "[{}] src/server_broker_request_connection.rs:100 - Failed to read tcp_stream. {e}",
-                        chrono::Utc::now()
+                        "[{}] src/server_broker_request_connection.rs:100 - {}",
+                        chrono::Utc::now(),
+                        format!("Failed to read tcp_stream. {e}")
                     );
                     return None;
                 }

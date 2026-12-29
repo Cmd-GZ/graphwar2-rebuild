@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from replay_clip_exit_scene import (
     check_master,
+    current_tick_slot,
     late_receivers,
     mute_fields,
     process_receivers,
@@ -139,6 +140,59 @@ class ClipTraceTests(unittest.TestCase):
         ):
             with self.subTest(replacement=op), self.assertRaises(ValueError):
                 inspect(rows[:j] + [op] + rows[j + 1 :])
+
+    def test_recording_clock_must_have_one_relocated_slot(self):
+        symbol = ("00008000 l F .text\t00000011 <app::VideoFrame as app::RecordingFrame>::current_tick\n")
+        slot = "0000a000 R_X86_64_RELATIVE  *ABS*+0x00008000\n"
+
+        def inspect(dump):
+            with patch("replay_clip_exit_scene.subprocess.check_output", return_value=dump):
+                return current_tick_slot("fake.so")
+
+        self.assertEqual(inspect(symbol + slot), 0xA000)
+        for dump in (slot, symbol, symbol + slot.replace("8000", "8100"),
+                     symbol + slot + slot.replace("a000", "a008"), symbol + symbol.replace("8000", "8100") + slot):
+            with self.subTest(dump=dump), self.assertRaises(ValueError):
+                inspect(dump)
+
+    def test_inline_capture_keeps_root_and_end_tick_in_separate_registers(self):
+        rows = [
+            "push r13", "push rbx", "sub rsp,0x48", "mov rbx,rdi",
+            "je 7", "call 400000", "jb 5",
+        ]
+        for _ in range(2):
+            end = f"{len(rows) + 8:x}"
+            rows.extend([
+                "cmp QWORD PTR [rbx+0xc8],0xffffffffffffffff", f"je {end}",
+                "lea r13,[rbx+0xec]", "mov QWORD PTR [rsp+0x20],r13",
+                f"call QWORD PTR [rip+{0x100 - len(rows) - 5:#x}] # 100",
+                "cmp eax,DWORD PTR [r13+0x0]", f"jae {end}", "nop",
+            ])
+        rows.extend([
+            "movzx eax,BYTE PTR [rbx+0x105]", "cmp BYTE PTR [rbx+0x105],0xff",
+            "cmp BYTE PTR [rbx+0x104],0x4", "movzx eax,BYTE PTR [rbx+0x104]",
+            "cmp BYTE PTR [rbx+0x105],0x6", "pop rbx", "ret", "mov rbx,rax",
+        ])
+
+        def inspect(body):
+            with patch("replay_clip_exit_scene.switch_edges", return_value={}), \
+                    patch("replay_clip_exit_scene.current_tick_slot", return_value=0x100):
+                return process_receivers(
+                    list(enumerate(body)), 0x104, "fake.so", 0xC8, "0xffffffffffffffff", 0xEC,
+                )
+
+        self.assertEqual(inspect(rows), ("rbx",) * 4)
+        for j, op in (
+            (0, "push rbp"), (1, "push rax"), (3, "mov rbx,rsi"),
+            (4, "je 9"), (5, "xor ebx,ebx"), (6, "jb 3"), (7, "cmp QWORD PTR [rbx+0xc0],0xffffffffffffffff"),
+            (8, "je b"), (8, "je 9"), (9, "lea r13,[rbx+0xf0]"), (10, "mov r13d,0x0"),
+            (11, "call QWORD PTR [rip+0xf4] # 110"), (11, "call QWORD PTR [rip+0xf0] # 100"),
+            (12, "cmp eax,DWORD PTR [r13+0x4]"), (14, "mov bl,0x0"),
+            (15, "nop"), (16, "je 14"), (17, "nop"), (18, "xchg rbx,rax"),
+            (19, "call 100"), (21, "jl 17"), (22, "pop rbx"), (25, "cmp BYTE PTR [r13+0x104],0x4"),
+        ):
+            with self.subTest(index=j, replacement=op), self.assertRaises(ValueError):
+                inspect(rows[:j] + [op] + rows[j + 1:])
 
     def test_signed_dispatch_needs_two_complete_tables(self):
         rows = []

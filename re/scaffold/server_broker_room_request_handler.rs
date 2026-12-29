@@ -28,11 +28,15 @@ impl ServerBrokerRoomRequestHandler {
     }
 }
 
-fn log(line: u32, msg: std::fmt::Arguments<'_>) {
-    println!(
-        "[{}] src/server_broker_room_request_handler.rs:{line} - {msg}",
-        chrono::Utc::now()
-    );
+// The caller owns the formatted message until printing returns.
+macro_rules! log {
+    ($line:literal, $($message:tt)*) => {
+        println!(
+            concat!("[{}] src/server_broker_room_request_handler.rs:", stringify!($line), " - {}"),
+            chrono::Utc::now(),
+            format!($($message)*),
+        )
+    };
 }
 
 impl<L: ServerListener> ServerBrokerRoomRequestHandler<L> {
@@ -56,7 +60,7 @@ impl<L: ServerListener> ServerBrokerRoomRequestHandler<L> {
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) => panic!("IO error: {e}"),
             };
-            log(72, format_args!("New connection from {addr}."));
+            log!(72, "New connection from {addr}.");
             // 0x1ab7b8 指向 GraphwarIdMaker::get_unique_id::CURRENT_ID。
             let id = GraphwarIdMaker::get_unique_id();
             self.connections
@@ -77,10 +81,7 @@ impl<L: ServerListener> ServerBrokerRoomRequestHandler<L> {
                     true
                 }
                 None => {
-                    log(
-                        90,
-                        format_args!("Connection from {} removed.", connection.peer_addr),
-                    );
+                    log!(90, "Connection from {} removed.", connection.peer_addr);
                     self.versions.remove(id);
                     false
                 }
@@ -90,26 +91,24 @@ impl<L: ServerListener> ServerBrokerRoomRequestHandler<L> {
     /// 0x1ab650 → 0xf9080。发送也遍历尚未上报版本的连接。
     pub fn send_event(&mut self, event: &GraphwarEvent) {
         self.connections.retain(|id, connection| {
-            if connection.send_event(event).is_ok() {
-                return true;
+            // Keep the error alive until the version has been removed.
+            match connection.send_event(event) {
+                Ok(()) => true,
+                Err(_) => {
+                    log!(109, "Connection from {} removed.", connection.peer_addr);
+                    self.versions.remove(id);
+                    false
+                }
             }
-            log(
-                109,
-                format_args!("Connection from {} removed.", connection.peer_addr),
-            );
-            self.versions.remove(id);
-            false
         });
     }
 
     /// 0x1abc80。未知 ID 无动作，发送失败同时移除该 ID 的两份记录。
     pub fn send_event_to_connection(&mut self, id: u32, event: &GraphwarEvent) {
         if let Some(connection) = self.connections.get_mut(&id) {
-            if connection.send_event(event).is_err() {
-                log(
-                    125,
-                    format_args!("Connection from {} removed.", connection.peer_addr),
-                );
+            // Calling is_err() on the temporary would drop the error before cleanup.
+            if let Err(_) = connection.send_event(event) {
+                log!(125, "Connection from {} removed.", connection.peer_addr);
                 self.connections.remove(&id);
                 self.versions.remove(&id);
             }

@@ -39,24 +39,42 @@ def q(*items):
     return struct.pack(f"<{len(items)}Q", *items)
 
 
-def merged_events(code, connected_call):
+def merged_events(code, connected_call, *, drain_call=None):
     """Anchor the branch consuming the drained batch and the first word of each event."""
     unlocks = [i for i, ins in enumerate(code) if ins.mnemonic == "xchg"]
     check(len(unlocks) == 2, "broker unlock paths")
-    # In the newer standalone connection the first unlock releases a
-    # drained batch. The later one belongs to the no-connection path.
-    first = connected_call and code[unlocks[0]].op_str == "dword ptr [r14], eax"
+    # Both compilers can keep the mutex in r14. The first unlock may
+    # instead skip the drain and branch around the entire event loop.
+    a, b = unlocks
+    r14 = connected_call and code[a].op_str == "dword ptr [r14], eax"
+    bypass = r14 and a + 2 < b and code[a + 2].mnemonic == "jne"
+    first = r14 and not bypass
     i = unlocks[0] if first else unlocks[1]
     check(i + 6 < len(code), "truncated unlock sequence")
     unlock, wake, slow, start = code[i:i + 4]
-    lock = "r14" if first else "r15" if connected_call else "rcx"
+    lock = "r14" if r14 else "r15" if connected_call else "rcx"
     check(unlock.op_str == f"dword ptr [{lock}], eax" and
           (wake.mnemonic, wake.op_str, slow.mnemonic) == ("cmp", "eax, 2", "je"),
           "unlock before batch")
     offset = None
     if connected_call:
         head = [(op.mnemonic, op.op_str) for op in code[i + 3:i + 6]]
-        if first:
+        if bypass:
+            check(a + 8 < b and [(op.mnemonic, op.op_str) for op in code[a + 1:a + 4:2]] == [
+                ("cmp", "eax, 2"), ("mov", "rdi, r14"),
+            ] and code[a + 4].mnemonic == "call" and code[a + 5].mnemonic == "jmp" and
+                  code[a + 2].op_str == code[a + 5].op_str, "disconnected bypass")
+            check([(op.mnemonic, op.op_str) for op in code[a + 6:a + 8]] == [
+                ("lea", "rsi, [r15 + 0x18]"), ("lea", "rdi, [rsp + 0x90]"),
+            ] and code[a + 8].mnemonic == "call" and code[a + 8] is drain_call,
+                  "drain result address")
+            check(head == [
+                ("mov", "rax, qword ptr [rsp + 0x90]"),
+                ("movabs", "rcx, 0x8000000000000000"),
+                ("cmp", "rax, rcx"),
+            ] and code[i + 6].mnemonic == "jne", "bypass result")
+            offset = 0x90
+        elif first:
             other = unlocks[1]
             check(i + 8 < other and other + 3 < len(code), "truncated first unlock profile")
             check([(op.mnemonic, op.op_str) for op in code[other:other + 2]] == [
@@ -95,6 +113,9 @@ def merged_events(code, connected_call):
     check(len(loads) == 1, "event tag load")
     if first:
         check(i + 7 < code.index(loads[0]) < unlocks[1], "batch cursor outside the connected arm")
+    if bypass:
+        targets = [op.address for op in code if hex(op.address) == code[a + 2].op_str]
+        check(len(targets) == 1 and targets[0] > loads[0].address, "bypass enters batch")
     return start.address, loads[0].address, registers, cursor, offset
 
 
@@ -146,9 +167,7 @@ class Poll(PlayerRoom):
             check((self.entry, lan, process) == (0x515DC0, 0x457790, 0x4588D0), "backend GOT")
             new, self.stop, self.lookup = 0x4585E0, 0x4586D0, 0x458030
             drain, apply = 0x3E5A80, 0x458CE2
-            for slot in [0x9BA768, 0x9BA770]:
-                self.stub(self.rq(slot), lambda _: None)
-            self.stub(self.rq(0x9BA718), lambda u: self.wr(u.reg_read(DI), q(0, 1, 0)))
+            self.install_logging(self.rq(0x9BA768), self.rq(0x9BA770))
             self.trace(0x458FD8, self.unexpected)
         else:
             lan = method(self, LAN, "process")
@@ -161,8 +180,10 @@ class Poll(PlayerRoom):
             drain = method(self, CONNECTION, "process", legacy_params="<S>", optional=True)
             if inline_events:
                 check(events is None and apply is None, "expected inlined batch and event loop")
+                instructions = body(self, process)
                 events, apply, self.batch_regs, self.cursor, self.batch_offset = merged_events(
-                    body(self, process), drain is not None
+                    instructions, drain is not None,
+                    drain_call=edge(self, instructions, drain) if drain is not None else None,
                 )
                 if self.batch_offset is not None:
                     check((self.batch_offset == 0xD8) != self.legacy, "connection result sentinel")
@@ -173,8 +194,7 @@ class Poll(PlayerRoom):
             clock = {pc for pc, name in self.symbols
                      if name in ("<chrono::offset::utc::Utc>::now", "chrono::offset::utc::Utc::now")}
             check(len(clock) == 1, ("clock", clock))
-            self.stub(clock.pop(), lambda _: None)
-            self.stub(self.one("std::io::stdio::_print"), lambda _: None)
+            self.install_logging(clock.pop(), self.one("std::io::stdio::_print"))
 
         self.stub(lan, self.lan_call)
         self.trace(self.entry, self.backend_enter)
@@ -194,6 +214,12 @@ class Poll(PlayerRoom):
                              begin=self.STACK_BASE, end=self.STACK_BASE + self.STACK_SIZE - 1)
         kind = "inline stream" if self.inline_batch is not None else "connection"
         print("root" if self.inline else "backend", hex(self.entry), "broker", hex(process), kind, hex(drain))
+
+    def install_logging(self, clock, printer):
+        self.stub(clock, lambda _: None)
+        self.stub(printer, lambda _: None)
+        if self.ref:
+            self.stub(self.rq(0x9BA718), lambda u: self.wr(u.reg_read(DI), q(0, 1, 0)))
 
     def player_frame(self, lan, process):
         """Keep the standalone tail jump and the two non-tail call sites distinct."""
