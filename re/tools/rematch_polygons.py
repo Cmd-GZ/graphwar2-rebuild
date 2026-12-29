@@ -63,7 +63,7 @@ def verify(words):
     return shifted
 
 
-def check_engine(path, digest, version, home):
+def engine_indices(path, digest, version, home, batch):
     """Use an empty project, including an empty global class list on the export template."""
     env = isolated_home(home)
     exe = home / "engine"
@@ -77,22 +77,7 @@ def check_engine(path, digest, version, home):
         ("coords.gd", SCRIPT),
     ]:
         (home / name).write_text(body)
-    # Reversing the winding preserves zero raw area on these inputs.
-    rows = [ORIGINAL, *PLAYER]
-    reversed_rows = [row[:2] + row[4:] + row[2:4] for row in rows]
-    for forward, back in zip(rows, reversed_rows, strict=True):
-        assert effects.signed_area(back, False) == 0
-        assert effects.signed_area(back, True) == -verify(forward)
-    normal = list(struct.unpack("<6I", struct.pack("<6f", 0, 0, 1, 0, 0, 1)))
-    # At (12, 8) use a height of one binary32 step. The translated
-    # determinant spans the second-pass cutoff while the raw area stays zero.
-    cutoff = struct.unpack("<f", struct.pack("<I", 0x3727C5AC))[0]
-    edge = list(struct.unpack("<6I", struct.pack("<6f", 12, 8, 12 + cutoff * 2**20, 8, 12, 8 + 2**-20)))
-    boundary = [edge[:2] + [edge[2] + i] + edge[3:] for i in (-1, 0, 1)]
-    assert all(effects.signed_area(w, False) == 0 for w in boundary)
-    low, equal, high = [2 * effects.signed_area(w, True) for w in boundary]
-    assert low < equal == cutoff < high < min(2 * verify(w) for w in rows)
-    env["GW2_TRIANGLES"] = json.dumps([*rows, *reversed_rows, normal, [0] * 6, *boundary])
+    env["GW2_TRIANGLES"] = json.dumps(batch)
     result = subprocess.run(
         [exe, "--headless", "--quit-after", "120"],
         env=env,
@@ -109,6 +94,27 @@ def check_engine(path, digest, version, home):
         f"VERSION {version}-stable (official)"
     ]
     [indices] = [json.loads(s[10:]) for s in lines if s.startswith("TRIANGLES ")]
+    return indices
+
+
+def check_engine(path, digest, version, home):
+    # Reversing the winding preserves zero raw area on these inputs.
+    rows = [ORIGINAL, *PLAYER]
+    reversed_rows = [row[:2] + row[4:] + row[2:4] for row in rows]
+    for forward, back in zip(rows, reversed_rows, strict=True):
+        assert effects.signed_area(back, False) == 0
+        assert effects.signed_area(back, True) == -verify(forward)
+    normal = list(struct.unpack("<6I", struct.pack("<6f", 0, 0, 1, 0, 0, 1)))
+    # At (12, 8) use a height of one binary32 step. The translated
+    # determinant spans the second-pass cutoff while the raw area stays zero.
+    cutoff = struct.unpack("<f", struct.pack("<I", 0x3727C5AC))[0]
+    edge = list(struct.unpack("<6I", struct.pack("<6f", 12, 8, 12 + cutoff * 2**20, 8, 12, 8 + 2**-20)))
+    boundary = [edge[:2] + [edge[2] + i] + edge[3:] for i in (-1, 0, 1)]
+    assert all(effects.signed_area(w, False) == 0 for w in boundary)
+    low, equal, high = [2 * effects.signed_area(w, True) for w in boundary]
+    assert low < equal == cutoff < high < min(2 * verify(w) for w in rows)
+    batch = [*rows, *reversed_rows, normal, [0] * 6, *boundary]
+    indices = engine_indices(path, digest, version, home, batch)
     assert indices == [[0, 3]] * 7 + [[3, 3]] * 9 + [[3, 3], [3, 3], [0, 3]], indices
     print(version, "below, at and above", equal, indices[-3:])
     print(version, "7 rejections, 7 translated, 7 reversed, 2 controls")

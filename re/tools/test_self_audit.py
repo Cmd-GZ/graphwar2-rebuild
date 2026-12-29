@@ -827,6 +827,23 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
             limited = sal._polygon_errors(spam, script)
             self.assertNotIn("private", json.dumps(limited))
             self.assertEqual((limited["count"], len(limited["first"])), (80, 16))
+            self.assertEqual(limited["intervals"], [
+                dict(previous_group_end=None, next_group_end=None, after_done=False, count=80)
+            ])
+            # The 16-row preview ends in the first interval. Counts must include
+            # a second marker, messages on one line and errors after completion.
+            tail = "\n".join([marker, error * 2, marker.replace("one", "two"), error,
+                              "@@SELFTEST_DONE code=0", error, error])
+            extra = sal._polygon_errors(spam + tail, script)
+            self.assertEqual((extra["count"], len(extra["first"])), (85, 16))
+            self.assertTrue(all(r["next_group_end"] == "one" for r in extra["first"]))
+            self.assertEqual(extra["intervals"], [
+                dict(previous_group_end=None, next_group_end="one", after_done=False, count=80),
+                dict(previous_group_end="one", next_group_end="two", after_done=False, count=2),
+                dict(previous_group_end="two", next_group_end=None, after_done=False, count=1),
+                dict(previous_group_end="two", next_group_end=None, after_done=True, count=2),
+            ])
+            self.assertNotIn("private", json.dumps(extra))
             self.assertEqual(sal._polygon_errors(marker, script), {})
 
     def test_godot_timeout_after_success_marker_is_a_failed_run(self) -> None:

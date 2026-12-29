@@ -590,18 +590,38 @@ def _polygon_errors(log: str, script: Path) -> dict[str, Any]:
     pending = 0
     previous = None
     done = False
+    totals: dict[tuple[str | None, str | None, bool], int] = {}
+    current: dict[bool, int] = {}
+
+    def close_interval(end: str | None) -> None:
+        # Only group names verified against the script can enter the report.
+        for after, hits in current.items():
+            key = previous, end, after
+            totals[key] = totals.get(key, 0) + hits
+        current.clear()
+
     for number, line in enumerate(log.splitlines(), 1):
         if line.startswith("@@SELFTEST_GROUP "):
             match = re.fullmatch(r"@@SELFTEST_GROUP (\w+) +checks=\d+ +fails=\d+ +skips=\d+ +total=\d+", line)
-            previous = match[1] if match and match[1] in known else None
+            following = match[1] if match and match[1] in known else None
+            close_interval(following)
+            previous = following
             for item in rows[pending:]:
                 item["next_group_end"] = previous
             pending = len(rows)
         if line.startswith("@@SELFTEST_DONE "):
             done = True
-        for _ in range(min(line.count(POLYGON_ERROR), 16 - len(rows))):
+        hits = line.count(POLYGON_ERROR)
+        if hits:
+            current[done] = current.get(done, 0) + hits
+        for _ in range(min(hits, 16 - len(rows))):
             rows.append(dict(line=number, previous_group_end=previous, next_group_end=None, after_done=done))
-    return {"count": count, "first": rows}
+    close_interval(None)
+    intervals = [
+        dict(previous_group_end=a, next_group_end=b, after_done=after, count=hits)
+        for (a, b, after), hits in totals.items()
+    ]
+    return {"count": count, "first": rows, "intervals": intervals}
 
 
 def _run_headless(
