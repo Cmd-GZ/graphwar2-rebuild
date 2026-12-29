@@ -100,6 +100,7 @@ def events(m, path):
 
 
 def setup(room, path, name="level_0"):
+    assert room.rd(room.gsm + 288, 1) == b"\x01"
     if path:
         pc = (
             room.one(arm_owner("GraphwarLevelManager") + "::setup_level")
@@ -109,16 +110,13 @@ def setup(room, path, name="level_0"):
         key = name.encode("ascii")
         p = room.alloc(len(key) + 1)
         room.wr(p, key)
-        assert (
-            room.invoke(
-                pc, p, len(key), OWNER, room.server + 88, room.server + 24, room.handler
-            )
-            & 255
-            == 1
+        room.invoke(
+            pc, p, len(key), OWNER, room.server + 88, room.server + 24, room.handler
         )
     else:
         # The caller at 0x452419 does not use the original return register.
         Campaign.dispatch(room, name)
+    assert room.rd(room.gsm + 288, 1) == b"\x02"
     pump(room, path)
 
 

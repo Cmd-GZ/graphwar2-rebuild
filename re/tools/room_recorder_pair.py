@@ -17,6 +17,7 @@ from struct import pack
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
+from campaign_dispatch import calls
 from function_fire_batches import install
 from game_client_oracle import HIGH
 from history_recording_pair import History, REGISTRY, RoomSymbols, arm_owner
@@ -85,11 +86,38 @@ class RecorderSymbols:
             key = HANDLER
         return RoomSymbols.pick(self, key)
 
+    def recorder_add_module(self):
+        """Find add_module<Recorder> when both backends inlined start_game_recorder."""
+        client = arm_owner("GraphwarGameClient") + "::"
+        if not self.legacy or any(
+            n == client + "start_game_recorder" for _, n in self.symbols
+        ):
+            return None
+        ctor, connect = self.one(client + "new"), self.one(client + "connect")
+        new = self.pick("::GraphwarGameRecorder>::new")
+
+        def route(kind):
+            entry = self.pick(f"::GraphwarBackend>::start_client_to_{kind}_server")
+            add = called(self, entry, REGISTRY + "::add_module", 1)
+            targets = [t for _, _, t in calls(self, entry)]
+            assert (
+                targets.count(ctor) == targets.count(new) == targets.count(connect) == 1
+            ), ("recorder calls", kind)
+            i = targets.index(ctor)
+            assert targets[i + 1 : i + 4] == [new, add, connect], (
+                "recorder route",
+                kind,
+            )
+            return add
+
+        add = route("local")
+        assert add == route("remote"), "different recorder registrations"
+        return add
+
     def one(self, key):
         if self.legacy and key == INSERT:
-            return called(
-                self, self.pick(RECORDER), "hashbrown::map::HashMap<K,V,S,A>::insert", 1
-            )
+            site = self.recorder_add_module() or self.pick(RECORDER)
+            return called(self, site, "hashbrown::map::HashMap<K,V,S,A>::insert", 1)
         return super().one(key)
 
     @cached_property
@@ -123,13 +151,30 @@ class RecorderSymbols:
             return super().registered_module(module, client)
         assert module == TCP_HANDLER and client == self.client
         owner = arm_owner("GraphwarGameClient") + "::"
-        get = called(self, self.one(owner + "connect"), owner + "get_module", 1)
-        assert get == called(
-            self, self.one(owner + "disconnect"), owner + "get_module", 1
-        ), "different connection getters"
         registry = self.rq(self.modules)
+        # Inlining can leave only the registry getter. Both client operations
+        # must use exactly one matching call and agree on its receiver.
+        receivers = {
+            owner + "get_module": client,
+            REGISTRY + "::get_module": registry + 24,
+        }
+        getters = [(pc, receivers[n]) for pc, n in self.symbols if n in receivers]
+
+        def getter(op):
+            sites = calls(self, self.one(owner + op))
+            hits = [
+                (pc, arg)
+                for _, _, target in sites
+                for pc, arg in getters
+                if pc == target
+            ]
+            assert len(hits) == 1, ("connection getter", op, hits)
+            return hits[0]
+
+        get, receiver = getter("connect")
+        assert (get, receiver) == getter("disconnect"), "different connection getters"
         assert self.rq(registry + 16) == 0
-        rc = self.invoke(get, client)
+        rc = self.invoke(get, receiver)
         assert self.rq(registry + 16) == 0 and rc and self.rq(rc) == 2
         assert self.owners[rc] == "GraphwarClientConnectionHandler", "wrong TCP owner"
         self.wr(rc, pack("<Q", 1))

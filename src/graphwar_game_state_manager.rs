@@ -1128,9 +1128,8 @@ impl GraphwarGameStateManager {
         }
         let skin = graphics.borrow().get_skin_graphics(player_id).cloned();
         if let Some(value) = &skin {
-            graphics
-                .borrow_mut()
-                .set_skin_graphics(id, value.clone());
+            let value = value.clone();
+            graphics.borrow_mut().set_skin_graphics(id, value);
         }
         let face = graphics.borrow().get_face_graphics(player_id).cloned();
         if let Some(value) = face {

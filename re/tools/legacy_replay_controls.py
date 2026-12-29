@@ -36,13 +36,74 @@ def reject(label, contains="", exc=AssertionError):
     raise AssertionError(("unexpected acceptance", label))
 
 
-def check_recording(p):
+def check_inlined(m):
+    """Perturb identified calls without changing the player's executable bytes."""
+    getter = pair.REGISTRY + "::get_module"
+    add = pair.REGISTRY + "::add_module"
+    owner = arm_owner("GraphwarGameClient") + "::"
+    connect = m.one(owner + "connect")
+    lookup = legacy_room.called(m, connect, getter, 1)
+    install = m.recorder_add_module()
+    assert install is not None, "expected inlined recorder installation"
+    new = m.pick("::GraphwarGameRecorder>::new")
+    calls = pair.calls
+    root = m.rq(m.modules)
+
+    @contextmanager
+    def perturb(pc, target, kind, label, why):
+        def altered(vm, site):
+            rows = list(calls(vm, site))
+            if site != pc:
+                return rows
+            hits = [r for r in rows if r[2] == target]
+            assert len(hits) == 1, ("bad control", hex(pc), hex(target))
+            if kind == "duplicate":
+                return rows + hits
+            if kind == "reverse":
+                return rows[::-1]
+            return [r for r in rows if r[2] != target]
+
+        with (
+            patch.object(pair, "calls", altered),
+            patch.object(legacy_room, "calls", altered),
+            reject(f"{label}: {kind} {target:x}", why),
+        ):
+            yield
+        assert (m.rq(root + 16), m.rq(m.conn - 24), m.rq(root + 48)) == (0, 1, 22)
+
+    for op in ("connect", "disconnect"):
+        for kind in ("remove", "duplicate"):
+            with perturb(m.one(owner + op), lookup, kind, op, "connection getter"):
+                m.registered_module(pair.TCP_HANDLER, m.client)
+    with (
+        patch.object(m, "symbols", [*m.symbols, (lookup, owner + "get_module")]),
+        reject("ambiguous TCP receiver", "connection getter"),
+    ):
+        m.registered_module(pair.TCP_HANDLER, m.client)
+    for side in ("local", "remote"):
+        pc = m.pick(f"::GraphwarBackend>::start_client_to_{side}_server")
+        for target, kind, why in (
+            (install, "remove", add),
+            (install, "duplicate", add),
+            (new, "remove", "recorder calls"),
+            (connect, "remove", "recorder calls"),
+            (install, "reverse", "recorder route"),
+        ):
+            with perturb(pc, target, kind, side, why):
+                m.recorder_add_module()
+    assert m.registered_module(pair.TCP_HANDLER, m.client) == m.conn
+    assert m.recorder_add_module() == install
+
+
+def check_recording(p, inlined):
     assert pair.RecorderRoom.host is pair.BuiltRoom.host
     with patch("legacy_manager_sites.rustc_196", return_value=False):
         with reject("unverified compiler", "unverified legacy manager compiler"):
             pair.RecorderPeer(p, 77)
     m = pair.RecorderPeer(p, 77)
     assert m.legacy and len(m.owners) == 22 and len(m.weak) == 19
+    if inlined:
+        check_inlined(m)
     insert = m.one(pair.INSERT)
     reversed_symbols = list(reversed(m.symbols))
     with (
@@ -63,13 +124,16 @@ def check_recording(p):
         with reject("mixed constructors", "missing or mixed room names"):
             m.pick(PLAYER_CLIENT_CTOR)
     key = "hashbrown::map::HashMap<K,V,S,A>::insert"
-    other = m.pick("::GraphwarGameRecorder>::new")
-    assert (insert, key) in m.symbols and other != insert
+    # The recorder constructor can be outside the function calling insert.
+    # Alias a second live target in the same caller in either layout.
+    caller = m.recorder_add_module() or m.pick(pair.RECORDER)
+    others = {t for _, _, t in legacy_room.calls(m, caller) if t and t != insert}
+    assert (insert, key) in m.symbols and others
     missing = [s for s in m.symbols if s != (insert, key)]
     with patch.object(m, "symbols", missing):
         with reject("missing recorder insertion", key):
             m.one(pair.INSERT)
-    with patch.object(m, "symbols", [*m.symbols, (other, key)]):
+    with patch.object(m, "symbols", m.symbols + [(t, key) for t in others]):
         with reject("ambiguous recorder insertion", key):
             m.one(pair.INSERT)
     rc1, rc2 = [v - 24 for v in list(m.weak.values())[:2]]
@@ -112,14 +176,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--player", required=True, type=Path)
     ap.add_argument("--check", required=True, action="store_true")
-    path = ap.parse_args().player
+    ap.add_argument("--require-inlined", action="store_true", help="require direct registry lookup and recorder registration in both backends")
+    args = ap.parse_args()
+    path = args.player
     if not __debug__:
         ap.error("run without -O")
     assert player_elf_machines([path]) == {path: 62}
 
     assert rustc_196(path), "requires a rustc 1.96 build"
     outcomes.clear()
-    check_recording(path)
+    check_recording(path, args.require_inlined)
     check_getters(path)
     with reject("duplicate image", "duplicate or original"):
         player_elf_machines([path, path])
@@ -225,7 +291,7 @@ def main():
     corrupt[5]["winner"] = 1
     with reject("corrupted winner after playback"):
         p.verify("empty", corrupt, source.loaded)
-    assert len(outcomes) == 25
+    assert len(outcomes) == (40 if args.require_inlined else 25)
     print("PASS", len(outcomes), "negative controls")
 
 

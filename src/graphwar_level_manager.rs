@@ -36,6 +36,12 @@ pub const MAX_LEVEL_INDEX: u32 = 20;
 
 type Modules = Rc<RefCell<GraphwarModuleContainer>>;
 
+// Only the research server reports whether the setup reached start_game.
+#[cfg(feature = "player-build")]
+type SetupStatus = ();
+#[cfg(not(feature = "player-build"))]
+type SetupStatus = bool;
+
 /// Campaign level metadata table and match-setup dispatcher.
 pub struct GraphwarLevelManager {
     levels: std::collections::HashMap<String, LevelData>,
@@ -49,8 +55,8 @@ impl GraphwarLevelManager {
         modules: &Rc<RefCell<GraphwarModuleContainer>>,
         queue: &Rc<RefCell<GraphwarEventQueue>>,
         handler: &mut GraphwarEventHandler,
-    ) -> bool {
-        match name {
+    ) -> SetupStatus {
+        let _setup = match name {
             "level_0" => Self::setup_level_0(connection_id, modules, queue, handler),
             "level_1" => Self::setup_level_1(connection_id, modules, queue, handler),
             "level_2" => Self::setup_level_2(connection_id, modules, queue, handler),
@@ -73,8 +79,11 @@ impl GraphwarLevelManager {
             "level_19" => Self::setup_level_19(connection_id, modules, queue, handler),
             "level_20" => Self::setup_level_20(connection_id, modules, queue, handler),
             _ => None,
+        };
+        #[cfg(not(feature = "player-build"))]
+        {
+            _setup.is_some()
         }
-        .is_some()
     }
 
     /// Sets up Campaign Level 0 (1 soldier, 1 target, no obstacles, bounded target slope).

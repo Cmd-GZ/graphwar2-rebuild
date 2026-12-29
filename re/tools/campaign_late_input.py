@@ -18,11 +18,14 @@ from pathlib import Path
 from unicorn import UC_HOOK_CODE
 from campaign_function_rules import requests
 from game_client_oracle import HIGH
+from history_recording_pair import arm_owner
+from legacy_room import HANDLER, called
 from linux_oracle import REPO_ROOT, SHA256, LinuxOracle, _require as check, emu
 from player_machine import AX, DI, DX, SI
 from result_authority import frames
-from result_authority_player import OriginalRoom, BuiltRoom, subscriber_maps
+from result_authority_player import OriginalRoom, subscriber_maps
 from room_cycle_oracle import RoomSnapshot
+from room_recorder_pair import RecorderRoom
 from server_connection_oracle import V4, frame
 
 HASH_KEYS = (77, 45678)
@@ -50,7 +53,7 @@ SITES = {
     0x475C14: "winner",
 }
 PLAYER_NAMES = {
-    "dispatch": "::GraphwarRemoteEventHandler>::handle_client_remote_event::<std::net::tcp::TcpStream>",
+    "dispatch": HANDLER,
     "update": "::GraphwarGameStateManager>::request_update_function",
     "submit": "::GraphwarGameStateManager>::request_fire_function",
     "retain": "::GraphwarGameStateManager>::request_fire_function::{closure#0}>",
@@ -87,11 +90,28 @@ def paths(m):
     return result
 
 
+def player_sites(room):
+    if not room._legacy:
+        sites = {name: room.pick(suffix) for name, suffix in PLAYER_NAMES.items()}
+        return sites, room.pick("::GraphwarLevelManager>::setup_level")
+
+    # The room already resolves the TCP dispatch from the server tick. Rust 1.96
+    # also erases Vec::retain's predicate, so identify the call from its owner.
+    sites = {"dispatch": room.pick(HANDLER)}
+    for name, suffix in PLAYER_NAMES.items():
+        if name not in ("dispatch", "retain"):
+            owner, method = suffix[2:].split(">::", 1)
+            method = method.replace("{closure#0}", "{{closure}}")
+            sites[name] = room.one(arm_owner(owner) + "::" + method)
+    sites["retain"] = called(room, sites["submit"], "alloc::vec::Vec<T,A>::retain", 1)
+    return sites, room.one(arm_owner("GraphwarLevelManager") + "::setup_level")
+
+
 class Pair:
     def __init__(self, library, level):
         self.level = level
         self.r = OriginalRoom(HASH_KEYS[1], first=HASH_KEYS[0])
-        self.b = BuiltRoom(library, HASH_KEYS[1], first=HASH_KEYS[0])
+        self.b = RecorderRoom(library, HASH_KEYS[1], first=HASH_KEYS[0])
         check(self.r.rq(0x9BB0B8) == 0x4780C0 and self.r.rq(0x9BAC80) == 0x3D3530)
         check(subscriber_maps(self.r) == subscriber_maps(self.b))
         self.wire = hashlib.sha256()
@@ -99,8 +119,7 @@ class Pair:
         self.ref, self.built = [], []
         for pc in SITES:
             self.r.trace(pc, self.ref_trace)
-        self.sites = {name: self.b.pick(suffix) for name, suffix in PLAYER_NAMES.items()}
-        self.setup = self.b.pick("::GraphwarLevelManager>::setup_level")
+        self.sites, self.setup = player_sites(self.b)
         self.undecided = self.b.rd(self.b.gsm + 287, 1)[0]
         check(self.undecided in (3, 255))
         for name, pc in self.sites.items():
@@ -179,10 +198,12 @@ class Pair:
             buf = m.alloc(len(key) + 1)
             m.wr(buf, key)
             args = (buf, len(key), CONNECTION, m.server + 88, m.server + 24, m.handler)
+            check(phase(m) == 1, "expected Setup")
             if m is self.r:
                 m.invoke_sparse(0x499740, *args, timeout_us=120_000_000)
             else:
-                check(m.invoke(self.setup, *args) & 255 == 1)
+                m.invoke(self.setup, *args)
+            check(phase(m) == 2, "campaign did not reach WaitingForFunctions")
         # Include the events processed by setup_level's intermediate pumps.
         a = [self.r.wire(e) for e in self.r.delivered]
         b = [json.loads(self.b.serialize(e)) for e in self.b.delivered]

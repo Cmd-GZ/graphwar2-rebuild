@@ -4,7 +4,7 @@
 Use actual connections, manager lookups and dispatch. Stop at the generator
 and start_game calls, verifying their receivers. In separate cases install
 a shared borrow or take one entry out of the registry. Stop at panic entry.
-Only the rebuilt function has a checked boolean return value.
+Use entry into start_game as the witness on both sides. No status byte is required.
 """
 
 import argparse
@@ -211,12 +211,13 @@ def probe(path, level, mode, ids, choice, *, on_generate=None):
     args = (buf, len(key), 89, m.server + 88, m.server + 24, m.handler)
     try:
         if path:
-            result = m.invoke(function, *args) & 255
-            check(
-                result == int(mode == "present"), (level, mode, "player status", result)
-            )
+            m.invoke(function, *args)
         else:
             m.invoke_sparse(function, *args, timeout_us=120_000_000)
+        check(
+            sum(s[0] == "start" for s in stage) == int(mode == "present"),
+            (level, mode, "start_game count"),
+        )
     except Stopped as panic:
         check(
             not stage and mode in ("registry", "players", "missing"),

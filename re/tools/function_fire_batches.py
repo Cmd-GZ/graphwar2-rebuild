@@ -207,6 +207,8 @@ def install(m, player):
         insert = (
             m.pick(suffix) if any(n.endswith(suffix) for _, n in m.symbols) else None
         )
+        if insert is None and hasattr(m, "recorder_add_module"):
+            insert = m.recorder_add_module()
     q, modules = m.queue, m.rq(m.client + 64)
     assert (m.rq(q), m.rq(modules + 8), m.rq(modules + 16), m.rq(modules + 48)) == (
         24,

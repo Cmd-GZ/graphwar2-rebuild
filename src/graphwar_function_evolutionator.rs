@@ -190,7 +190,8 @@ pub(crate) fn normal_generation<T>(
             ),
         };
         for k in 0..per_slot {
-            let parent = source.simplify().into_tokens();
+            let simplified = source.simplify();
+            let parent = simplified.tokens.clone();
             let mut tokens = if k == 0 {
                 parent
             } else {
