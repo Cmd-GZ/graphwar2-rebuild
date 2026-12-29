@@ -105,8 +105,6 @@ use {
     godot::classes::image::Format,
     godot::classes::{Control, Image, ImageTexture, Sprite2D},
     godot::prelude::*,
-    std::cell::RefCell,
-    std::rc::Rc,
 };
 
 #[cfg(feature = "gdext-bindings")]
@@ -127,7 +125,7 @@ impl ObstacleDrawer {
     pub(crate) fn new() -> Self {
         let pixels = PackedByteArray::new();
         let image = Image::create(CANVAS_W as i32, CANVAS_H as i32, false, IMAGE_FORMAT)
-            .expect("ObstacleDrawer: create initial LA8 image");
+            .unwrap();
         Self {
             texture: None,
             sprite: None,
@@ -144,19 +142,7 @@ impl ObstacleDrawer {
         client: &GraphwarGameClient,
         rect: &ObstacleUpdateData,
         flip_x: bool,
-    ) -> bool {
-        self.update_with(&plane, rect, flip_x, || {
-            client.get_module::<GraphwarObstacleManager>()
-        })
-    }
-
-    pub(crate) fn update_with(
-        &mut self,
-        plane: &Gd<Control>,
-        rect: &ObstacleUpdateData,
-        flip_x: bool,
-        obstacles: impl FnOnce() -> Rc<RefCell<GraphwarObstacleManager>>,
-    ) -> bool {
+    ) {
         if self.texture.is_some() {
             if let Some(sprite) = self.sprite.as_mut() {
                 let size = plane.get_size();
@@ -166,10 +152,10 @@ impl ObstacleDrawer {
                 sprite.set_position(Vector2::new(position.0, position.1));
                 sprite.set_scale(Vector2::new(scale.0, scale.1));
             }
-            let manager = obstacles();
+            let manager = client.get_module::<GraphwarObstacleManager>();
             let manager = manager.borrow();
             let Some(texture) = self.texture.as_mut() else {
-                return false;
+                return;
             };
             let data = manager.get_data();
             let mask = data.lock().unwrap();
@@ -185,7 +171,7 @@ impl ObstacleDrawer {
             texture.update(&image);
         } else {
             let mut parent = plane.clone();
-            let manager = obstacles();
+            let manager = client.get_module::<GraphwarObstacleManager>();
             let manager = manager.borrow();
             let mask = manager.get_image();
             self.pixels = PackedByteArray::new();
@@ -203,13 +189,12 @@ impl ObstacleDrawer {
             .unwrap();
             self.texture = ImageTexture::create_from_image(&self.image);
             let Some(texture) = self.texture.as_ref() else {
-                return false;
+                return;
             };
             let sprite = self.sprite.insert(Sprite2D::new_alloc());
             sprite.set_texture(texture);
             parent.add_child(&*sprite);
         }
-        true
     }
 }
 

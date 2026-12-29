@@ -3,7 +3,7 @@
 
 The original uses a real manager lookup, the player uses Player.lookup.
 When update is inlined, run one rectangle per GraphwarPlane::process call.
-Check AL only for a separately callable player update.
+Only the previous standalone player returned the upload flag in AL.
 Godot, reference-release results and a 256-byte mask are controlled. The last
 case forcibly clears a tag during lookup, without asserting engine reachability.
 """
@@ -119,6 +119,9 @@ def original():
     for n, m.step in enumerate(STEPS):
         m.ops, m.rechecks, m.clones = [], [], []
         row = m.full(n < 2, False)
+        # Even with opposite results each pair leaves the same register value.
+        rax = m.uc.reg_read(q.AX)
+        check(rax == (m.manager if n < 2 else 0), (m.step, hex(rax)))
         if n >= 2:
             w, h = q.DIMS[0]
             k = q.DIMS[1][0] / 1000
@@ -128,7 +131,7 @@ def original():
         dropped = [event[1:] for event in m.ops if isinstance(event, tuple)]
         check(dropped == [[(400, 1, 1, 0)], [(402, 1, 1, 0)], [(406, 1, 2, 1)], []][n])
         rows.append(finish(m, False))
-        print("Linux", m.step, m.ops, "recheck", [(hex(pc), t) for pc, t in m.rechecks])
+        print("Linux", m.step, "RAX", hex(rax), m.ops, "recheck", [(hex(pc), t) for pc, t in m.rechecks])
     return rows
 
 
@@ -254,7 +257,9 @@ class RetryPlayer(q.Player):
         check(self.ops[:1] == ["backend=1"] and self.ops[-2:] == ["len=0", "backend=0"], self.ops)
         self.ops = self.ops[1:-2]
 
-    def compare(self, rows):
+    def compare(self, rows, previous=False):
+        check(not previous or self.update_fn is not None, "previous needs a standalone update")
+        observed = []
         for n, self.step in enumerate(STEPS):
             self.ops, self.rechecks, self.clones = [], [], []
             self.initial, self.indices, self.writes, self.size_reads = bytearray(), [], [], []
@@ -263,18 +268,28 @@ class RetryPlayer(q.Player):
                 status = "inline (no update AL)"
             else:
                 ax, _ = self.call(self.update_fn, (self.scene, 10, 11, self.client, self.vec, 0))
-                check(ax & 255 == int(n in (1, 2)), (self.step, ax))
-                status = f"AL {ax & 255}"
+                observed.append(ax & 255)
+                status = f"RAX {ax:#x}"
             result = finish(self, True)
             check(result == rows[n], (self.step, self.ops, rows[n][0]))
-            print("player", self.step, "matched", status, "image/texture/sprite",
+            print("previous" if previous else "player", self.step, "matched", status, "image/texture/sprite",
                   result[-3:], "recheck", [(hex(pc), t) for pc, t in self.rechecks])
+
+        # Register residue can differ between compilers. Only the historical
+        # control should reproduce a success bit across all four calls.
+        if self.update_fn is not None:
+            matches = observed == [0, 1, 1, 0] if previous else any(x > 1 for x in observed)
+            check(matches, ("update AL", observed))
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", required=True)
-    parser.add_argument("--player", type=Path, required=True)
+    image = parser.add_mutually_exclusive_group(required=True)
+    image.add_argument("--player", type=Path)
+    image.add_argument("--previous", type=Path, help="require the old standalone upload flag")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("run without -O")
     reference = original()
-    RetryPlayer(args.player).compare(reference)
+    RetryPlayer(args.player or args.previous).compare(reference, args.previous is not None)

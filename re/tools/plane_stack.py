@@ -197,7 +197,16 @@ def inline_layout(m, process, end):
     ptr = starts[0]
     reg = code[ptr].reg_name(code[ptr].operands[0].reg)
     check(text[ptr] == f"mov {reg}, qword ptr [{base} + 0x58]")
-    check(code[length + 2].operands[0].imm == code[clear].address)
+    done = code[length + 2].operands[0].imm
+    if done != code[clear].address:
+        # The recording build first reloads the Rc and its borrow counter.
+        check(done == code[clear - 2].address
+              and text[clear - 2].startswith("mov rax, qword ptr [rsp")
+              and text[clear - 1].startswith("mov rdi, qword ptr [rsp")
+              and slot(clear - 1, 1) == slot(warm, 1)
+              and slot(clear - 2, 1) != slot(clear - 1, 1)
+              and text[clear + 1:clear + 3] == ["dec qword ptr [rdi + 0x10]", "dec qword ptr [rax]"],
+              "unrecognized queue cleanup")
 
     # LLVM either spills the cursor across calls or keeps it in a callee-saved register.
     spilled = text[ptr + 2].startswith("mov qword ptr [rsp")
@@ -225,7 +234,7 @@ def inline_layout(m, process, end):
     check(text[add] == f"add rax, {reg}" and text[add + 1].endswith("], rax"))
     check(text[add + 1].startswith("mov qword ptr [rsp") and slot(add + 1, 0) == slot(compare, 1))
     check(add + 1 < step < compare + 2 < tag)
-    check(code[compare + 1].operands[0].imm == code[clear].address)
+    check(code[compare + 1].operands[0].imm == done, "iterator must reach the same cleanup")
     check(f"jmp {code[compare + 2].address:#x}" in text[add + 2:step])
     check(f"jmp {code[step].address:#x}" in text[cold:clear])
 

@@ -579,9 +579,9 @@ impl IControl for GraphwarPlane {
         if let Some(client) = client {
             let parent = self.base_mut().clone();
             for rect in &self.partial_updates {
-                let _uploaded = self.obstacle_drawer.update(parent.clone(), client, rect, flip);
+                self.obstacle_drawer.update(parent.clone(), client, rect, flip);
                 #[cfg(not(feature = "player-build"))]
-                crate::_scaffold::plane_probes::record_upload(self.diag_key(), _uploaded);
+                crate::_scaffold::plane_probes::record_upload(self.diag_key(), &self.obstacle_drawer);
             }
         }
         #[cfg(not(feature = "player-build"))]

@@ -2,7 +2,11 @@
 //! These helpers neither register drawer classes nor allocate substitute nodes.
 #![cfg(not(feature = "player-build"))]
 
+use crate::graphwar_event_handler::GraphwarEventHandler;
+use crate::graphwar_game_client::GraphwarGameClient;
+use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_obstacle_manager::{GraphwarObstacleData, GraphwarObstacleManager};
+use crate::obstacle_drawer::ObstacleDrawer;
 use crate::graphwar_plane::{GraphwarPlane, FULL_CANVAS_RECT};
 use crate::_scaffold::plane::{CANVAS_H, CANVAS_W, EMPTY};
 use godot::classes::{Control, Sprite2D};
@@ -12,22 +16,27 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-// This table only supplies a bitmap. There is no tick dispatcher in a probe.
-fn new_obstacle_manager() -> Rc<RefCell<GraphwarObstacleManager>> {
-    Rc::new_cyclic(|weak| {
+// The isolated plane uses the same client lookup without subscribing to ticks.
+fn obstacle_client() -> Rc<GraphwarGameClient> {
+    let event_queue = Rc::default();
+    let event_handler = GraphwarEventHandler::new(Rc::clone(&event_queue));
+    let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+    let manager = Rc::new_cyclic(|weak| {
         RefCell::new(GraphwarObstacleManager {
             self_weak: weak.clone(),
-            event_queue: Rc::default(),
-            container: Default::default(),
+            event_queue: event_queue.clone(),
+            container: Rc::downgrade(&modules),
             data: Default::default(),
             pending_destroy: HashMap::new(),
         })
-    })
+    });
+    modules.borrow_mut().add_module(manager);
+    Rc::new(GraphwarGameClient { event_queue, event_handler, modules })
 }
 
 #[derive(Default)]
 struct PlaneProbes {
-    manager: Option<Rc<RefCell<GraphwarObstacleManager>>>,
+    client: Option<Rc<GraphwarGameClient>>,
     edits: i64,
     uploads: i64,
     attempts: i64,
@@ -55,7 +64,9 @@ impl PlaneProbes {
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut GraphwarObstacleData)) -> i64 {
-        let manager = self.manager.get_or_insert_with(new_obstacle_manager).borrow();
+        let client = self.client.get_or_insert_with(obstacle_client);
+        let manager = client.get_module::<GraphwarObstacleManager>();
+        let manager = manager.borrow();
         let mut data = manager.data.lock().unwrap();
         change(&mut data);
         self.edits += 1;
@@ -79,14 +90,17 @@ pub(crate) fn begin_frame(key: usize) {
     });
 }
 
-pub(crate) fn record_upload(key: usize, ok: bool) {
+pub(crate) fn record_upload(key: usize, drawer: &ObstacleDrawer) -> bool {
+    // Both early returns leave the drawer without a texture.
+    let ok = drawer.texture.is_some();
     PLANE_PROBES.with(|map| {
         map.borrow_mut().entry(key).or_default().record_upload(ok);
     });
+    ok
 }
 
-pub(crate) fn manager(key: usize) -> Option<Rc<RefCell<GraphwarObstacleManager>>> {
-    PLANE_PROBES.with(|map| map.borrow().get(&key).and_then(|p| p.manager.clone()))
+pub(crate) fn client(key: usize) -> Option<Rc<GraphwarGameClient>> {
+    PLANE_PROBES.with(|map| map.borrow().get(&key).and_then(|p| p.client.clone()))
 }
 
 #[godot_api(secondary)]
@@ -269,7 +283,7 @@ impl GraphwarPlane {
         PLANE_PROBES.with(|map| {
             let mut map = map.borrow_mut();
             let probes = map.entry(key).or_default();
-            probes.manager = Some(new_obstacle_manager());
+            probes.client = Some(obstacle_client());
             probes.edits += 1;
         });
         0
@@ -278,18 +292,15 @@ impl GraphwarPlane {
     #[func]
     fn update_obstacles(&mut self, flip_x: bool) -> bool {
         let key = self.diag_key();
-        let manager = PLANE_PROBES.with(|map| {
+        let client = PLANE_PROBES.with(|map| {
             let mut map = map.borrow_mut();
             let probes = map.entry(key).or_default();
             probes.begin_frame();
-            probes.manager.get_or_insert_with(new_obstacle_manager).clone()
+            probes.client.get_or_insert_with(obstacle_client).clone()
         });
         let parent = self.to_gd().upcast::<Control>();
-        let ok = self
-            .obstacle_drawer
-            .update_with(&parent, &FULL_CANVAS_RECT, flip_x, || manager);
-        record_upload(key, ok);
-        ok
+        self.obstacle_drawer.update(parent, &client, &FULL_CANVAS_RECT, flip_x);
+        record_upload(key, &self.obstacle_drawer)
     }
 
     #[func]
@@ -422,8 +433,20 @@ mod tests {
         let mut probes = PlaneProbes::default();
         assert!(probes.edit(|data| data.add_obstacle([0.0, 0.0], 1.0)) > 0);
         assert_eq!(ids.cursor(), u32::MAX);
-        probes.manager = Some(new_obstacle_manager());
+        let first = probes.client.clone().unwrap();
+        let manager = first.get_module::<GraphwarObstacleManager>();
+        assert_eq!(first.modules.borrow().len(), 1);
+        assert!(first.event_handler.subscribers().is_empty());
+        assert!(Rc::ptr_eq(&manager.borrow().event_queue, &first.event_queue));
+        assert!(manager.borrow().container.ptr_eq(&Rc::downgrade(&first.modules)));
+        probes.client = Some(obstacle_client());
         assert_eq!(probes.edit(|_| {}), 0);
+        assert!(!Rc::ptr_eq(
+            &manager,
+            &probes.client.as_ref().unwrap().get_module::<GraphwarObstacleManager>(),
+        ));
+        drop(first);
+        assert!(manager.borrow().container.upgrade().is_none());
         assert_eq!(ids.cursor(), u32::MAX);
     }
 }

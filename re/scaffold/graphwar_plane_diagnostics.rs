@@ -227,15 +227,16 @@ impl GraphwarPlane {
     fn diag_flush_obstacles(&mut self) {
         let key = self.diag_key();
         let count = self.partial_updates.len();
-        let manager = self.obstacle_manager();
+        let client = crate::_scaffold::plane_probes::client(key)
+            .filter(|_| self.diag_get_game_client_present());
         let flip = self.diag_get_mirror_x();
         let parent = self.to_gd().upcast::<Control>();
         let updated = gp::flush_obstacle_updates(
             &mut self.partial_updates,
-            || Some((manager?, flip)),
-            |manager, rect, flip| {
-                let ok = self.obstacle_drawer.update_with(&parent, rect, flip, || manager.clone());
-                crate::_scaffold::plane_probes::record_upload(key, ok);
+            || Some((client?, flip)),
+            |client, rect, flip| {
+                self.obstacle_drawer.update(parent.clone(), client, rect, flip);
+                crate::_scaffold::plane_probes::record_upload(key, &self.obstacle_drawer);
             },
         );
         self.diag_record_flush(updated as i64, count as i64);
@@ -297,8 +298,9 @@ impl GraphwarPlane {
         if let Some(backend) = self.live_backend() {
             return Some(backend.borrow().client.as_ref()?.get_module::<GraphwarObstacleManager>());
         }
-        crate::_scaffold::plane_probes::manager(self.diag_key())
+        crate::_scaffold::plane_probes::client(self.diag_key())
             .filter(|_| self.diag_get_game_client_present())
+            .map(|client| client.get_module::<GraphwarObstacleManager>())
     }
 
     fn visible_ids(&self, tick: u32) -> Vec<u32> {

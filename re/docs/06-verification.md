@@ -17260,3 +17260,44 @@ P=.reference/venv/bin/python
 .reference/venv/bin/python -B re/tools/server_room_oracle.py --check
 cargo test --offline --test server_lifetime_truth poisoned_room_locks_preserve_the_snapshot_read_order
 ```
+
+## 702. 障碍图像第一次创建失败的位置
+
+〔观测〕[初始图像探针](../tools/obstacle_image_init.py)把棋盘构造中的 `Image::create` 与 §297 更新期间的 `create_from_data` 分开。前者在构造时申请一张 1000 × 600、无 mipmap 的 LA8 空图。下表用映像内地址，Windows 用 RVA。
+
+| 原版 2.0.60 | `init` | 调用 `create` | 调用失败处理 | `Option::unwrap_failed` | 定位槽 |
+|---|---|---|---|---|---|
+| Linux | `0x4b7380` | `0x4b77c8` | `0x4b799a` | `0x925410` | `0x954ea0` |
+| Android | `0x4bd73c` | `0x4bdaa8` | `0x4bdb9c` | `0x836d74` | `0x8535f8` |
+| Windows | `0xc5b40` | `0xc5fb2` | `0xc6182` | `0x135f6b0` | `0x14d9390` |
+| macOS Intel | `0x151b90` | `0x152019` | `0x1521d7` | `0x5b1c00` | `0x768978` |
+| macOS ARM64 | `0x12dfb8` | `0x12e34c` | `0x12e43c` | `0x4e2abc` | `0x70bda0` |
+
+〔逐位〕五份原库的四个参数都是 `(1000,600,0,1)`，返回空值时的文件名和行列都是 `src/obstacle_drawer.rs:37:97`。Linux 和 Android 从初始化入口执行到失败处理，三个子节点此时均已挂接。正常组另用 `plane_init_oracle.py` 核对四种 Z 值。Windows、Mac 和复原玩家库只执行准备实参、调用和两条返回分支。均由模拟器提供引擎结果，未执行 panic 展开。
+
+〔观测〕Rust 1.99.1 的普通和录像版、1.96.0 的 v0 和旧式符号版各跑一份 Linux 玩家库。`ff3e5672` 四份都用 `expect` 传自定义文本，当前四份都到 `unwrap_failed`。互换新旧角色的八次负例均在入口检查处被拒绝。当前源码的行列与原版仍有差距。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/plane_init_oracle.py --check
+"$P" -B re/tools/obstacle_image_init.py --check --player "$PLAYER" --previous "$PREVIOUS"
+```
+
+## 703. 障碍上传的调用边界和计数
+
+〔观测〕Linux 原版 `GraphwarPlane::process` 的 `0x4b854b` 取客户端地址，`0x4b8649 / 0x4b867f` 以 RCX 传给 `0x3ee190`。已有纹理时在精灵变换后查管理器，冷启动先复制父句柄。两处查找见 [§6](08-plane.md#6-从障碍事件到局部像素刷新)。调用者直接推进迭代器。
+
+〔观测〕在同一个模拟实例上，首次建纹理失败、重试挂接、已有纹理更新、查找时撤掉纹理四次，退出时纹理存在位依次为 `0,1,1,0`。原版前两次 RAX 都残留管理器地址，后两次都是零。`ff3e5672` 普通版及 1.96 v0 则四次用 AL 表示结果。新库这两种构建各有超出 0 和 1 的低字节，互换角色的四次负例均被拒绝。录像版已经内联，无法读取独立的返回寄存器。
+
+〔推断〕原版无须返回上传标志。优化可能消去未使用的结果，仅凭寄存器不能证明原始返回类型。当前 `ObstacleDrawer::update` 返回 `()`，直接用 `&GraphwarGameClient`，在冷、热两处分开取管理器。发布 MIR 中去掉了 `update_with` 和转接闭包。离线探针用只有障碍管理器的客户端，不订阅事件或取号，按调用后的纹理存在位计数。最后一种撤销纹理的输入为注入，真实引擎能否触发仍未知。
+
+〔逐位〕上述三种玩家构建的首次 512 字节和两个朝向各七次像素缓冲与原件相同。录像版两处分支先汇合，重读两个栈槽再清空队列。检查器同时核对借用计数及引用计数的释放位置。另在 Godot 4.7.2、X11、OpenGL Compatibility 下，将 §702 四份新玩家库和开发库分别与 Linux 原版运行相同的合成回放。每对 11 次读回，每侧 13,200,000 字节，纹理、变换和采样透明度相同。各侧对象身份的保持和更换时机一致。1.96 旧式符号版参与引擎读回，未计入上述三库的四次模拟更新。未比较 GPU 传输范围。
+
+```bash
+P=.reference/venv/bin/python
+for tool in plane_stack obstacle_texture_retry obstacle_queue_oracle gdext_plane_initial; do
+    "$P" -B "re/tools/$tool.py" --check --player "$PLAYER"
+done
+"$P" -B re/tools/obstacle_texture_retry.py --check --previous "$PREVIOUS"
+"$P" -B re/tools/plane_upload_scene.py --check --client "$CLIENT"
+```
