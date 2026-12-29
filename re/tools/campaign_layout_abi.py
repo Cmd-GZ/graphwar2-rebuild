@@ -11,6 +11,7 @@ from campaign_dispatch import calls
 from campaign_join import function_insns
 from campaign_layout_edges import BARRIERS
 from capstone import CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_64, CS_MODE_ARM, Cs
+from capstone.x86 import X86_OP_IMM
 from linux_oracle import _require as check
 from macos_symbols import Mach
 from player_machine import XMM0
@@ -65,6 +66,52 @@ def linux(image, original):
         only_ret(sites[0]),
         m.one("__rustc::__rust_dealloc"),
     )
+
+
+def linux_inline_query(m, entry, hasher):
+    """Locate the first bucket probe in a bot layout with loop-invariant hashing."""
+    if any(target == hasher for _, _, target in calls(m, entry)):
+        return None
+    code = list(function_insns(m, entry))
+    # Each opponent starts a fresh lookup with the same hash. Chain probes
+    # jump straight to the mask, bypassing this copy of the 64-bit value.
+    masks = [
+        ins.address
+        for i, ins in enumerate(code[:-1])
+        if ins.mnemonic == "and"
+        and ins.op_str == "r9, r12"
+        and code[i + 1].mnemonic == "movdqu"
+        and code[i + 1].op_str.endswith("[rbx + r9]")
+    ]
+    checks = [
+        ins.address
+        for ins in code
+        if ins.mnemonic == "cmp" and ins.op_str == "ebp, dword ptr [r11 - 0x20]"
+    ]
+    check(
+        len(masks) == len(checks) == 1 and masks[0] < checks[0],
+        ("inline bucket", entry),
+    )
+    [pc] = [
+        ins.address
+        for i, ins in enumerate(code[:-1])
+        if ins.mnemonic == "mov"
+        and ins.op_str == "r9, rsi"
+        and code[i + 1].mnemonic == "jmp"
+        and code[i + 1].operands[0].type == X86_OP_IMM
+        and code[i + 1].operands[0].imm == masks[0]
+    ]
+    return pc
+
+
+def inline_key(vm, u, level):
+    key = u.reg_read(x86.UC_X86_REG_EBP)
+    slot = vm.hasher
+    check(slot is not None and vm.level == level, ("inline level", level))
+    check(u.reg_read(x86.UC_X86_REG_RBX) == vm.m.rq(slot - 32), "inline table")
+    check(u.reg_read(x86.UC_X86_REG_R12) == vm.m.rq(slot - 24), "inline mask")
+    check(u.reg_read(x86.UC_X86_REG_RSI) == vm.hashes[key], "inline key")
+    return key
 
 
 def darwin(image):

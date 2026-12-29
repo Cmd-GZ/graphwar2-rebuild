@@ -109,7 +109,7 @@ impl GraphwarLevelManager {
 
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
@@ -171,7 +171,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
@@ -235,7 +235,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
@@ -320,7 +320,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(10));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
@@ -371,7 +371,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(10));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15);
             });
@@ -459,7 +459,7 @@ impl GraphwarLevelManager {
 
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
 
-                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
                 let terrain = Box::new(|| {
                     GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5);
                 });
@@ -528,7 +528,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(6));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
             });
@@ -619,7 +619,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(1));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 6);
             });
@@ -703,7 +703,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(6));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
             });
@@ -793,7 +793,7 @@ impl GraphwarLevelManager {
 
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
 
-                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
                 let terrain = Box::new(|| {
                     GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5);
                 });
@@ -863,7 +863,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(6));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
             });
@@ -956,7 +956,7 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
                 turn_manager.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
 
-                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
                 let terrain = Box::new(|| {
                     GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5);
                 });
@@ -1026,7 +1026,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
@@ -1105,7 +1105,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(5));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
             });
@@ -1198,7 +1198,7 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
                 turn_manager.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
 
-                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
                 let terrain = Box::new(|| {
                     GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 5);
                 });
@@ -1275,7 +1275,7 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
                 turn_manager.borrow_mut().set_turn_mode(TurnMode::SequentialTurns);
 
-                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
                 let terrain = Box::new(|| {
                     GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
                 });
@@ -1342,7 +1342,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 let obstacle_manager = modules.borrow_mut().get_module::<GraphwarObstacleManager>().unwrap();
                 obstacle_manager.borrow_mut().clear_obstacles();
@@ -1407,7 +1407,7 @@ impl GraphwarLevelManager {
             mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
             state_manager.borrow_mut().set_turn_limit(Some(6));
 
-            let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+            let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
             let terrain = Box::new(|| {
                 GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
             });
@@ -1506,7 +1506,7 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_time_mode(TimeMode::TimerInf);
                 mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
 
-                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
                 let terrain = Box::new(|| {
                     GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
                 });
@@ -1582,7 +1582,7 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_axis_mode(AxisMode::OnlyMain);
                 mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
 
-                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
                 let terrain = Box::new(|| {
                     GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 10);
                 });
@@ -1658,7 +1658,7 @@ impl GraphwarLevelManager {
                 mode_manager.borrow_mut().set_axis_mode(AxisMode::NoAxis);
                 mode_manager.borrow_mut().set_function_mode(FunctionMode::DiffEqFunction);
 
-                let generator = GraphwarLevelGenerator { container: Rc::downgrade(modules), event_queue: event_queue.clone() };
+                let generator = GraphwarLevelGenerator { modules: Rc::downgrade(modules), event_queue: event_queue.clone() };
                 let terrain = Box::new(|| {
                     GraphwarLevelGenerator::generate_terrain(Rc::downgrade(modules), 15);
                 });

@@ -11,10 +11,10 @@ pub use crate::graphwar_level_manager::LEVEL_COUNT;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_path_calculator::GraphwarPathCalculator;
-use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-use crate::graphwar_soldier_manager::{GraphwarSoldierManager, SoldierTable};
+use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, PosDef};
+use crate::graphwar_soldier_manager::GraphwarSoldierManager;
 use crate::graphwar_target_manager::GraphwarTargetManager;
-use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager, TeamTable};
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 
 /// Circular terrain obstacle in board coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,7 +27,7 @@ pub struct Obstacle {
 /// Coordinates terrain generation, entity placement retries, and connectivity checks.
 #[repr(C)]
 pub struct GraphwarLevelGenerator {
-    pub container: Weak<RefCell<GraphwarModuleContainer>>,
+    pub modules: Weak<RefCell<GraphwarModuleContainer>>,
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
 }
 
@@ -43,49 +43,31 @@ impl GraphwarLevelGenerator {
         mut accept: Box<dyn FnMut() -> bool + '_>,
     ) {
         #[cfg(all(test, not(feature = "player-build")))]
-        if crate::graphwar_level_manager::tests::drive_layout(&self.container, &mut *accept) {
+        if crate::graphwar_level_manager::tests::drive_layout(&self.modules, &mut *accept) {
             return;
         }
         self.event_queue.borrow_mut().set_buffering(true);
-        loop {
+        'terrain: loop {
             self.event_queue.borrow_mut().clear_buffer();
             terrain();
-            'layout: for _ in 0..5 {
-                {
-                    let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
-                        &self.container,
-                    ).unwrap();
-                    positions.borrow_mut().data.lock().unwrap().positions.clear();
-                }
-
-                // Visit each roster in hash order and release it before the next stage.
-                for &id in GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container)
-                    .unwrap().borrow().get_all_soldiers()
-                {
-                    if self.place_entity(id) {
-                        continue 'layout;
-                    }
-                }
-                for &id in GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.container)
-                    .unwrap().borrow().get_all_targets()
-                {
-                    if self.place_entity(id) {
-                        continue 'layout;
-                    }
+            for _ in 0..5 {
+                self.clear_positions();
+                if self.place_soldiers() || self.place_targets() {
+                    continue;
                 }
                 if accept() {
-                    self.event_queue.borrow_mut().send_buffer();
-                    self.event_queue.borrow_mut().set_buffering(false);
-                    return;
+                    break 'terrain;
                 }
             }
         }
+        self.event_queue.borrow_mut().send_buffer();
+        self.event_queue.borrow_mut().set_buffering(false);
     }
 
     /// Checks cross-team reachability and balances equally sized teams.
     pub fn generate_level(&self) {
-        let terrain = Box::new(|| Self::generate_terrain(self.container.clone(), 5));
-        let modules = self.container.clone();
+        let terrain = Box::new(|| Self::generate_terrain(self.modules.clone(), 5));
+        let modules = self.modules.clone();
         let accept = Box::new(|| Self::check_layout(modules.clone()));
         self.generate_level_custom(terrain, accept);
     }
@@ -152,67 +134,97 @@ impl GraphwarLevelGenerator {
         valid
     }
 
-    /// Populates `GraphwarObstacleManager` with scattered obstacles having at least `min_count` entries.
-    pub fn generate_terrain(
-        container: Weak<RefCell<GraphwarModuleContainer>>,
-        min_count: i32,
-    ) {
-        let obstacles = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
-            &container,
-        ).unwrap();
-        obstacles.borrow_mut().generate_obstacles(min_count);
+    fn clear_positions(&self) {
+        let pos_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.modules).unwrap();
+        pos_manager.borrow_mut().clear_positions();
     }
 
-    /// Attempts up to 100 random candidate positions for `id` on its team's half of the board.
-    ///
-    /// Entities without a team assignment are skipped immediately (returning `false`).
-    /// Returns `false` once a valid non-overlapping, unobstructed position is recorded,
-    /// or `true` if all 100 placement attempts fail (signaling the caller to retry the layout).
-    pub fn place_entity(&self, id: u32) -> bool {
+    /// Generates a terrain with at least `min_count` obstacles.
+    pub fn generate_terrain(modules: Weak<RefCell<GraphwarModuleContainer>>, min_count: i32) {
+        let obstacle_manager = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(&modules).unwrap();
+        obstacle_manager.borrow_mut().generate_obstacles(min_count);
+    }
+
+    fn place_soldiers(&self) -> bool {
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+        let soldier_manager = soldier_manager.borrow();
+
+        for &entity_id in soldier_manager.get_all_soldiers() {
+            if self.place_entity(entity_id) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn place_targets(&self) -> bool {
+        let target_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.modules).unwrap();
+        let target_manager = target_manager.borrow();
+
+        for &entity_id in target_manager.get_all_targets() {
+            if self.place_entity(entity_id) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Returns true only when the layout needs another placement pass.
+    pub fn place_entity(&self, entity_id: u32) -> bool {
         use rand::Rng;
         #[cfg(feature = "player-build")]
         use rand::thread_rng;
         #[cfg(not(feature = "player-build"))]
         let thread_rng = crate::_scaffold::server_scope::level_stream(&self.event_queue);
 
-        let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
-        let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
-            &self.container,
-        ).unwrap();
-        let teams = teams.borrow();
-        let Some(team) = teams.get_team(id) else {
-            return false;
-        };
-        for _ in 0..PLACE_ENTITY_MAX_TRIES {
-            let mut x = thread_rng().gen::<f64>() * 23.0 + 1.0;
-            let u = thread_rng().gen::<f64>();
-            let y = (u + u) * 14.0 - 14.0;
-            if team == GraphwarTeam::Team1 {
-                x = -x;
-            }
+        let team_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
+        let pos_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.modules).unwrap();
 
-            {
-                let current = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
-                    &self.container,
-                ).unwrap();
-                if position_too_close(&current, x, y) {
-                    continue;
+        if let Some(team) = team_manager.borrow().get_team(entity_id) {
+            for _ in 0..PLACE_ENTITY_MAX_TRIES {
+                let mut pos_x = thread_rng().gen::<f64>() * 23.0 + 1.0;
+                let u = thread_rng().gen::<f64>();
+                let pos_y = (u + u) * 14.0 - 14.0;
+
+                if team == GraphwarTeam::Team1 {
+                    pos_x = -pos_x;
+                }
+
+                if !self.position_too_close(pos_x, pos_y)
+                    && !self.is_blocked(pos_x, pos_y)
+                {
+                    let position = PosDef {
+                        pos_x,
+                        pos_y,
+                        radius: PLACE_ENTITY_RADIUS,
+                    };
+                    pos_manager.borrow_mut().set_position(entity_id, position);
+                    return false;
                 }
             }
-            {
-                let obstacles = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
-                    &self.container,
-                ).unwrap();
-                let obstacles = obstacles.borrow();
-                if placement_blocked(|xy| obstacles.is_obstacle(xy), x, y) {
-                    continue;
-                }
-            }
-
-            positions.borrow_mut().set_position(id, [x, y, PLACE_ENTITY_RADIUS].into());
-            return false;
+            return true;
         }
-        true
+        false
+    }
+
+    fn position_too_close(&self, x: f64, y: f64) -> bool {
+        let pos_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.modules).unwrap();
+
+        for entity_id in pos_manager.borrow().get_all_positions() {
+            if let Some(obj_pos) = pos_manager.borrow().get_position(entity_id) {
+                let d = Vector2D::new(obj_pos.pos_x - x, obj_pos.pos_y - y).length();
+                if d < obj_pos.radius + PLACE_ENTITY_GAP_HALF + PLACE_ENTITY_GAP_BIG {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn is_blocked(&self, x: f64, y: f64) -> bool {
+        let obstacle_manager = GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(&self.modules).unwrap();
+        let obstacle_manager = obstacle_manager.borrow();
+        placement_blocked(|xy| obstacle_manager.is_obstacle(xy), x, y)
     }
 }
 
@@ -233,19 +245,6 @@ pub const PLACE_ENTITY_ANGLE_STEP: f64 = 0.0625;
 
 /// Exclusive loop bound for the radial angle counter (`i` steps by 2 from `0` to `30`).
 pub const PLACE_ENTITY_ANGLE_LIMIT: i32 = 32;
-
-/// Returns `true` if `(x, y)` lies closer than `other.radius + 0.5 + 2.0` to any existing entity.
-fn position_too_close(positions: &RefCell<GraphwarPlanePosManager>, x: f64, y: f64) -> bool {
-    for other in positions.borrow().get_all_positions() {
-        if let Some(p) = positions.borrow().get_position(other) {
-            let d = Vector2D::new(p.pos_x - x, p.pos_y - y).length();
-            if d < p.radius + PLACE_ENTITY_GAP_HALF + PLACE_ENTITY_GAP_BIG {
-                return true;
-            }
-        }
-    }
-    false
-}
 
 /// Probes 16 radial directions around `(x, y)` at distances `0.25`, `0.5`, and `1.0`.
 /// Returns `true` if any probe hits an obstacle (the center point itself is not probed).

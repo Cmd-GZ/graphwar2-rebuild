@@ -125,6 +125,10 @@ impl GraphwarPlanePosManager {
         })
     }
 
+    pub(crate) fn clear_positions(&mut self) {
+        self.data.lock().unwrap().positions.clear();
+    }
+
     /// Updates `id` to `pos`, releases the table lock, and enqueues a `PosInfo` event.
     pub fn set_position(&self, id: u32, pos: PosDef) {
         let info = ge::PosInfoEvent {

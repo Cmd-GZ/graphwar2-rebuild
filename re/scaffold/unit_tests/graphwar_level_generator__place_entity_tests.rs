@@ -1,4 +1,5 @@
     use super::*;
+    use crate::graphwar_team_manager::TeamTable;
     use crate::_scaffold::obstacle_probe::ObstacleTable;
     use crate::_scaffold::level_catalog::{place_entity_x_abs, place_entity_y, TWO_M53};
     use crate::graphwar_event as ge;
@@ -97,15 +98,17 @@
     #[test]
     fn clearance_uses_vector_length_and_a_strict_threshold() {
         let positions = pos_mgr();
+        let obstacles = ObstacleTable::new();
+        let (_world, generator) = test_generator(&TeamTable::default(), &positions, &obstacles.manager, &[], &[]);
         for dx in [3.0, -3.0] {
             positions.borrow().set_position(1, [dx, 4.0, 2.5].into());
-            assert!(!position_too_close(&positions, 0.0, 0.0));
-            assert!(position_too_close(&positions, 0.0, 0.01));
+            assert!(!generator.position_too_close(0.0, 0.0));
+            assert!(generator.position_too_close(0.0, 0.01));
         }
         // Squaring overflows before the root. A scaled hypot would reject this point.
         positions.borrow().set_position(1, [1e200, 1e200, 1.5e200].into());
         assert!(1e200_f64.hypot(1e200) < 1.5e200);
-        assert!(!position_too_close(&positions, 0.0, 0.0));
+        assert!(!generator.position_too_close(0.0, 0.0));
     }
 
     #[test]
@@ -270,6 +273,7 @@
                 probe.manager.borrow().add_obstacle([x, y], r);
             }
             queue.borrow_mut().clear();
+            let (_world, generator) = test_generator(&teams, &pos, &probe.manager, &[], &[]);
             let mut draws = Vec::new();
             for (repeat, [w1, w2], probes) in &row.trials {
                 for _ in 0..*repeat {
@@ -279,7 +283,7 @@
                 if row.team == Some(0) { x = -x; }
                 let y = place_entity_y(&mut || *w2);
                 let mut actual = Vec::new();
-                if !position_too_close(&pos, x, y) {
+                if !generator.position_too_close(x, y) {
                     placement_blocked(|xy| {
                         actual.push([xy.x.to_bits(), xy.y.to_bits()]);
                         probe.manager.borrow().is_obstacle(xy)

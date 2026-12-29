@@ -67,7 +67,7 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
         let mut handler = GraphwarEventHandler::new(queue.clone());
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let generator = GraphwarLevelGenerator {
-            container: Rc::downgrade(&modules),
+            modules: Rc::downgrade(&modules),
             event_queue: queue.clone(),
         };
         let mut teams = GraphwarTeamManager::default();
@@ -96,7 +96,7 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
         if let Some(accept_on) = flow.accept_on {
             let mut checkpoints = Vec::new();
             scope.during(|| generator.generate_level_custom(
-                Box::new(|| GraphwarLevelGenerator::generate_terrain(generator.container.clone(), 5)),
+                Box::new(|| GraphwarLevelGenerator::generate_terrain(generator.modules.clone(), 5)),
                 Box::new(|| {
                     let q = queue.borrow();
                     assert!(q.is_buffering());
@@ -108,7 +108,7 @@ fn linux_generation_both_callbacks_and_buffered_retries() {
             assert_eq!(checkpoints, flow.staged);
         } else {
             scope.during(|| generator.generate_level());
-            let actual = GraphwarPathCalculator::calculate_paths(&generator.container);
+            let actual = GraphwarPathCalculator::calculate_paths(&generator.modules);
             assert_eq!(actual, flow.paths.into_iter().collect::<HashMap<_, _>>());
             assert_eq!(flow.staged, [flow.events.len() - 1]);
         }

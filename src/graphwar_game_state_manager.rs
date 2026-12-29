@@ -1034,7 +1034,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let generator = crate::graphwar_level_generator::GraphwarLevelGenerator {
-            container: self.container.clone(),
+            modules: self.container.clone(),
             event_queue: self.event_queue.clone(),
         };
         generator.generate_level();

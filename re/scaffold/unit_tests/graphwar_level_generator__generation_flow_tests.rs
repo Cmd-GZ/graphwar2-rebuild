@@ -1,4 +1,6 @@
     use super::*;
+    use crate::graphwar_soldier_manager::SoldierTable;
+    use crate::graphwar_team_manager::TeamTable;
     use crate::_scaffold::obstacle_probe::ObstacleTable;
     use crate::_scaffold::rng::ChaCha12;
     use crate::graphwar_event as ge;
@@ -25,7 +27,7 @@
         container.add_module(obstacles.clone());
         let event_queue = positions.borrow().event_queue.clone();
         let container = Rc::new(RefCell::new(container));
-        let generator = GraphwarLevelGenerator { container: Rc::downgrade(&container), event_queue };
+        let generator = GraphwarLevelGenerator { modules: Rc::downgrade(&container), event_queue };
         (container, generator)
     }
 
@@ -313,7 +315,7 @@
         assert_eq!(batch[0], Event::ClearObstacles);
         assert!(batch.iter().filter(|&&ev| ev == Event::AddObstacle).count() >= 5);
         let paths = crate::graphwar_path_calculator::GraphwarPathCalculator::calculate_paths(
-            &generator.container,
+            &generator.modules,
         );
         assert!(paths[&1].contains(&2) && paths[&2].contains(&1));
         assert!(p.borrow().event_queue.borrow().is_empty());

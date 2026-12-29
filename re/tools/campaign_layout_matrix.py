@@ -389,6 +389,15 @@ class Matrix(Layout):
         if tag == "android":
             self.track_android()
         self.hook(methods.hash, self.key)
+        if tag == "linux" and path:
+            for level in BOTS:
+                pc = abi.linux_inline_query(m, targets[level], methods.hash)
+                if pc is not None:
+                    print("inline path queries", level, hex(pc))
+                    self.hook(
+                        pc,
+                        lambda u, k=level: self.record_key(abi.inline_key(self, u, k)),
+                    )
         m.uc.hook_add(
             UC_HOOK_MEM_WRITE, self.weak, begin=self.modules + 8, end=self.modules + 15
         )
@@ -546,9 +555,12 @@ class Matrix(Layout):
             self.position_keys.append(key)
         else:
             check(p == self.hasher, ("unexpected table", p, self.hasher))
-            self.check_borrows()
-            self.order.append("K")
-            self.lookups.append(key)
+            self.record_key(key)
+
+    def record_key(self, key):
+        self.check_borrows()
+        self.order.append("K")
+        self.lookups.append(key)
 
     def sample(self, u):
         check(u.reg_read(self.first) == self.field + 24, "obstacle receiver")
