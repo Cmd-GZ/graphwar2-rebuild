@@ -103,7 +103,7 @@
   - `turn`：`0 = SequentialTurns`，`1 = SimultaneousTurns`（仅 `Level 11`、`Level 14`）〔逐位〕；
   - `axis`：`3 = EveryUnit`、`2 = EveryFive`、`1 = OnlyMain`、`0 = NoAxis`（21/21 与运行时 `AxisModeInfo` 一一对应）〔逐位 + 观测〕；
   - `byte3`：21 关恒为 `0x05`，运行时 `TimeModeInfo` 21/21 为 `TimerInf`〔观测〕。
-- **Bot 难度值**：即 `bot_added_event` 载荷中的代数上限 `level`（`3/25/50/100/250`）。其分档与皮肤映射见 [`13-ai.md`](13-ai.md) §1（`Level 11` 的 `50` 落入 `26..=100` 区间，对应 `bot_3`、种群 200、`limit = 15`，跑 50 代）〔逐位〕。
+- **Bot 难度值**：即 `bot_added_event` 载荷中的代数上限 `level`（`3/25/50/100/250`）。其分档与皮肤映射见 [`13-ai.md`](13-ai.md) §1（第 12 关 `level_11` 的 `50` 落入 `26..=100` 区间，对应 `bot_3`、普通模式种群 200、`limit = 15`，最多跑 50 代）〔观测〕。
 - **弹窗回合上限（`LevelData +0x30..+0x38`，`Option<u32>`）与 `level_10` 原版差异**：`JoinLevelPopUp` 预览框的 `TimeModeButton` 读取 `LevelData +0x30..+0x38`：为 `Some(n)` 时清空按钮图标并设置文本为 `n`（`TurnLimitText.gd`），为 `None` 时显示 `texture_loader.time[mode]` 并清空文本。**原版二进制特异点**：`level_10` 在构造预览表时（Linux `0x4ae240` / Win `0x18007de29`）中 `LevelData.turn_limit = Some(4)`，而实际开局回合上限为 `Some(6)`；`GraphwarLevelManager::new` 通过 `CampaignLevel::popup_turn_limit()` 取预览上限，客户端读取查表所得的 `LevelData.turn_limit`〔逐位〕。
 - **单发全清关卡（C-04 已关闭）**：三平台 21/21 指令确认仅 `Level 6/8/10/13/17` 经 `RcInner + 0x135`（即 `gsm + 0x11d`）写入 `1`（Linux `0x4a16c4`/`0x4a37cf`/`0x49a1b4`/`0x49c2e0`/`0x4a9875`，构造清零 `0x522d44`），详见 [`15-target-life.md`](15-target-life.md) §4 与 [`CONFLICTS.md`](CONFLICTS.md) C-04〔逐位〕。
 - **障碍公式**：散布式先取 `n = max(trunc(normal() * 7.0 + 15.0), min_count)`，再按 `r = max(normal() * 1.6 + 2.6, 0.8)` 生成；中心单障碍在 `(0, 0)` 生成 1 颗半径 `u * 5.0 + 3.0` 的圆〔逐位〕。详情见 [`11-levelgen.md`](11-levelgen.md)。
@@ -197,6 +197,8 @@
 ## 6. 队伍、站位半场与颜色分配
 
 ### 6.1 分队规则（`graphwar_team_manager`）
+
+〔观测〕普通房间申请玩家时，玩家和士兵各占一个队伍条目，零兵玩家仍计入。加兵立即写入队伍，减兵须等移除事件处理。两个请求在同一轮还是隔轮到达可能改变自动分队，见[十个房间的判别实验](06-verification.md#667-自动分队使用哪一刻的名单)。战役对手另有显式指定 Team2 的步骤。
 
 〔观测〕`0x3c1fc0` 构造 32 B 的 `GraphwarTeamManager`。`+0x18` 的 `Arc<Mutex<GraphwarTeamData>>` 共享一张以实体 ID 为键的表（数据方法与锁范围见 [队伍数据与四类管理器的重发和移除](06-verification.md#87-队伍数据与四类管理器的重发和移除)），每桶 8 B。玩家、士兵和靶子都可在表中。`0x3c2120` 查不到返回 2。`0x3c17d0` 覆盖旧值也发 24，`0x3c1980` 只在实际删到时发 25。重连 `0x3c1cf0` 持锁重发全表。`0x3c1f40` 处理移除消息。
 

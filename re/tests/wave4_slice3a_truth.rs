@@ -865,7 +865,7 @@ fn departing_soldiers(client: &LiveGameClient, sid: u32) -> Vec<LiveEntityRecord
         .collect();
     assert_eq!(
         soldiers.len(),
-        gw2_rebuild::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS
+        gw2_rebuild::_scaffold::re_meta::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS
     );
     soldiers
 }

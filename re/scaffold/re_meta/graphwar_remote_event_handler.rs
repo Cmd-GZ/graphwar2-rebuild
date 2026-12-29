@@ -1,5 +1,8 @@
 //! Reverse-engineering audit metadata for `graphwar_remote_event_handler`.
 
+/// Expected soldier requests for either kind of new player in a setup room.
+pub const INITIAL_PLAYER_SOLDIERS: usize = 2;
+
 /// Original Rust module name in symbol tables.
 pub const MODULE: &str = "graphwar_remote_event_handler";
 

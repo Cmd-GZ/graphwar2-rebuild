@@ -177,8 +177,8 @@ pub(crate) mod server_probe {
         });
     }
 
-    pub(crate) fn name_word() -> Option<u64> {
-        ACTIVE.with_borrow(|slot| slot.as_ref()?.name_word)
+    pub(crate) fn name_word() -> Option<usize> {
+        ACTIVE.with_borrow(|slot| slot.as_ref()?.name_word.map(|word| word as usize))
     }
 
     pub(crate) fn sampled(points: &mut Vec<vector2d::Vector2D<f64>>) {

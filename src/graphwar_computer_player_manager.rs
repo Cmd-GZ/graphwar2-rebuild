@@ -121,8 +121,8 @@ pub const fn limit_for_level(level: u32) -> u32 {
 }
 
 /// Selects a bot display name from `BOT_NAMES` modulo 10.
-pub const fn bot_name(index: u64) -> &'static str {
-    BOT_NAMES[(index % 10) as usize]
+pub const fn bot_name(index: usize) -> &'static str {
+    BOT_NAMES[index % BOT_NAMES.len()]
 }
 
 /// Five-argument parameter bundle passed to `add_computer_player`.
@@ -388,7 +388,7 @@ impl GraphwarComputerPlayerManager {
         #[cfg(not(feature = "player-build"))]
         let word = crate::_scaffold::remote::server_probe::name_word().unwrap_or_else(rand::random);
         #[cfg(feature = "player-build")]
-        let word = rand::random::<u64>();
+        let word = rand::random::<usize>();
         let name = bot_name(word).to_owned();
         let skin = skin_for_level(level);
         self.event_queue

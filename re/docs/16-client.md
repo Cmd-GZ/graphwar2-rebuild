@@ -46,7 +46,7 @@
 
 #### 2.1.5 GameSetup（对局设置）
 
-玩家行含 `PlayerNameLabel`、`RankIcon`、4 个按钮（RemovePlayer / AddSoldier / RemoveSoldier / ChangeTeam）与 5 个士兵槽（每槽含 `SkinIcon`/`FaceIcon`/`HatIcon`/`EmptyIcon`）。`OptionsContainer` 四个按钮点击循环（推断）；`GameIpLabel` 显示本机 `IP:端口`；不加 Bot 直接点 `Start` 静默无操作；Bot 名池随机（实测 6 档出现重复名）。（观测/推断）
+玩家行含 `PlayerNameLabel`、`RankIcon`、4 个按钮（RemovePlayer / AddSoldier / RemoveSoldier / ChangeTeam）与 5 个士兵槽（每槽含 `SkinIcon`/`FaceIcon`/`HatIcon`/`EmptyIcon`）。`OptionsContainer` 四个按钮点击循环（推断）；`GameIpLabel` 显示本机 `IP:端口`；单人单队样本点击 `Start` 后 550 ms 内仍在准备页，按钮已发出 `GameStartRequest`。普通开局要求两队各有士兵或靶子且待移除表为空。见[按键与房间状态](06-verification.md#112-本地开房与按帧收包)。机器人名字从十项中随机选择。（观测/推断）
 
 #### 2.1.10 PlayScreen（对局）
 
@@ -186,7 +186,7 @@
 
 ### 11.1 联机模式下"数据从服务端来"的四条判据（原归档 `139-play-online`，逐轮记录已删）
 
-`play_screen.gd` 里有**四种局面**（战役 / 本机 LAN / 回放 / 联机）分派；联机分支有九条可测断言，以下四条最容易在重构时丢掉：
+〔观测〕下表记录已退役的 `play_screen.gd` 联机实验。现行 `GraphwarLocalPlayerManager` 按连接号识别 `PlayerInfo` 所属的玩家，回合中还需排除电脑玩家。旧脚本按 `TurnInfo` 猜测身份的办法不适用于当前客户端，见[本机玩家](06-verification.md#541-本机玩家登记与队伍朝向)。
 
 | 事实 | 值 | 档位 |
 |---|---|---|
@@ -220,21 +220,22 @@
 - **证据**：§12.2 的地址清单 + `fixtures/` 里的角度表；真帧像素互证。
 - **档位**：观测。
 
-## 13. 对局流程：仿制品时序的六处硬伤
+## 13. 旧客户端的六处对局时序差异
 
 - **结论**：我们手写的客户端流程（`PlayScreen.fire()` 一路）实测出 **6 处与原版不符**：① 没有效果层（碰壁/死亡都不出特效）② 曲线飞到下一次发射才清 ③ 无音效触发点 ④ 飞行中再发射会打断 ⑤ **开火当刻就判胜负并弹结算框** ⑥ 轮到 AI 后无人开火。
-- **结论**：根因同一类 —— **这些时序原版在 Rust 里，仿制品只能自己编**（`AGENTS.md` §0.4）。现在的宿主是 Rust 侧流程状态机（§79）与 `GwTurnDriver`（规则 = `src/graphwar_turn_manager.rs`），客户端只消费。
-- **证据**：状态机 `观测`（`docs/14-turn.md` / `docs/07-protocol.md` 的顺序）+ 用户实测（①–⑥ 的现象）；二进制判定点当时**没有**，因此这些修法本身是**自定**。
-- **档位**：现象观测 / 修法自定（原版是否有独立效果层、清除点在哪，**未知**）。
+〔观测〕以上是早期脚本的玩家反馈，旧修法缺少当时的二进制对照。后续已切换到 Rust 控制器。复查应从相应控制器、事件顺序和渲染帧入手，不能把这些现象直接归于现行版本。
 
-## 14. 我们自定的规则登记（必须能一条条指出来）
+## 14. 旧客户端的临时规则
 
-### 14.1 仍然属"自定"的条目（原版无证据）
+### 14.1 入房、机器人与公网目录
 
-- **结论**：判据 = "原版行为没有观测证据、由我们决定"。历史登记里**弹道 / 关卡数据 / 关卡解锁 / 音频链路 / 回放格式 / 联机握手**六项已接真值，不再算自定。
-- **仍然自定**：① **Bot 分队**（客户端采用第 1 个 Bot 进 team 1、其余按奇偶分队；原版分队逻辑 `0x3c1b40` 为按人少队伍分配、平手进 Team1，见 `docs/10-campaign.md`）② **Bot 名字 ↔ 难度**（客户端按固定顺序给 0..5 档；原版是从 10 名随机池抽取，见 `docs/13-ai.md`）③ **公网房间列表**（客户端仍用 5 条静态占位；原版经 broker TCP 通道动态获取，见 `docs/09-network.md`）④ **广告/内购占位**（Linux 端本身无广告/内购）⑤ **回放播放控件版式**（原版界面未观测）⑥ **ScrollContainer 取舍**。
-- **证据**：`client/src/screens/game_setup.gd`（Bot 分队 / 名字档）、`client/src/screens/lan_lobby.gd`（`GLOBAL_ROOMS` 5 条）、§2.1.5、§2.1.4、§5、§10。
-- **档位**：自定（客户端尚未接入原版对应机制或原版界面未知）。
+〔观测〕`d0608670e` 的 `client/src/app/game_state.gd` 用人数奇偶分队，从六个名字里按档位取值。队号 0 是第一队，第一名对手用的 1 是第二队。该文件在 `ed523f97` 删除。`b1990062` 删除的 `client/src/screens/lan_lobby.gd` 最后保留四条占位房间。原版画面曾出现的五条房间是另一份观测。
+
+- 〔观测〕普通房按选队时的队伍表计数。每名玩家、每个士兵各占一项，平手进第一队。见[增减士兵时的选队](06-verification.md#667-自动分队使用哪一刻的名单)。
+- 〔观测〕名字从十项中随机选择，皮肤按难度区间确定。见[取名的实际调用](06-verification.md#668-机器人取名和同号登记)。
+- 〔观测〕`GraphwarLobbyControl`、`GraphwarLanVBox` 与 `GraphwarBackend` 处理动态房间目录，见 §74 和[房间行读取](06-verification.md#475-房间行何时读取人数)。目录无返回时不能假设有固定数量的房间。
+
+〔未知〕旧登记还涉及移动端广告与内购、回放控件版式和滚动容器的取舍。旧版临时实现不能给出跨平台结论。移动端可用性需按[平台记录](19-android.md)分别核查。
 
 ## 15. `graphwar_root_node.rs` 规格（屏表 / 命令总线 / 状态分派）
 
@@ -353,7 +354,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 17. `graphwar_game_client.rs` 规格（36 个可归属函数的分类 + 两条命令链）
 
 - **结论**：36 个可归属函数 → 8 类；两条硬链是**命令入口** `0x514a10`（只认 `start_game` → 投 `Event` #31、`fire` → 转 `0x516510`，其余立即返回）与**事件装配** `0x517690`（22 个管理器与 69 条原版订阅，其中本机玩家的 3 条直接内联）。
-- **结论**：`add_bot_0..add_bot_5` 六条键在 `0x516970` 取值 **3/10/25/100/250/1000**（Bot 难度参数，六个 `mov $N,%esi`）。
+- **结论**。`add_bot_0..add_bot_5` 六个分支把 **3/10/25/100/250/1000** 传给 `request_add_bot`（`0x516970`）。
 - **证据**：判别值立即数 16 处（如 `0x4d8a4b`）+ `call *0x9bac80`（`0x3d3530`）；`docs/16` §15.3 里记成"play 侧控制器"的 `[+0x1668]`，被调方法其实落在**本模块**（`0x514a10`/`0x515590`/`0x5159a0`/`0x516970`…）。
 - **档位**：观测（分类、立即数、`lea`+长度）；`0x516fd0` 已归到 `GraphwarGameClient::wait_for_players`。
 
@@ -378,7 +379,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 ### 17.6 `add_bot_0..add_bot_5`：命令总线转给本模块的 6 条键（观测）
 
-- 六条键 → `0x516970` 收到 **3 / 10 / 25 / 100 / 250 / 1000**（六个 `mov $N,%esi`）；这些数是 Bot 的强度参数，转给 `graphwar_ai` 一族。
+- 六条键分别传 **3 / 10 / 25 / 100 / 250 / 1000**。`0x516970` 取得连接号后发送 `NewBotRequest`（tag 9），见[按类型读取模块和请求添加电脑玩家](06-verification.md#68-按类型读取模块和请求添加电脑玩家)。下行 `BotAdded`（tag 10）才按等级分档并登记玩家，见[验证 §664](06-verification.md#664-机器人登记的取值与借用)。
 
 ### 17.7 房间按钮的请求链
 
@@ -1384,7 +1385,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 - **结论**：修的三处里有**三处是时序/取值错**（不是版式）：例如"该在哪一刻取实体表"、"队色从哪取"、"名字标签在什么时机建"；**一处结构性列宽**（表头比例 1:0.1:1，§7）；GameSetup 的玩家行按 `.tscn` 结构 + 真帧尺寸重做（5 槽 + 4 按钮）。
 - **证据**：真帧 + `recovered-src/` 的 `.tscn`；`frame_capture.py` 差值。
 - **档位**：观测。
-- **后续进展**：`lan_lobby.gd::GLOBAL_ROOMS` 5 条静态占位已随 **Wave 3 Batch 3C** 整份删除，现由 Rust `GraphwarLobbyControl`、`GraphwarLanVBox` 和 `GraphwarBackend`（UDP `42968` LAN 发现 + TCP Broker `Setup` 门控）接管（Xvfb `lan_lobby_local` `0 px`，见 §15.10）；`_entry_card()` 的 faces/hats 1176 px 历史记录留存备查。
+- **后续进展**：`lan_lobby.gd::GLOBAL_ROOMS` 删除前的四条静态占位已随 **Wave 3 Batch 3C** 整份删除，现由 Rust `GraphwarLobbyControl`、`GraphwarLanVBox` 和 `GraphwarBackend`（UDP `42968` LAN 发现 + TCP Broker `Setup` 门控）接管（Xvfb `lan_lobby_local` `0 px`，见 §15.10）；`_entry_card()` 的 faces/hats 1176 px 历史记录留存备查。
 
 ## 75. 对局屏 S7/S8 的消费端接线 + 回放光标的节奏
 

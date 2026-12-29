@@ -27,7 +27,7 @@ pub struct BotProfile {
 impl BotProfile {
     pub const fn new(level: u32, name_index: u64) -> Self {
         Self {
-            name: bot_name(name_index),
+            name: bot_name(name_index as usize),
             skin: skin_for_level(level),
             face: BOT_FACE,
             hat: BOT_HAT,

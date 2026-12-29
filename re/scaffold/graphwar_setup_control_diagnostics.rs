@@ -11,7 +11,7 @@ use crate::graphwar_campaign_control::GraphwarCampaignControl;
 use crate::graphwar_color_manager::GraphwarColor;
 use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
-use crate::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS;
+use crate::_scaffold::re_meta::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS;
 use crate::graphwar_setup_control as setup;
 
 /// The 11 optional controls looked up after the root node.

@@ -26,6 +26,7 @@ from player_machine import BotLaunch, DI, DX, SI, SP
 from replay_corpus_pair import select
 from replay_reader_oracle import Reader, SNAPSHOT, require_snapshot
 from replay_seek_tail import Run
+import replay_profile_chain as chain
 
 PLAYER = {"PlayerInfo": {"player_id": 7, "connection_id": 5}}
 SKIN = {"SkinGraphicsInfo": {"entity_id": 7, "graphics_str": "bot_3"}}
@@ -70,29 +71,46 @@ def recorder(reader, tags):
     return accepted
 
 
-def inventory(tags, accepted):
+def inventory(reader, tags, accepted):
     with redirect_stderr(StringIO()):
         require_snapshot(SNAPSHOT)
     files, rows = Counter(), Counter()
-    styles = {f"bot_{i}" for i in range(6)}
+    pool = {
+        reader.rd(reader.rq(p), reader.rq(p + 8)).decode()
+        for p in range(0x959CD8, 0x959D78, 16)
+    }
+    check(len(pool) == 10, "Linux name table")
+    totals = Counter()
+    tested = False
     for ref, blob in select(True):
-        messages = [json.loads(line)["event"] for line in gzip.decompress(blob).splitlines()]
-        check(len(messages) == ref["count"], "replay length")
-        kinds = [tags[next(iter(msg))] for msg in messages]
+        events = []
+        for line in gzip.decompress(blob).splitlines():
+            (item,) = json.loads(line)["event"].items()
+            events.append(item)
+        check(len(events) == ref["count"], "replay length")
+        kinds = [tags[kind] for kind, _ in events]
         rows.update(kinds)
         files.update(set(kinds))
         files["all"] += 1
-        files["empty"] += int(not messages)
-        skin = [
-            s for e in messages if (s := e.get("SkinGraphicsInfo")) and s["graphics_str"] in styles
-        ]
-        files["styles"] += int(bool(skin))
-        files["style_rows"] += len(skin)
+        files["empty"] += int(not events)
+        skins = sum(
+            kind == "SkinGraphicsInfo" and data["graphics_str"] in chain.STYLES
+            for kind, data in events
+        )
+        files["styles"] += int(bool(skins))
+        files["style_rows"] += skins
+        result = chain.inspect(events, pool)
+        if not tested and result["FIPA", True]:
+            chain.controls(events, pool)
+            tested = True
+        totals.update(result)
     check(
         set(rows) == accepted and (files["all"], files["empty"], rows.total()) == (401, 2, 103183)
     )
     check((files[43], rows[43], rows[10], rows[9]) == (381, 1494, 0, 0))
     check((files["styles"], files["style_rows"]) == (185, 1453))
+    check(tested, "no complete profile match for controls")
+    chain.verify(totals)
     print(
         "401 files (2 empty), 103183 events; 381 with 1494 turns; 185 with 1453 bot-style skins; no BotAdded/NewBotRequest"
     )
@@ -220,7 +238,7 @@ def main():
     )
     tags, reader = names(), Reader()
     check((len(tags), tags["NewBotRequest"], tags["BotAdded"], tags["TurnInfo"]) == (74, 9, 10, 43))
-    inventory(tags, recorder(reader, tags))
+    inventory(reader, tags, recorder(reader, tags))
     for label, middle, bots, launch in CASES:
         rows = list(read_events(reader, [PLAYER, SKIN, *middle, TURN, END], tags))
         for role, paths in (

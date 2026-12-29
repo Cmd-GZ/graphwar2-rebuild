@@ -71,7 +71,7 @@ fn elite_count_is_population_over_five() {
     }
 }
 
-/// 名字是**随机**的 6 选 1，与 `level` 没有数据流（这篇对旧表的一处更正）。
+/// 名字从十项中随机选取，等级只影响皮肤和搜索参数。
 #[test]
 fn name_pool_is_ten_and_random() {
     assert_eq!(BOT_NAMES.len(), 10);
@@ -91,6 +91,10 @@ fn name_pool_is_ten_and_random() {
     // % 10 回绕
     assert_eq!(bot_name(10), BOT_NAMES[0]);
     assert_eq!(bot_name(19), BOT_NAMES[9]);
+    for word in [usize::MAX, 1usize << (usize::BITS - 1)] {
+        assert_eq!(bot_name(word), BOT_NAMES[word % 10]);
+        assert_eq!(BotProfile::new(101, word as u64).name, bot_name(word));
+    }
     // 旧文档表里的 6 个名字都在池里 ⇒ 那张表只是抽样，不是映射
     for name in ["ChatGPT", "Wolfram", "Alpha Zordon", "Multivac", "Deep Blue", "Deep Thought"] {
         assert!(BOT_NAMES.contains(&name), "{name} 在池里");

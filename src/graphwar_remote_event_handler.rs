@@ -170,12 +170,12 @@ impl GraphwarRemoteEventHandler {
                 let state = manager!(modules, GraphwarGameStateManager);
                 let player = state.borrow_mut().request_new_player(connection_id);
                 if let Some(player_id) = player {
-                    for _ in 0..INITIAL_PLAYER_SOLDIERS {
-                        state.borrow_mut().request_add_soldier(player_id);
-                    }
+                    state.borrow_mut().request_add_soldier(player_id);
+                    state.borrow_mut().request_add_soldier(player_id);
                 }
             }
             GraphwarEvent::NewBotRequest(e) => {
+                let queue = event_queue.as_ref();
                 if !Self::is_leader(modules, connection_id) {
                     return;
                 }
@@ -198,10 +198,9 @@ impl GraphwarRemoteEventHandler {
                 let state = manager!(modules, GraphwarGameStateManager);
                 let player = state.borrow_mut().request_new_player(connection_id);
                 if let Some(player_id) = player {
-                    for _ in 0..INITIAL_PLAYER_SOLDIERS {
-                        state.borrow_mut().request_add_soldier(player_id);
-                    }
-                    event_queue.borrow_mut().add_event(GraphwarEvent::BotAdded(
+                    state.borrow_mut().request_add_soldier(player_id);
+                    state.borrow_mut().request_add_soldier(player_id);
+                    queue.borrow_mut().add_event(GraphwarEvent::BotAdded(
                         ge::BotAddedEvent {
                             connection_id,
                             player_id,
@@ -701,9 +700,6 @@ pub const REASON_KICKED: &str = "You have been kicked.";
 
 /// Maximum room name length in Unicode scalar values for `GameNameRequest`.
 pub const GAME_NAME_MAX_CHARS: usize = 12;
-
-/// Number of initial soldiers spawned per new player or bot in `Setup` state.
-pub const INITIAL_PLAYER_SOLDIERS: usize = 2;
 
 /// Truncate a requested room name to at most [`GAME_NAME_MAX_CHARS`] Unicode scalar values.
 pub fn truncate_game_name(name: &str) -> String {
