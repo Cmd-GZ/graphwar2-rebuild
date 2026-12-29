@@ -18323,3 +18323,47 @@ common=(--snapshot "$R" --bins "$B" --variants "$OUT/variants.jsonl"
 "$P" -B re/tools/replay_joint_schedule.py --check "${common[@]}" --joined "$J" \
   --schedules "$OUT/room.jsonl" "${L[@]}"
 ```
+
+## 752. 选关和建房的五处后端借用
+
+〔观测〕[两个按钮](../tools/level_button_loans.py)均从原件按钮入口执行，后端方法在入口处由替身返回。对照方法的顺序、接收者、借用字的占用和释放，以及失败分支带到借用报错入口的 `src/graphwar_root_node.rs` 行列。14 个切片每个都能区分五个位置。每处分别构造已有共享借用和已有独占借用，140 次均到达预期报错入口即止，不推断后续展开。交换两个分支的定位槽，70 个反例均被拒绝。
+
+| 原件 | 切片 | 选关的三处行号，列 34 | 建房的两处行号，列 30 |
+|---|---|---|---|
+| 2.0.50 | Linux、Windows | 159、160、162 | 336、337 |
+| 2.0.53、2.0.54 | 两版 macOS 各双架构，另有 2.0.54 Linux | 190、191、193 | 367、368 |
+| 2.0.57 | macOS 双架构 | 214、215、217 | 391、392 |
+| 2.0.60 | Linux、Windows、Android、macOS 双架构 | 225、226、228 | 402、403 |
+
+〔观测〕以 2.0.60 Linux 为例。按钮入口 `0x3b0830`。选关在 `0x3b2b31 / 0x3b2b66 / 0x3b2b8e` 读取后端引用，第三次独占成功后才在 `0x3b2bac / 0x3b2bb3` 读关卡键。建房另在 `0x3b35e7 / 0x3b361c` 读取。稳定引用下，三步选关始终使用同一个后端，每步调用结束即归还。两条路径的借用失败地点也不重合。
+
+〔推断〕这支持选关分支自己取得三次独占。复原端玩家构建在 `on_start_level` 取到选关值后依次开服、连本地客户端、设置关卡。三个独占各自终止。建房入口保持原样。测试与诊断构建保留事件记录、种子、进程回调和连接检查。原件可能有能传播调用位置的辅助函数，不能由行列反推唯一写法。
+
+〔观测〕[复原端对照](../tools/level_player_loans.py)以 Linux 1.99.1 普通、录像和 1.96.0 普通的 legacy、v0 四库分别实跑两个按钮。按借用检查指令静态追到错误位置，未在玩家库展开异常。对照 `228d394e` 的四份玩家库，旧版选关的头两处与建房共用 `1298:40`、`1310:22`，第三处为 `1329:22`。本批选关三处是 `1572:26`、`1573:26`、`1575:26`。五处现已分开。建房仍是旧两处，和原件相邻两行的关系不一致。
+
+〔观测〕[强制替换](../tools/level_key_sites.py)在前两次调用返回前分别把后端指向 B、C，保持关卡键不变。2.0.60 五个原件的选关接收者均为 A、B、C。旧版两个 1.99.1 构建为 A、B、B，两个 1.96.0 构建为 A、A、A。本批四库都只读一次引用，用 A、A、A。五个借用位置分开未解决这项差异，在 1.99.1 上第二次也不再取 B。另将关卡键变化和空选关分开核对。旧式符号名与枚举空值按实际库解析。`root_command_scope.py` 的完整日志与按钮组合只验三个 v0 库，legacy 库以两个选关专用检查为准。
+
+〔观测〕沿用 §692 的虚拟线程、端口应答和已就绪玩家。Linux 与 Android 各有一次成功、一次无端口、同一根重试成功，共六帧。对每种实验单独重放六帧。
+
+- [同一实例](../tools/level_same_cell.py)在三次读引用前、三次调用前与最后一次归还后分别进入七个独占包装。294 次均拒绝第二份根独占。另 42 次日志入口只跟到线程局部存储。核对原实例、根、后端和外层独占字，24 个反例均被拒绝。
+- [附加命令](../tools/level_nested_queue.py)在第一次调用前和第二次读取前用普通按钮闭包分别发送 `toggle_mute`、`start_level`。同一帧第一次按钮处理返回后才依次投递到其余两个按钮入口，跳过两个附加命令的正文。四帧成功各有事件 30、22 和一次 `level_1`。两帧无端口仍调用设置关卡，未出现上述事件和关卡命令。36 个反例均被拒绝。
+
+〔未知〕真实引擎中能否在三步之间合法替换后端引用。两种模拟未展示这样的路径。C-33 保留，不在生产代码强制重读。
+
+```bash
+# P 指向有 Unicorn、Capstone 的 Python。普通和录像库用 1.99.1，另外两库见 §741。
+for t in level_button_loans level_same_cell level_nested_queue level_key_sites
+do
+  "$P" -B "re/tools/$t.py" --check --negative
+done
+for t in level_player_loans level_key_sites
+do
+  for lib in "$PLAYER" "$LEGACY" "$V0"
+  do
+    "$P" -B "re/tools/$t.py" --check --negative --player "$lib"
+  done
+  "$P" -B "re/tools/$t.py" --check --negative --video "$VIDEO"
+done
+# 用本批 level_player_loans.py 检查旧库时另加 --shared。
+"$P" -B re/tools/root_command_scope.py --check --player "$PLAYER" --player "$VIDEO" --player "$V0"
+```

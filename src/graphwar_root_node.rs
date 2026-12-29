@@ -1317,6 +1317,7 @@ impl GraphwarRootNode {
         }
     }
 
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     fn start_selected_level(&self) {
         if self.selected_level.is_none() {
             return;
@@ -1328,7 +1329,6 @@ impl GraphwarRootNode {
         self.start_local_client();
         self.backend.borrow_mut().setup_level(
             self.selected_level.as_deref().unwrap(),
-            #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
             |core| {
                 #[cfg(feature = "player-build")]
                 core.process();
@@ -1567,6 +1567,14 @@ impl CommandBusHost for GraphwarRootNode {
     }
 
     fn on_start_level(&mut self) {
+        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
+        if let Some(level) = &self.selected_level {
+            self.backend.borrow_mut().start_server(self.requested_server_port);
+            self.backend.borrow_mut().start_client_to_local_server();
+
+            self.backend.borrow_mut().setup_level(level);
+        }
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         self.start_selected_level();
     }
 

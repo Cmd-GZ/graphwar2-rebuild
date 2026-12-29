@@ -11,7 +11,7 @@ from pathlib import Path
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 
-from player_machine import CX, DI, DX, IP, R8, R9, SI
+from player_machine import CX, DI, DX, IP, R8, R9, SI, rustc_196
 from screenshot_lifetime import MASK, Probe, equal, words
 
 
@@ -280,7 +280,8 @@ def inline_level_hooks(p, be, trace_entry, key_output, split):
         client = m.pick("::GraphwarRootNode>::start_local_client")
         seq = m.rd(client, 64)
         # begin exclusive borrow, test server, jump to release on None
-        sig = bytes.fromhex("48 c7 47 10 ff ff ff ff 83 7f 78 fe 0f 84")
+        marker = "04" if rustc_196(m.binary_file) else "fe"
+        sig = bytes.fromhex(f"48 c7 47 10 ff ff ff ff 83 7f 78 {marker} 0f 84")
         equal(seq.count(sig), 1, "inline local server test")
         at = seq.index(sig) + 8
         release = client + at + 10 + struct.unpack_from("<i", seq, at + 6)[0]
@@ -416,11 +417,12 @@ def selection(p, previous, split=False):
     m.wr(p.hi + 0x1F8, struct.pack("<HH", 1, 35245))
     m.wr(cmd, b"start_level")
     take, release = ("borrow", MASK), ("borrow", 0)
+    old_abi = p.original or rustc_196(m.binary_file)
     for flip in ("absent", "stable", "server", "connect"):
         trace = []
-        m.wr(field, words(2**63 if p.original else MASK, 0, 0) if flip == "absent" else strings[old])
+        m.wr(field, words(2**63 if old_abi else MASK, 0, 0) if flip == "absent" else strings[old])
         m.wr(be, words(3, 1, 0))
-        m.wr(be + 0x78, words(4 if p.original else MASK - 1))
+        m.wr(be + 0x78, words(4 if old_abi else MASK - 1))
         m.invoke(p.button, p.root, cmd, 11)
         expected = [("key", 0)]
         if flip != "absent":

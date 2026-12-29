@@ -242,6 +242,23 @@ def linux_machine(path, reference):
     return Linux(path, reference=reference)
 
 
+def method(m, owner, name, *, optional=False):
+    """Match legacy or v0 inherent methods. Reject colliding entry points."""
+    module = {
+        "GraphwarBackend": "graphwar_backend",
+        "GraphwarRootNode": "graphwar_root_node",
+        "GraphwarGameServer": "graphwar_game_server",
+        "GraphwarGameClient": "graphwar_game_client",
+    }[owner]
+    ty = f"gw2_rebuild::{module}::{owner}"
+    forms = {f"{ty}::{name}", f"<{ty}>::{name}"}
+    matches = {addr for addr, n in m.symbols if n in forms}
+    if optional and not matches:
+        return None
+    eq(len(matches), 1)
+    return matches.pop()
+
+
 class LinuxProbe(Probe):
     """Trace Linux with the same trials, retaining codegen differences."""
 
@@ -253,6 +270,7 @@ class LinuxProbe(Probe):
         self.original = variant == "original"
         self.inline = variant.startswith("inline/")
         from player_machine import rustc_196
+
         self.old_abi = self.original or rustc_196(m.binary_file)
         self.none = HIGH if self.old_abi else MASK
         self.no_server = 4 if self.old_abi else MASK - 1
@@ -261,9 +279,12 @@ class LinuxProbe(Probe):
         self.guard = None
         # Video changes the root layout. It does not determine which client
         # boundary survives optimization. Every expected borrow is checked below.
-        self.client_inlined = self.inline and not any(
-            name.endswith("::GraphwarBackend>::start_client_to_local_server")
-            for _, name in m.symbols
+        self.client_inlined = (
+            self.inline
+            and method(
+                m, "GraphwarBackend", "start_client_to_local_server", optional=True
+            )
+            is None
         )
         if not self.original:
             self.owners = (0, 1, 1) if self.client_inlined else (0, 0, 0)
@@ -278,23 +299,23 @@ class LinuxProbe(Probe):
                 eq(m.rq(slot), pc)
                 self.hook(pc, i)
             return
-        self.button = m.pick("::GraphwarRootNode>::process_button_pressed")
+        self.button = method(m, "GraphwarRootNode", "process_button_pressed")
         self.handler = m.pick("::CommandBusHost>::on_start_level")
         m.uc.hook_add(
             UC_HOOK_CODE, self.handler_entry, begin=self.handler, end=self.handler
         )
         if not self.inline:
-            for i, method in enumerate(ACTIONS):
-                self.hook(m.pick("::GraphwarBackend>::" + method), i)
+            for i, name in enumerate(ACTIONS):
+                self.hook(method(m, "GraphwarBackend", name), i)
             return
-        self.hook(m.pick("::GraphwarGameServer>::new"), 0)
-        self.hook(m.pick("::GraphwarGameServer>::start"), "start")
+        self.hook(method(m, "GraphwarGameServer", "new"), 0)
+        self.hook(method(m, "GraphwarGameServer", "start"), "start")
         if self.client_inlined:
             self.inline_client()
         else:
-            self.hook(m.pick("::GraphwarBackend>::start_client_to_local_server"), 1)
-        self.hook(m.pick("::GraphwarGameClient>::wait_for_players"), "wait")
-        self.hook(m.pick("::GraphwarGameServer>::setup_level"), 2)
+            self.hook(method(m, "GraphwarBackend", "start_client_to_local_server"), 1)
+        self.hook(method(m, "GraphwarGameClient", "wait_for_players"), "wait")
+        self.hook(method(m, "GraphwarGameServer", "setup_level"), 2)
 
     def handler_entry(self, u, *_):
         eq(u.reg_read(x86.UC_X86_REG_RDI), self.root)
@@ -325,9 +346,11 @@ class LinuxProbe(Probe):
         # Emulate the inlined client body only, from its first server test
         # through to the shared borrow release. Check the adjacent port call.
         m = self.m
-        start = m.pick("::GraphwarRootNode>::start_local_client")
+        start = method(m, "GraphwarRootNode", "start_local_client")
         body = m.rd(start, 64)
-        test = bytes.fromhex("83 7f 78 04 0f 84" if self.old_abi else "83 7f 78 fe 0f 84")
+        test = bytes.fromhex(
+            "83 7f 78 04 0f 84" if self.old_abi else "83 7f 78 fe 0f 84"
+        )
         eq(body.count(test), 1)
         pc = start + body.index(test)
         eq(m.rd(pc - 8, 8), bytes.fromhex("48 c7 47 10 ff ff ff ff"))
@@ -335,7 +358,7 @@ class LinuxProbe(Probe):
         eq(m.rd(release, 4), bytes.fromhex("48 ff 43 10"))
         eq(m.rd(pc + 10, 6), bytes.fromhex("48 8d 7b 78 ff 15"))
         slot = pc + 20 + int.from_bytes(m.rd(pc + 16, 4), "little", signed=True)
-        eq(m.rq(slot), m.pick("::GraphwarGameServer>::get_server_port"))
+        eq(m.rq(slot), method(m, "GraphwarGameServer", "get_server_port"))
 
         def connect(u, addr, *_):
             eq(self.calls.setdefault("client-test", addr), addr)
@@ -473,7 +496,9 @@ def linux_checks(cfg):
     for kind, libraries in (("player", cfg.player), ("video", cfg.video)):
         for path in libraries:
             m = linux_machine(path, False)
-            direct = any(n.endswith("::GraphwarBackend>::setup_level") for _, n in m.symbols)
+            direct = (
+                method(m, "GraphwarBackend", "setup_level", optional=True) is not None
+            )
             label = kind if direct else "inline/" + kind
             p = LinuxProbe(label, m)
             p.run(cfg.negative)
