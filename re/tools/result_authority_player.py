@@ -263,6 +263,7 @@ def port_payload_register(m, send):
 
 
 class BuiltRoom(Guest):
+    first_subscription = 1
     is_server = True
     waiting = Room.waiting
 
@@ -272,6 +273,9 @@ class BuiltRoom(Guest):
         self.io()
         self.delivered = []
         self.ident = self.pick("::GraphwarIdMaker>::get_unique_id::CURRENT_ID")
+        if self.first_subscription != 1:
+            check(self.u32(self.ident) == 1)
+            self.wr(self.ident, words(self.first_subscription))
         self.qadd = self.pick("::GraphwarEventQueue>::add_event")
         self.pump = self.pick("::GraphwarEventHandler>::process_events")
         self.encode = self.pick("::GraphwarEvent>::serialize")
@@ -320,7 +324,7 @@ class BuiltRoom(Guest):
         self.handler = self.server + 32
         self.queue = self.rq(self.handler)
         self.modules = self.server + 88
-        check(self.rq(self.queue) == 21 and self.u32(self.ident) == 89)
+        check(self.rq(self.queue) == 21 and self.u32(self.ident) == self.first_subscription + 88)
         check(self.rq(self.rq(self.modules) + 48) == 20)
         check(struct.unpack("<3Q", self.rd(self.rq(self.modules), 24)) == (10, 17, 0))
         self.managers = {

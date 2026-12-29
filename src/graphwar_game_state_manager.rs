@@ -170,32 +170,31 @@ pub type TickTrigger = Box<dyn FnMut(&mut GraphwarGameStateManager)>;
 
 
 /// Authoritative or mirrored room and match state manager.
-#[repr(C)]
 pub struct GraphwarGameStateManager {
+    pub(crate) self_weak: Weak<RefCell<Self>>,
     /// Current room display name.
     pub game_name: String,
+    pub(crate) event_queue: Rc<RefCell<GraphwarEventQueue>>,
+    container: Weak<RefCell<GraphwarModuleContainer>>,
     /// Admitted connection IDs tracked for synchronization and `-skip` voting.
     pub players: Vec<u32>,
     /// Calculated shot outcomes buffered between `fire_functions` and `execute_results`.
     pub shot_results: Vec<ShotResult>,
+    pub pending_tick_triggers: HashMap<u32, Vec<TickTrigger>>,
     /// Active-turn soldier IDs that have not yet fired or finished point synchronization.
     pub pending_fire: Vec<u32>,
     /// Connection IDs still expected to confirm `FunctionsCalculated` during `SynchronizingResults`.
     pub sync_waiting: Vec<u32>,
+    /// Optional reason string recorded when a connection is terminated.
+    pub disconnection_reason: Option<String>,
     /// Entity IDs that have submitted `-skip` votes in the current match.
     pub skip_votes: Vec<u32>,
     /// Entity IDs queued for removal whose `EntityRemoved` event has not yet been processed.
     pub removed_entities: Vec<u32>,
-    /// Optional reason string recorded when a connection is terminated.
-    pub disconnection_reason: Option<String>,
     /// Target tick after which the server automatically transitions from `EndingGame` back to `Setup`.
     pub return_to_setup_tick: Option<u32>,
     /// Optional maximum turn limit for campaign or timed matches.
     pub turn_limit: Option<u32>,
-    pub(crate) self_weak: Weak<RefCell<Self>>,
-    pub(crate) event_queue: Rc<RefCell<GraphwarEventQueue>>,
-    container: Weak<RefCell<GraphwarModuleContainer>>,
-    pub pending_tick_triggers: HashMap<u32, Vec<TickTrigger>>,
     pub turn_count: u32,
     /// `true` on the authoritative server instance, `false` on client instances.
     pub is_server: bool,

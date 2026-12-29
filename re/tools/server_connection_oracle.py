@@ -39,9 +39,13 @@ def address(data):
 
 
 class Server(LinuxOracle):
+    first_subscription = 1
+
     def __init__(self, *, seed=77, single=False):
         super().__init__()
         self.init_event_bus((seed, 45678))
+        if self.first_subscription != 1:
+            self.wr(LINUX, words(self.first_subscription))
         self.timer = START
         self.hook(self.rq(0x9ba8f8), Client.now.__get__(self))
         tls = self.alloc(32)
@@ -98,7 +102,7 @@ class Server(LinuxOracle):
     def check_server(self):
         _require(self.rq(self.queue) == 21 and self.rq(self.modules) == 10)
         _require(self.rq(self.modules + 16) == 0 and self.rq(self.server + 88) == self.modules)
-        _require(len(self.registry) == 20 and len(self.subscriptions) == 88 and self.u32(LINUX) == 89)
+        _require(len(self.registry) == 20 and len(self.subscriptions) == 88 and self.u32(LINUX) == self.first_subscription + 88)
         self.managers = [None] + [rc + ALLOCATION for _, _, _, rc in self.registry]
         self.tick, self.ban, self.base = self.managers[1:4]
         self.gsm = self.managers[7]
@@ -142,7 +146,7 @@ class Server(LinuxOracle):
         groups = [[] for _ in range(21)]
         for i, (seq, tag, obj, vt) in enumerate(slots):
             index, name, expected = self.subscriptions[i]
-            _require(seq == i + 1 and vt == expected)
+            _require(seq == i + self.first_subscription and vt == expected)
             if index == 20:
                 _require([self.rq(obj + j) for j in (0, 8, 16)] == [
                     self.rq(self.server + j) for j in (88, 104, 96)])

@@ -58,13 +58,24 @@ def legacy_profile(m):
     # Some builds inline finish_write into save.
     write = "::PlayerConfigFile>::finish_write"
     output = graph.called(save, write) if graph.matching(write) else save
-    op = typed(graph.called(load, "::FileAccess::open"), "str")
-    check(graph.called(save, "::FileAccess::open") == op, "legacy open instance")
+
+    bridges = []
+
+    def open_site(owner, suffix):
+        # Some builds keep the config file adapter out of line.
+        if graph.hits(owner, suffix):
+            check(not graph.hits(owner, "::FileAccess::open"), "ambiguous config open")
+            owner = graph.called(owner, suffix)
+            bridges.append(owner)
+        return graph.called(owner, "::FileAccess::open")
+
+    op = typed(open_site(load, "::PlayerConfigReadFile>::open_read"), "str")
+    check(open_site(save, "::PlayerConfigFile>::open_write") == op, "legacy open instance")
 
     # One erased check_rtti name covers many Godot classes. Follow only
     # those reached by this config and verify the actual class_id callees.
     rtti = graph.matching("::RawGd<T>::check_rtti")
-    reached = {pc: set(graph.targets(pc)) & rtti for pc in (load, save, read, close, output)}
+    reached = {pc: set(graph.targets(pc)) & rtti for pc in (load, save, read, close, output, *bridges)}
     classes = {}
     for pc in set.union(*reached.values()):
         owner = graph.class_id(pc)
@@ -75,6 +86,7 @@ def legacy_profile(m):
     check(reached[read] == {file} and reached[close] == {file, ref}
           and reached[load] == {os, ref} and reached[output] == {file, ref}
           and (output == save or reached[save] == {ref}), "legacy config RTTI owners")
+    check(all(reached[pc] == {ref} for pc in bridges), "legacy open RTTI owner")
     return dict(
         new=new, load=load, save=save, rtti=classes, open=op,
         store=typed(graph.called(output, "::FileAccess::store_string"), "alloc::string::String"),

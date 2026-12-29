@@ -119,19 +119,35 @@ pub struct ConnectionInfo<S = TcpStream> {
 }
 
 /// Server module managing active client connections, inbound/outbound event streams, and timeouts.
-#[repr(C)]
 pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
     pub weak_self: Weak<RefCell<Self>>,
+    pub listener: L,
     /// Active client streams keyed by connection ID.
     pub connections: HashMap<u32, ConnectionInfo<L::Stream>>,
     /// Tick timestamp of the most recently received complete frame per connection ID.
     pub last_received: HashMap<u32, u32>,
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
     pub modules: Weak<RefCell<GraphwarModuleContainer>>,
-    pub listener: L,
     pub local_port: u16,
     pub check_single_connection: bool,
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    type Handler = GraphwarServerConnectionHandler<TcpListener>;
+
+    let extra = if cfg!(windows) { 8 } else { 0 };
+    assert!(size_of::<Handler>() == 128 + extra);
+    assert!(offset_of!(Handler, weak_self) == 0);
+    assert!(offset_of!(Handler, listener) == if cfg!(windows) { 8 } else { 120 });
+    assert!(offset_of!(Handler, connections) == 8 + extra);
+    assert!(offset_of!(Handler, last_received) == 56 + extra);
+    assert!(offset_of!(Handler, event_queue) == 104 + extra);
+    assert!(offset_of!(Handler, modules) == 112 + extra);
+    assert!(offset_of!(Handler, local_port) == if cfg!(windows) { 128 } else { 124 });
+    assert!(offset_of!(Handler, check_single_connection) == if cfg!(windows) { 130 } else { 126 });
+};
 
 impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     /// Bind the listener, record its port and subscribe to server events.

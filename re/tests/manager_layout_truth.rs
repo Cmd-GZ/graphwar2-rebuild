@@ -309,23 +309,23 @@ fn server_and_recorder_container_managers_match_original_layout() {
     assert_eq!(size_of::<GraphwarBanList>(), ban.size.unwrap());
     assert_eq!(size_of::<RefCell<GraphwarBanList>>(), ban.size.unwrap() + 8);
 
-    // Server slot #03: GraphwarServerConnectionHandler<TcpListener> (128 B / RefCell 136 B)
+    // Slot #03 uses an eight-byte SOCKET on Windows. The fixture is from Linux.
+    type Server = GraphwarServerConnectionHandler<TcpListener>;
     let srv_conn = find_server("GraphwarServerConnectionHandler");
-    assert_eq!(
-        size_of::<GraphwarServerConnectionHandler<TcpListener>>(),
-        srv_conn.size.unwrap()
-    );
-    assert_eq!(
-        size_of::<RefCell<GraphwarServerConnectionHandler<TcpListener>>>(),
-        srv_conn.size.unwrap() + 8
-    );
+    let (size, offsets) = if cfg!(windows) {
+        (136, [Some(0), Some(112), Some(120)])
+    } else {
+        (srv_conn.size.unwrap(), srv_conn.offsets.unwrap())
+    };
+    assert_eq!(size_of::<Server>(), size);
+    assert_eq!(size_of::<RefCell<Server>>(), size + 8);
     assert_eq!(
         [
-            Some(offset_of!(GraphwarServerConnectionHandler<TcpListener>, weak_self)),
-            Some(offset_of!(GraphwarServerConnectionHandler<TcpListener>, event_queue)),
-            Some(offset_of!(GraphwarServerConnectionHandler<TcpListener>, modules)),
+            Some(offset_of!(Server, weak_self)),
+            Some(offset_of!(Server, event_queue)),
+            Some(offset_of!(Server, modules)),
         ],
-        srv_conn.offsets.unwrap()
+        offsets
     );
 
     // Optional live match recorder registered by `GraphwarGameClient::start_game_recorder`:
