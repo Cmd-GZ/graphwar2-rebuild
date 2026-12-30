@@ -13,6 +13,7 @@ import struct
 from unicorn import Uc, UC_ARCH_ARM64, UC_ARCH_X86, UC_MODE_ARM, UC_MODE_64, UC_HOOK_CODE
 from unicorn import arm64_const as arm, x86_const as x86
 
+from bit_exact_attrib import require_snapshot
 from macos_history import TARGET, load
 from macos_symbols import images
 from replay_player_oracle import OUT, Reader, SNAPSHOT, projected_events, tables
@@ -38,24 +39,30 @@ HEAP, STACK, RETURN = 0x1040000, 0x1080000, 0x1081000
 
 
 class Replay:
-    def __init__(self, version, image):
-        self.version, self.arch = version, image.arch
-        self.arm = image.arch == "arm64"
+    @classmethod
+    def for_image(cls, version, image):
+        backend = version in ("2.0.57", TARGET)
+        arm64 = image.arch == "arm64"
+        growth = GROW[version][arm64]
+        assert growth in image.starts
+        return cls(version, image.arch, image.data, image.one(PLAYER + "new"),
+                   image.one((BACKEND if backend else PLAYER) + "get_next_clip_checkpoint"),
+                   backend, growth, MEMCPY[version][arm64])
+
+    def __init__(self, version, arch, data, new, query, backend, growth, copy):
+        self.version, self.arch = version, arch
+        self.arm = arch == "arm64"
         self.uc = Uc(UC_ARCH_ARM64, UC_MODE_ARM) if self.arm else Uc(UC_ARCH_X86, UC_MODE_64)
-        self.uc.mem_map(0, (len(image.data) + 4095) & ~4095)
-        self.uc.mem_write(0, image.data)
+        self.uc.mem_map(0, (len(data) + 4095) & ~4095)
+        self.uc.mem_write(0, data)
         self.uc.mem_map(STATE, 0x90000)
         self.pc = arm.UC_ARM64_REG_PC if self.arm else x86.UC_X86_REG_RIP
-        self.new = image.one(PLAYER + "new")
-        self.backend = version in ("2.0.57", TARGET)
-        self.query = image.one((BACKEND if self.backend else PLAYER) + "get_next_clip_checkpoint")
-        growth = GROW[version][self.arm]
-        assert growth in image.starts
+        self.new, self.backend, self.query = new, backend, query
         self.uc.hook_add(UC_HOOK_CODE, self.grow, begin=growth, end=growth)
-        copy = MEMCPY[version][self.arm]
         self.uc.hook_add(UC_HOOK_CODE, self.copy, begin=copy, end=copy)
         if self.backend:
             self.uc.mem_write(STATE, struct.pack("<Q", 2))
+            self.uc.mem_write(STATE + 72, struct.pack("<QQ", 0xDEAD0000000, 1))
             assert self.lookup(0) is None
 
     def rd(self, p, n):
@@ -133,20 +140,31 @@ class Replay:
             assert self.lookup(key) == value, (where, key, value)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--history", action="store_true", help="also verify the three historical builds")
-    args = parser.parse_args()
-    versions = load()[0] if args.history else {TARGET: images()}
+def samples():
+    if not __debug__:
+        raise RuntimeError("verification requires Python assertions")
+    require_snapshot(SNAPSHOT)
     cases = [json.loads(s) for s in OUT.read_text().splitlines() if '"lookups"' in s]
-    assert len(cases) == 401
-    instances = [Replay(v, image) for v, machs in versions.items() for image in machs.values()]
+    if (len(cases) != 401 or {case["replay"] for case in cases}
+            != {p.name for p in SNAPSHOT.iterdir() if p.name.isdigit()}):
+        raise ValueError("replay cases do not cover the snapshot")
     reader = Reader()
     for case in cases:
         path = SNAPSHOT / case["replay"]
         vec, n = reader.load(path.name, path.read_bytes())
         assert n == case["count"]
-        data = projected_events(reader, vec, n)
+        yield projected_events(reader, vec, n), case
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--history", action="store_true", help="also verify the three historical builds")
+    args = parser.parse_args()
+    versions = load()[0] if args.history else {TARGET: images()}
+    instances = [Replay.for_image(v, image) for v, machs in versions.items() for image in machs.values()]
+    cases = []
+    for data, case in samples():
+        cases.append(case)
         for replay in instances:
             replay.check(data, case)
     lengths = [sum(len(row[k]) for row in cases) for k in ("checkpoints", "clips", "lookups")]

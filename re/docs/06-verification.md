@@ -1607,6 +1607,8 @@ bash client/tools/media_capture_check.sh
 
 ### 59.3. 四版 macOS 对照
 
+另见 §904 的十份 macOS 和十份 Windows 发行库，含 2.0.56 两种 Mac 架构的独立执行。
+
 〔逐位〕重跑 §31 的 Linux / Android 对照。另用 [macOS 四版](19-android.md#71-版本差异) 的原版代码分别建表，用与 Android 一致的 80 字节记录投影，只保留所读字段。代替向量扩容与 libc 内存复制，保留原排序、去重和查询。每个切片在冻结的 401 份回放、103,183 条输入上均与 [replay_player_truth.jsonl](../fixtures/replay_player_truth.jsonl) 的 2,754 个普通检查点、1,591 个剪辑点和 5,568 次查询一致。
 
 | macOS | `GraphwarReplayPlayer::new` x86_64 / arm64 | `get_next_clip_checkpoint` x86_64 / arm64 | 查询归属 |
@@ -22718,4 +22720,40 @@ git show 3f3df560:fixtures/function_coverage.tsv > "$D/registered.tsv"
 "$P" -B re/tools/f3_unjudgeable.py -q control
 "$P" -B re/tools/f3_na_accept.py control --registered-coverage "$D/registered.tsv"
 "$P" -B re/tools/f3_na_accept.py control
+```
+
+## 904. 各版怎样查询下一个剪辑检查点
+
+〔逐位，限表项与查询返回值〕在 §59.3 之外，按[桌面清单](../fixtures/desktop_history.tsv)分别执行 10 份 Windows x64 DLL 和 10 份 macOS 库。Mac 2.0.45 的 Rust 库只有 x86_64，其他九份各有两种架构。共 29 个构造器和 39 个查询入口。[地址表](../fixtures/replay_checkpoint_history.tsv)按构建和架构记录原始 VA。Windows 用映像首选基址，Mac 用 Mach-O 地址。
+
+每个构造器都处理同一套冻结的 401 份回放。Linux 原版读出 103,183 条事件，按 §59.3 的 80 字节投影传入各版。保留分支、排序、去重与查询，代替 `Vec<u32>` 扩容和 `memcpy`。每版都与[冻结表](../fixtures/replay_player_truth.jsonl)的 2,754 个普通检查点、1,591 个剪辑点完全一致。每个入口另核 5,568 次查询，含有无返回值和有值时的 tick。后端在播放器缺席时也返回空，此时特意令向量指针不可读。〔未知〕旧版直接读取当前格式的完整回放会怎样。这里未运行旧版客户端或视频编码器。
+
+### 904.1. 按钮调用哪一层
+
+〔观测〕按完整模块、类型及方法名定位，在 `GraphwarRootNode::process_button_pressed` 内直接核对调用目标。两次 2.0.53 发布分开计。
+
+| 样本 | 构造器 | 查询入口 | 按钮直调 |
+|---|---:|---:|---|
+| Windows 全部 | 10 | 20 | 后端，播放器另有同名方法 |
+| macOS 2.0.45、47、48、50 | 7 | 7 | 后端 |
+| macOS 2.0.53 两份、54、56 | 8 | 8 | 播放器 |
+| macOS 2.0.57、60 | 4 | 4 | 后端 |
+
+〔逐位〕Windows 2.0.56、57、60 的播放器查询各 115 字节，三份相同。后端也各 115 字节，三份相同。按钮均由入口加 `0x13af` 调后端。2.0.60 从 `0x1801d333f` 直达 `0x18012f190`，播放器入口为 `0x18018e8a0`。同一版两种函数体彼此不同。
+
+〔逐位〕macOS arm64 的 2.0.57、60 去掉后端开头 12 字节判空后，余下 148 字节与 2.0.56 播放器 `0x7e224` 的完整查询段相同。〔观测〕x86_64 去掉 8 字节判空和空操作，把内部跳转目标转换为指令序号，三版余下的 34 条指令及操作数一致。〔推断〕这些结果支持保留两个同名方法。仅凭构建间独立入口的增减，不能确定原始 Rust 委托或内联方式。
+
+### 904.2. 重复 tick 只能区分内部实现
+
+〔观测〕各入口另测 640 组有序无重复输入。取 `0、1、0x7fffffff、0x80000000、0xfffffffe、0xffffffff` 的 64 个子集，每组查边界及相邻的 10 个不同值。全部返回严格大于当前 tick 的首项，若无则空。
+
+再跳过构造器，直接填入长度至多 6、值域 `0..=2` 的有序重复表，查询 `0..=3`，每个入口 304 次。其中 58 次可以区分两种搜索。2.0.45 至 50 所取的 15 个入口在二分首次遇到相等时就取下一格。两次 2.0.53 至 60 所取的 24 个入口越过整段等值项。例如 `[0,0,0]` 查 0，早期返回 0，后期返回空。正常构造已消除重复，不能用这种人工输入认定玩家遇到了剪辑差异，也不能据此确定原版标准库版本。
+
+从仓库根复跑，需冻结回放、Linux 原件、上述两端的 20 个本地安装目录、LLVM `llvm-objdump` 和项目 Python 环境。第一条仍单独核对 §59.3 的原有四版。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/macos_replay_oracle.py --history
+"$P" -B re/tools/replay_checkpoint_history.py --check
+"$P" -B -m unittest discover -s re/tools -p test_replay_checkpoint_history.py
 ```
