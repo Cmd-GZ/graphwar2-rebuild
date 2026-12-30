@@ -22961,3 +22961,31 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/desktop_effect_history.py --check
 "$P" -B -m unittest discover -s re/tools -p test_desktop_effect_history.py
 ```
+
+## 912. 姓名和外观的编译选项与绑定方式
+
+〔观测〕承接 [§595](#595-姓名与外观的正常移交和借用失败清理) 和[桌面历史](#910-各桌面版从哪一次读取取得姓名和外观)。在两个新目录分别用 `bf9371d2` 的独立玩家源码和 rustc 1.96.0 构建 Linux x86_64 无录像版，符号格式为 v0。每轮检查 35 份库。每份库和两份原件各跑 55 个取值、清理和对照用例。沿用 §595 的替换时点，A 是原来的字符串分配，B 是取得强引用时换入的分配。表中每格按成功移交、借用冲突时释放的次序记录。
+
+| 样本 | 59 | 60、51、53、55 各项 |
+|---|---|---|
+| Linux、Android 原件 | AA | BA |
+| 24 份提前读完的候选 | AA | AA |
+| 11 份推迟读取的候选 | BA | BB |
+
+- 〔观测〕17 份保持源码不变。其中仅根包用 O2、全工程用 O2 的两份推迟读取。仅根包用 O2 再关 LTO 或限制为一个代码生成单元，都提前读完。全工程分别用 thin、fat LTO 也提前读完。
+- 〔观测〕另[生成九种写法](../tools/string_order_variants.py)，只改下行四个分支的匹配、局部变量、强引用或借用绑定。每种在 O3 提前读完，仅根包改 O2 后推迟读取。59 未改写，作为另一条路径的对照。
+- 〔观测〕提前读完的 24 份中，19 份符合原有的 `--early`。关 LTO、O2 加关 LTO、Os、O1 另在收尾时重读事件标签。Oz 也重读标签，且须沿额外的 `borrow_mut` 调用核对失败入口与清理。两类用 `--early-tag` 和 `--early-tag-call` 分开检查，保留旧判据。把常规库或仅根包 O2 库交给要求原件读序的 `--player` 均拒绝。
+- 〔逐位，限所比对象〕[构建脚本](../tools/string_order_build.sh)恢复源码后在原目录重编，常规库通过整文件 `cmp`。跨目录 35 对整库均不同。仅去掉行末库摘要后，两轮检查器的轨迹文本相同。
+
+〔未知〕未出现下行成功用 B、冲突释放 A 的组合。这里手动替换分配以区分读取时点，不能据此认定正常游戏会取错字符串，也不能还原原作者的局部变量或编译选项。C-39 仍开放，正式构建不变。
+
+在仓库根运行，两个目标目录必须尚不存在。
+
+```bash
+for D in /tmp/strings-one /tmp/strings-two; do
+    bash re/tools/string_order_build.sh "$D" || exit 1
+    (cd "$D" && sha256sum --quiet -c SHA256SUMS) || exit 1
+    sed -E 's/ [0-9a-f]{64}$//' "$D/trace.log" > "$D/comparison"
+done
+cmp /tmp/strings-{one,two}/comparison
+```

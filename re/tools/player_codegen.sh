@@ -44,9 +44,14 @@ mkdir -- "$2"
 out=$(cd "$2" && pwd -P)
 export CARGO_TARGET_DIR="$out/target" GIT_CEILING_DIRECTORIES="$out"
 lib=$CARGO_TARGET_DIR/${target[1]:-}/release/libgw2_rebuild.so
-mkdir "$out/source"
-git -C "$root" archive --format=tar "$revision" Cargo.toml Cargo.lock compat src \
-    re/Cargo.toml re/build.rs re/src | tar -xf - -C "$out/source"
+if [[ ${source_layout:-workspace} == player ]]; then
+    "$ref/venv/bin/python" -B "$root/re/tools/clean_player.py" --export "$out/source" --commit "$revision"
+    [[ ! -e "$out/source/re" ]]
+else
+    mkdir "$out/source"
+    git -C "$root" archive --format=tar "$revision" Cargo.toml Cargo.lock compat src \
+        re/Cargo.toml re/build.rs re/src | tar -xf - -C "$out/source"
+fi
 cd "$out/source"
 
 build_variant() {

@@ -9,6 +9,8 @@ its caller's LSDA pad with a synthetic exception. Stop at the call to
 _Unwind_Resume. No OS unwinder, networking, or guest process is involved.
 Use --early for the normal release role, --player for the target split,
 and --deferred or --before-lock for Linux or Android O2, respectively.
+Linux --early-tag requires a final discriminant read. --early-tag-call
+also requires an out-of-line mutable borrow on the unwind path.
 """
 
 import argparse
@@ -100,12 +102,51 @@ def resume_target(m, path, elf):
     return resume
 
 
-def ex_table(m, path, panic, entries):
+def nested_borrow(m, entry, panic):
+    """Verify the x86_64 borrow helper and the single pushed word on its busy path."""
+    code = disasm_x64(m.rd(entry, 28), entry)
+    assert [i.mnemonic for i in code] == [
+        "cmp",
+        "jne",
+        "or",
+        "lea",
+        "mov",
+        "ret",
+        "push",
+        "mov",
+        "call",
+    ]
+    assert code[0].op_str == "qword ptr [rdi], 0"
+    assert code[1].operands[0].imm == code[6].address
+    assert [i.op_str for i in code[2:5]] == [
+        "qword ptr [rdi], 0xffffffffffffffff",
+        "rax, [rdi + 8]",
+        "rdx, rdi",
+    ]
+    assert code[6].op_str == "rax" and code[7].op_str == "rdi, rsi"
+    dst = resolve_x64_call(code[8], m.relative_slots)
+    assert dst and dst[0] == panic
+    return code[8].address + code[8].size
+
+
+def linux_borrow_calls(m, path, panic, entries):
+    candidates = {
+        pc
+        for pc, name in m.names
+        if name.endswith("::GraphwarNameManager>>::borrow_mut")
+    }
+    sites, stops, targets = ex_table(m, path, candidates, entries)
+    returns = {pc: nested_borrow(m, pc, panic) for pc in set(targets.values())}
+    return sites, stops, {ret: returns[pc] for ret, pc in targets.items()}
+
+
+def ex_table(m, path, callees, entries):
     elf = Elf(m.binary_file)
     eh = elf.sec(".eh_frame")
     ex = parse_elf_eh_frame(elf.data, eh["offset"], eh["size"], eh["addr"])
     resume = resume_target(m, path, elf)
     sites = {}
+    targets = {}
     stops = set()
     for entry in entries:
         lo, hi, lsda = ex[entry]
@@ -119,13 +160,14 @@ def ex_table(m, path, panic, entries):
             dst = resolve_x64_call(i, m.relative_slots)
             if dst and dst[0] == resume:
                 stops.add(i.address)
-            if not dst or dst[0] != panic:
+            if not dst or dst[0] not in callees:
                 continue
             [(_, end, pad, action)] = [r for r in rows if r[0] <= i.address < r[1]]
             assert pad in branches and not action and i.address + i.size <= end
+            targets[i.address + i.size] = dst[0]
             sites[i.address + i.size] = (i.address, pad)
     assert sites and stops
-    return sites, stops
+    return sites, stops, targets
 
 
 def arm_ex_table(m, panic, entries):
@@ -232,7 +274,14 @@ class Compare:
 
             m._do_import = arm_import
         else:
-            self.sites, stops = ex_table(m, path, panic, [self.up, m.remote])
+            entries = [self.up, m.remote]
+            self.nested = {}
+            if role == "early-tag-call":
+                self.sites, stops, self.nested = linux_borrow_calls(
+                    m, path, panic, entries
+                )
+            else:
+                self.sites, stops, _ = ex_table(m, path, {panic}, entries)
             for pc in stops:
                 m.uc.hook_add(UC_HOOK_CODE, self.resume, begin=pc, end=pc)
             dealloc = m.one("__rustc::__rust_dealloc")
@@ -319,6 +368,12 @@ class Compare:
     def load(self, u, op, p, n, v, data):
         if not self.active:
             return
+        if (
+            p == self.event
+            and self.ops
+            and self.role in ("early-tag", "early-tag-call")
+        ):
+            assert n == 8
         for i in [0, 8, 16, 24, 32]:
             if p <= self.event + i < p + n:
                 self.record(u, i)
@@ -375,6 +430,10 @@ class Compare:
             u.reg_write(self.pc, self.landing[1])
             return
         sp = u.reg_read(SP)
+        if self.nested:
+            # Skip the panic return and saved word before the dispatcher's return.
+            assert self.m.rq(sp) == self.nested[self.m.rq(sp + 16)]
+            sp += 16
         ret = self.m.rq(sp)
         call, pad = self.sites[ret]
         self.landing = (call, pad)
@@ -543,7 +602,8 @@ class Compare:
         before = ops.index("player.take" if up else "own.take")
         fields = ops[1:before]
         assert ops[0] == 0
-        if up or role == "early":
+        reread = role in ("early-tag", "early-tag-call")
+        if up or role == "early" or reread:
             assert sorted(fields) == [8, 16, 24, 32], ("early", self.tag, ops)
         else:
             assert fields == ([32, 8, 16] if role == "split" else [32]), (
@@ -599,6 +659,9 @@ class Compare:
             if cap:
                 released.append((ptr, cap, 1, 1, 1))
                 expected.append("free.B" if changed else "free.A")
+        if reread and (not c or self.unwind):
+            expected.append(0)
+        if self.unwind:
             expected.append("resume")
         assert releases == released, ("deallocation", self.tag, releases, released)
         assert ops[before:] == expected, ("order", self.tag, ops[before:], expected)
@@ -627,6 +690,11 @@ class Compare:
             self.reject(ops=bad)
 
         omit(32)
+        if self.role in ("early-tag", "early-tag-call"):
+            bad = ops.copy()
+            idx = -2 if self.unwind else -1
+            assert bad.pop(idx) == 0
+            self.reject(ops=bad)
         if self.tag != 59:
             for role in ("early", "split", "before-lock" if self.arm else "deferred"):
                 if role != self.role:
@@ -684,7 +752,10 @@ class Compare:
             results[t] = success + failure
         assert self.cases == len(INDEX) * 11
         if negative:
-            assert self.rejections == (88 if self.arm else 87)
+            expected = 88 if self.arm else 87
+            if self.role in ("early-tag", "early-tag-call"):
+                expected += 18
+            assert self.rejections == expected, (self.rejections, expected)
         print(
             "checked",
             self.arch,
@@ -705,7 +776,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--negative", action="store_true")
-    for flag in ("player", "early", "deferred", "before-lock"):
+    for flag in (
+        "player",
+        "early",
+        "early-tag",
+        "early-tag-call",
+        "deferred",
+        "before-lock",
+    ):
         ap.add_argument("--" + flag, action="append", default=[], type=Path)
     args = ap.parse_args()
     if not __debug__:
@@ -713,10 +791,15 @@ def main():
     roles = {
         "split": args.player,
         "early": args.early,
+        "early-tag": args.early_tag,
+        "early-tag-call": args.early_tag_call,
         "deferred": args.deferred,
         "before-lock": args.before_lock,
     }
     machines = player_elf_machines(*roles.values())
+    for role in ("early-tag", "early-tag-call"):
+        if any(machines[p] != 62 for p in roles[role]):
+            ap.error(f"--{role} requires a Linux x86_64 library")
     if any(machines[p] != 62 for p in args.deferred):
         ap.error("--deferred requires a Linux x86_64 library")
     if any(machines[p] != 183 for p in args.before_lock):
