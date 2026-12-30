@@ -217,6 +217,26 @@ def correspondence(ref, player, targets):
     return {p: index[s] for p, s in signatures.items()}
 
 
+OS_ITER = "alloc::vec::into_iter::IntoIter<std::ffi::os_str::OsString>"
+OS_GLUE = f"core::ptr::drop_in_place::<{OS_ITER}>"
+ITER_DROPS = {
+    f"<alloc::vec::into_iter::IntoIter<{item}> as core::ops::drop::Drop>::drop"
+    for item in (
+        "alloc::string::String",
+        "std::ffi::os_str::OsString",
+        "alloc::vec::Vec<u8>",
+        "clap_builder::builder::styled_str::StyledStr",
+    )
+}
+
+
+def check_iter_pool(symbols, pool):
+    expected = ITER_DROPS.copy()
+    if any(OS_GLUE in names for names in symbols.values()):
+        expected.add(OS_GLUE)
+    req(set(pool) == expected, "iterator drop pool")
+
+
 def compare(ref, parents, out, path):
     req(rustc_196(path), "expected Rust 1.96.0")
     player = Image(path)
@@ -240,6 +260,8 @@ def compare(ref, parents, out, path):
     counts = Counter()
     for a in sorted(parents):
         raw = match[a]
+        if a == 0x8CC5A0:
+            check_iter_pool(symbols, names(raw))
         req(
             all(symbols[p] for p in raw)
             and all(
@@ -316,10 +338,12 @@ def validate(output):
         "crossed string cleanup",
     )
     digest = sha256(repr(list(output.items())).encode()).hexdigest()
-    req(
-        digest == "80003ecf9b93bc96266a482b2fe146be82cc0fee94c7330ac443000fbd8468fb",
-        "candidate table",
-    )
+    # Only the raw pool above changes. Keep the entire report pinned in each case.
+    expected = {
+        5: "80003ecf9b93bc96266a482b2fe146be82cc0fee94c7330ac443000fbd8468fb",
+        4: "1a3ec334bd25b151e3e5980778f3d4bae6f8154b4775fe6474b66d6abbf66d66",
+    }
+    req(digest == expected.get(output[0x8CC5A0][3]), "candidate table")
     print("digest", digest)
 
 
@@ -333,6 +357,12 @@ def controls(ref, report):
             req(str(err) == str(reason), ("wrong rejection", err))
             return
         raise ValueError(("accepted negative", reason))
+
+    glue = {1: {OS_GLUE}}
+    reject("iterator drop pool", lambda: check_iter_pool(glue, ITER_DROPS))
+    reject("iterator drop pool", lambda: check_iter_pool({}, ITER_DROPS | {OS_GLUE}))
+    wrong = (ITER_DROPS - {min(ITER_DROPS)}) | {OS_GLUE}
+    reject("iterator drop pool", lambda: check_iter_pool({}, wrong))
 
     with patch.dict(ref.rel, {SLOT: 0x528080}):
         reject("deallocator stub", lambda: allocator(ref))
@@ -367,7 +397,7 @@ def controls(ref, report):
     row = report[b]
     reject("candidate table", lambda: validate({**report, b: (*row[:2], [], *row[3:])}))
     print(
-        "Negative controls rejected: free slot, stride, tag, alignment, landing, name swap, alias loss, caller loss"
+        "Negative controls rejected: iterator pool, free slot, stride, tag, alignment, landing, name swap, alias loss, caller loss"
     )
 
 

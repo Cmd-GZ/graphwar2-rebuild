@@ -157,9 +157,14 @@ impl GraphwarLifeManager {
 
     /// Checks whether `entity_id` is queued in any pending death bucket.
     pub fn is_death_queued(&self, entity_id: u32) -> bool {
-        self.pending_deaths
-            .values()
-            .any(|ids| ids.contains(&entity_id))
+        for ids in self.pending_deaths.values() {
+            for &id in ids {
+                if id == entity_id {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     pub fn get_all_entities(&self) -> Vec<u32> {
