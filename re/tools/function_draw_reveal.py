@@ -413,6 +413,11 @@ class Renderer:
         reg = code[ptr + 2].op_str.split(",")[0]
         check((path_slot, reg) in layouts, ("unknown length layout", hex(path_slot), reg))
         length, sid_slot, count_slot = layouts[path_slot, reg]
+        # Another 1.96 layout saves the prefix in rbp and the owner in r13d.
+        saved = "cmovb rbp, r15" in ops
+        if saved:
+            check((length, sid_slot) == (R15, 0), "saved prefix layout")
+            count_slot = 0x120
         owner, count = slot(sid_slot), slot(count_slot)
         spill = length == AX
         path_ops = [
@@ -423,24 +428,35 @@ class Renderer:
             path_ops.append(f"mov qword ptr {count}, rax")
         path_ops.append(f"mov eax, dword ptr {owner}")
         check(ops[ptr + 1 : ptr + 1 + len(path_ops)] == path_ops, "path, length and owner")
-        prefix = locate(
-            f"cmp {reg}, rcx", f"cmovb rcx, {reg}", f"mov qword ptr {count}, rcx",
-            "mov dword ptr [rsp + 0x30], ebp" if spill else f"mov r14d, dword ptr {owner}",
-        ) + 2
+        if saved:
+            prefix = locate(
+                "cmp r15, rbp", "cmovb rbp, r15", "mov r13d, dword ptr [rsp]",
+                "mov dword ptr [rsp + 0x30], r13d",
+            ) + 2
+            check(ops[prefix + 4] == f"mov qword ptr {count}, rbp", "saved line count")
+        else:
+            prefix = locate(
+                f"cmp {reg}, rcx", f"cmovb rcx, {reg}", f"mov qword ptr {count}, rcx",
+                "mov dword ptr [rsp + 0x30], ebp" if spill else f"mov r14d, dword ptr {owner}",
+            ) + 2
         if spill:
             check(ops[prefix - 3] == f"mov rax, qword ptr {count}", "length reload")
         high = "ecx" if spill else "r15d"
+        combine = "or r15d, eax" if saved else "or r15, rax"
         rgb = locate(
             "movzx eax, word ptr [rcx + r8*8 - 4]", f"movzx {high}, byte ptr [rcx + r8*8 - 2]",
-            f"shl {high}, 0x10", "or ecx, eax" if spill else "or r15, rax",
+            f"shl {high}, 0x10", "or ecx, eax" if spill else combine,
         )
-        if length == R13:
+        if saved or length == R13:
+            line_fields = ("r13d", 0x30, 0x118) if saved else ("r14d", 0x50, 0x120)
+            sid, offset, key_slot = line_fields
             update = locate(
-                "mov r15d, 0xff", "mov dword ptr [rsp + 0x50], r14d",
-                "mov rdi, qword ptr [rsp + 0x120]", "lea rsi, [rsp + 0x50]",
+                "mov r15d, 0xff", f"mov dword ptr {slot(offset)}, {sid}",
+                f"mov rdi, qword ptr {slot(key_slot)}", f"lea rsi, {slot(offset)}",
             ) + 1
             check(ops[rgb + 4] == f"jmp {code[update].address:#x}", "packed RGB")
-            fade = locate("mov dword ptr [rsp + 0x20], ebp", "cmp qword ptr [r13 + 0x98], 0")
+            if not saved:
+                fade = locate("mov dword ptr [rsp + 0x20], ebp", "cmp qword ptr [r13 + 0x98], 0")
             tick_slot = 0x12C
         else:
             sid = "ebp" if spill else "r14d"
@@ -455,11 +471,12 @@ class Renderer:
             default = "dword ptr [rsp + 0x100]" if spill else "r15d"
             for target in (update - 1, update):
                 locate(f"mov {default}, 0xff", f"jmp {code[target].address:#x}")
+            tick_slot = 0x11C if spill else 0x124
+        if length != R13:
             fade = locate(
                 "mov dword ptr [rsp + 0x70], ebp", "mov rax, qword ptr [rsp + 0x10]",
                 "cmp qword ptr [rax + 0x98], 0",
             )
-            tick_slot = 0x11C if spill else 0x124
         check(ops[update + 3] == f"call {m.pick('::hash_one::<&u32>'):#x}", "line key hash")
         call = code[fade - 1]
         check(
@@ -485,13 +502,14 @@ class Renderer:
             n = u.reg_read(length)
             if spill:
                 check(n == m.rq(sp + count_slot), "length before count")
-            pending.append((m.u32(sp + sid_slot), m.rq(sp + path_slot), n, u.reg_read(CX)))
+            pending.append((m.u32(sp + sid_slot), m.rq(sp + path_slot), n, u.reg_read(BP if saved else CX)))
 
         def line(u, *_):
             sp = u.reg_read(SP)
             sid, path, n, count = pending.pop()
+            key_reg = R13 if saved else (BP if spill else R14)
             check(
-                (sid, path, count) == (u.reg_read(BP if spill else R14), m.rq(sp + path_slot), m.rq(sp + count_slot)),
+                (sid, path, count) == (u.reg_read(key_reg), m.rq(sp + path_slot), m.rq(sp + count_slot)),
                 "line arguments",
             )
             color = m.u32(sp + 0x100) if spill else u.reg_read(R15)

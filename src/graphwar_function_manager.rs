@@ -100,7 +100,10 @@ impl GraphwarFunctionData {
         let Some(st) = self.functions.get(&owner_id) else {
             return 1.0;
         };
-        let (Some(active_tick), Some(points)) = (st.active_tick, st.points.as_ref()) else {
+        let Some(active_tick) = st.active_tick else {
+            return 1.0;
+        };
+        let Some(points) = st.points.as_ref() else {
             return 1.0;
         };
         function_fade_on_tick(tick, active_tick, points.len())
@@ -149,14 +152,15 @@ pub fn is_active_on_tick_no_fade(tick: u32, active_tick: u32, points_len: usize)
 
 /// Computes the opacity (`0.0..=1.0`) of a trajectory at `tick` (`1.0` while revealing, then linearly fading over 60 ticks).
 pub fn function_fade_on_tick(tick: u32, active_tick: u32, points_len: usize) -> f64 {
-    let Some(d) = tick.checked_sub(active_tick).filter(|&d| d > 0) else {
+    if tick <= active_tick {
         return 1.0;
-    };
-    let reveal_ticks = (points_len as u32) / REVEAL_POINTS_PER_TICK;
-    let Some(d2) = d.checked_sub(reveal_ticks).filter(|&x| x > 0) else {
+    }
+    let elapsed = tick - active_tick;
+    let reveal_ticks = points_len as u32 / REVEAL_POINTS_PER_TICK;
+    if elapsed <= reveal_ticks {
         return 1.0;
-    };
-    (1.0 - d2 as f64 / 60.0).max(0.0)
+    }
+    (1.0 - f64::from(elapsed - reveal_ticks) / 60.0).max(0.0)
 }
 
 impl GraphwarFunctionManager {

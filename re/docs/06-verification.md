@@ -21357,3 +21357,30 @@ PYTHONPATH=re/tools "$P" -B -m unittest test_player_export test_player_build_iso
 ```
 
 这里 `PACKAGE` 指自备 Linux `Graphwar.pck`。最后一行在完整工作区执行，Windows 路径单测使用 `PureWindowsPath`。原生与 Wine 的实目录实验需另外准备测试卷。
+
+## 858. 画完一段曲线后先检查哪个可选值
+
+〔观测〕[§341](#341-曲线点列和激活时间的两次查表)记录的是追加点以前的两次查询。这里跟踪随后用于设色的 `GraphwarFunctionData::get_function_fade_on_tick`。一次查表命中后，原件依次检查激活标签 A（值起点 +104）、点列标签 P（+72）、激活时刻 T（+108）和点数 L（+88）。缺少前一项就不读下一项，当前刻不晚于激活刻时也不读点数。
+
+| 2.0.60 目标 | 方法入口 | A | P | T | L |
+|---|---|---|---|---|---|
+| Linux | 455a40 | 455afc | 455b04 | 455b0a | 455b0f |
+| Android | 4886a4 | 48876c | 488778 | 488788 | 488794 |
+| Windows | 1800d8720 | 1800d87de | 1800d87e6 | 1800d87ec | 1800d87f1 |
+| macOS x86_64 | 1412c0 | 14136a | 141370 | 141377 | 14137c |
+| macOS arm64 | a1c58 | a1d24 | a1d30 | a1d3c | a1d48 |
+
+〔观测〕表中为十六进制映像地址。探针直接执行方法和哈希查询。表内一个键 210，Linux 与 Android 另用原件实际插入校正桶和控制字。查不到 211 时不读这四个字段。旧库将两个可选值配成元组再匹配。两者均缺时只读 P，仅有点列时为 PA，仅有激活时刻时为 P。两者都在时为 PAT 或 PATL。改为顺次解包并先判断激活时刻后，五种情况分别为 A、A、AP、APT、APTL，与原件一致。交换新旧标签，两边都在双缺时失败。
+
+〔逐位〕[直接检查](../tools/function_fade_reads.py)逐库核对 231 个 `f64`，含空列、29/30/31、1799/1800/1801 点及接近 `u32::MAX` 的时刻。五份原件、十份改前映像和六份改后映像的受检位型相同。两边都包括 Linux 普通版和录像版。改前的四种交叉对照配置还在另一路径各构建了一次，未把不同目录的哈希差异归因于源码。交叉对照以 Rust 1.96.0 和 1.99.1 在 Linux x86_64、Android arm64 上交替构建旧版、新版、旧版、新版，同目录的两次旧版相同，两次新版也相同。两个版本分别配 r27-beta2 与 r27c。仅比较这些编译配置，不由读取顺序反推唯一写法。
+
+〔观测〕给 Linux 客户端提交 `0`，激活刻 100。第 99 至 169 刻逐帧运行绘制。原件 `0x4b5df0` 在 `0x4b69fe` 间接调用淡出查询，101 至 167 刻各一次。每次读字段时函数表的锁字为 1，返回地址不变。旧库在这里读 PATL，新库与原件读 APTL。〔逐位〕同轮追加的 214 个点、逐帧淡出系数及释放一次的记录相符。〔未知〕这些离线调用替换了引擎边界，没有比较 GPU 输出。此结果也不代表所有编译方式都保留相同读序。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/function_fade_reads.py --check
+"$P" -B re/tools/function_fade_reads.py --check --draw --previous "$OLD" --player "$NEW"
+"$P" -B re/tools/function_draw_reveal.py --check --player "$NEW"
+```
+
+`OLD` 和 `NEW` 是改动前后保留符号的 Linux x86_64 玩家库。两个选项均可重复，另传 Android arm64 只参加直接检查。五份原件缺一即不能完成检查。
