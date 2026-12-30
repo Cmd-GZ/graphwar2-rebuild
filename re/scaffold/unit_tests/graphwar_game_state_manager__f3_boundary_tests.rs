@@ -14,7 +14,7 @@
         let players = Rc::new(RefCell::new(GraphwarPlayerManager::default()));
         container.borrow_mut().add_module(players.clone());
         let mut state = match_new();
-        state.container = Rc::downgrade(&container);
+        state.modules = Rc::downgrade(&container);
         let queue = state.event_queue.clone();
         // 0x473857. With no keys there is no attempt to borrow the queue.
         let held = queue.borrow();
@@ -45,7 +45,7 @@
         let container = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let players = Rc::new(RefCell::new(GraphwarPlayerManager::default()));
         container.borrow_mut().add_module(players.clone());
-        state.container = Rc::downgrade(&container);
+        state.modules = Rc::downgrade(&container);
         let exclusive = players.borrow_mut();
         fails(&mut state);
         assert!(state.removed_entities.is_empty());
@@ -73,7 +73,7 @@
         let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let mods = client.modules.borrow();
         let gsm = mods.get_module::<GraphwarGameStateManager>().unwrap();
-        let soldiers = mods.get_module::<SoldierTable>().unwrap();
+        let soldiers = mods.get_module::<GraphwarSoldierManager>().unwrap();
         drop(mods);
         let mut m = gsm.borrow_mut();
         let mut st = soldiers.borrow_mut();
@@ -107,7 +107,7 @@
         client.event_handler.process_events();
         let mods = client.modules.borrow();
         let gsm = mods.get_module::<GraphwarGameStateManager>().unwrap();
-        let soldiers = mods.get_module::<SoldierTable>().unwrap();
+        let soldiers = mods.get_module::<GraphwarSoldierManager>().unwrap();
         drop(mods);
         let _ids = crate::_scaffold::id_probe::IdProbe::install(70);
         gsm.borrow_mut().set_state(GameState::Setup);
@@ -326,8 +326,8 @@
                 continue;
             }
             let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
-            let teams = client.get_module::<TeamTable>();
-            let soldiers = client.get_module::<SoldierTable>();
+            let teams = client.get_module::<GraphwarTeamManager>();
+            let soldiers = client.get_module::<GraphwarSoldierManager>();
             let targets = client.get_module::<GraphwarTargetManager>();
             let gsm = client.get_module::<GraphwarGameStateManager>();
             let mut m = gsm.borrow_mut();

@@ -15,13 +15,10 @@ source "$tools/player_codegen.sh"
 gsm=graphwar_game_state_manager.rs
 turn=graphwar_turn_manager.rs
 mkdir "$out/candidate"
+opening_revision=${OPENING_REVISION:-b2e8d15bca9eafc8585b0e88b05198b849349662}
+[[ $opening_revision =~ ^[0-9a-f]{40}$ ]]
 for file in "$gsm" "$turn"; do
-    if [[ -n ${OPENING_REVISION:-} ]]; then
-        [[ $OPENING_REVISION =~ ^[0-9a-f]{40}$ ]]
-        git -C "$root" show "$OPENING_REVISION:src/$file" > "$out/candidate/$file"
-    else
-        cp "$tools/../../src/$file" "$out/candidate/"
-    fi
+    git -C "$root" show "$opening_revision:src/$file" > "$out/candidate/$file"
 done
 (
     cd "$out/candidate"

@@ -9,18 +9,18 @@ use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_function_manager::GraphwarFunctionManager;
 use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
-use crate::graphwar_life_manager::LifeState;
+use crate::graphwar_life_manager::GraphwarLifeManager;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, GraphwarModeManager, TimeMode};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
 use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_shot_calculator::GraphwarShotCalculator;
-use crate::graphwar_soldier_manager::SoldierTable;
+use crate::graphwar_soldier_manager::GraphwarSoldierManager;
 use crate::graphwar_target_manager::GraphwarTargetManager;
-use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::graphwar_turn_manager::{TurnManager, TurnMode};
+use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
 use crate::weak_caller::WeakCaller;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -175,7 +175,7 @@ pub struct GraphwarGameStateManager {
     /// Current room display name.
     pub game_name: String,
     pub(crate) event_queue: Rc<RefCell<GraphwarEventQueue>>,
-    container: Weak<RefCell<GraphwarModuleContainer>>,
+    modules: Weak<RefCell<GraphwarModuleContainer>>,
     /// Admitted connection IDs tracked for synchronization and `-skip` voting.
     pub players: Vec<u32>,
     /// Calculated shot outcomes buffered between `fire_functions` and `execute_results`.
@@ -227,7 +227,7 @@ const _: () = {
     assert!(offset_of!(G, turn_limit) == 200);
     assert!(offset_of!(G, self_weak) == 208);
     assert!(offset_of!(G, event_queue) == 216);
-    assert!(offset_of!(G, container) == 224);
+    assert!(offset_of!(G, modules) == 224);
     assert!(offset_of!(G, pending_tick_triggers) == 232);
     assert!(offset_of!(G, turn_count) == 280);
     assert!(offset_of!(G, is_server) == 284);
@@ -247,7 +247,7 @@ impl Default for GraphwarGameStateManager {
 impl GraphwarGameStateManager {
     fn initial(
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
-        container: Weak<RefCell<GraphwarModuleContainer>>,
+        modules: Weak<RefCell<GraphwarModuleContainer>>,
         self_weak: Weak<RefCell<Self>>,
         is_server: bool,
     ) -> Self {
@@ -264,7 +264,7 @@ impl GraphwarGameStateManager {
             turn_limit: None,
             self_weak,
             event_queue,
-            container,
+            modules,
             pending_tick_triggers: HashMap::new(),
             turn_count: 0,
             is_server,
@@ -283,13 +283,13 @@ impl GraphwarGameStateManager {
     pub fn new(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
-        container: Weak<RefCell<GraphwarModuleContainer>>,
+        modules: Weak<RefCell<GraphwarModuleContainer>>,
         is_server: bool,
     ) -> Rc<RefCell<Self>> {
         let manager = Rc::new_cyclic(|weak| {
             RefCell::new(Self::initial(
                 event_queue,
-                container,
+                modules,
                 weak.clone(),
                 is_server,
             ))
@@ -349,7 +349,7 @@ impl GraphwarGameStateManager {
                 if at_limit || !first || !second {
                     gsm.set_state(GameState::EndingGame);
                     let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(
-                        &gsm.container,
+                        &gsm.modules,
                     )
                     .unwrap();
                     let now = clock.borrow().current_tick;
@@ -358,10 +358,10 @@ impl GraphwarGameStateManager {
                 }
                 if gsm.reset_targets_on_partial_hit {
                     let targets = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(
-                        &gsm.container,
+                        &gsm.modules,
                     )
                     .unwrap();
-                    let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&gsm.container)
+                    let life = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&gsm.modules)
                         .unwrap();
                     let mut any_alive = false;
                     for id in targets.borrow().get_all_targets() {
@@ -377,7 +377,7 @@ impl GraphwarGameStateManager {
                     }
                 }
                 let turns =
-                    GraphwarModuleContainer::get_module_wk::<TurnManager>(&gsm.container).unwrap();
+                    GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&gsm.modules).unwrap();
                 turns.borrow_mut().next_turn();
                 gsm.set_state(GameState::WaitingForFunctions);
             }));
@@ -420,7 +420,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let players =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
                 .unwrap();
         if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
             return;
@@ -454,8 +454,7 @@ impl GraphwarGameStateManager {
         self.set_turn_count(0);
         self.send_game_name_info();
 
-        let turn_manager =
-            GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
+        let turn_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
         turn_manager.borrow_mut().initialize_turns();
         self.set_state(GameState::WaitingForFunctions);
     }
@@ -493,14 +492,12 @@ impl GraphwarGameStateManager {
         self.send_game_state_info();
         match state {
             GameState::WaitingForFunctions => {
-                let turns =
-                    GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
-                self.pending_fire = turns.borrow().get_current_turn_soldiers();
+                let turn_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
+                self.pending_fire = turn_manager.borrow().get_current_turn_soldiers();
             }
             GameState::SynchronizingResults => {
-                let turns =
-                    GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
-                self.pending_fire = turns.borrow().get_current_turn_soldiers();
+                let turn_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
+                self.pending_fire = turn_manager.borrow().get_current_turn_soldiers();
             }
             GameState::EndingGame => {
                 let (a, b) = self.get_alive_teams();
@@ -560,23 +557,23 @@ impl GraphwarGameStateManager {
 
         {
             let turns =
-                GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
+                GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
             let modes =
-                GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container)
+                GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules)
                     .unwrap();
             let turns = turns.borrow();
             for owner in turns.get_current_turn_soldiers() {
                 let positions = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
-                    &self.container,
+                    &self.modules,
                 )
                 .unwrap();
                 let positions = positions.borrow();
                 let position = positions.get_position(owner);
                 let teams =
-                    GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
+                    GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
                 let team = teams.borrow().get_team(owner);
                 let functions = GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(
-                    &self.container,
+                    &self.modules,
                 )
                 .unwrap();
                 let text = functions
@@ -608,36 +605,36 @@ impl GraphwarGameStateManager {
         }
 
         let obstacles =
-            GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(&self.modules)
                 .unwrap()
                 .borrow()
                 .get_data();
         let mask = obstacles.lock().unwrap().clone();
         let mask = Arc::new(Mutex::new(mask));
         let positions =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.modules)
                 .unwrap()
                 .borrow()
                 .get_data();
-        let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container)
+        let life = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules)
             .unwrap()
             .borrow()
             .get_data();
-        let turn = GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container)
+        let turn = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules)
             .unwrap()
             .borrow()
             .get_data();
         let functions =
-            GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.modules)
                 .unwrap()
                 .borrow()
                 .get_data();
-        let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container)
+        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules)
             .unwrap()
             .borrow()
             .get_data();
         let function_mode =
-            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules)
                 .unwrap()
                 .borrow()
                 .function_mode;
@@ -663,7 +660,7 @@ impl GraphwarGameStateManager {
         for result in &self.shot_results {
             if let ShotResult::Path { owner, points, .. } = result {
                 let points = points.clone();
-                GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.container)
+                GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.modules)
                     .unwrap()
                     .borrow_mut()
                     .set_function_points(*owner, Some(points));
@@ -688,7 +685,7 @@ impl GraphwarGameStateManager {
         self.pending_tick_triggers.clear();
         {
             let clock =
-                GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container)
+                GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules)
                     .unwrap();
             let now = clock.borrow().current_tick;
             let mut end = now.wrapping_add(1);
@@ -707,14 +704,14 @@ impl GraphwarGameStateManager {
             match result {
                 ShotResult::Path { owner, points, .. } => {
                     let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(
-                        &self.container,
+                        &self.modules,
                     )
                     .unwrap();
                     let last = points.last().copied();
                     let active = clock.borrow().current_tick.wrapping_add(EXECUTION_LEAD_IN_TICKS);
                     let functions =
                         GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(
-                            &self.container,
+                            &self.modules,
                         )
                         .unwrap();
                     functions.borrow_mut().set_function_active_tick(owner, Some(active));
@@ -722,7 +719,7 @@ impl GraphwarGameStateManager {
                         let tick =
                             active.wrapping_add(points.len() as u32 / EXECUTION_POINTS_PER_TICK);
                         GraphwarModuleContainer::get_module_wk::<GraphwarEffectManager>(
-                            &self.container,
+                            &self.modules,
                         )
                         .unwrap()
                         .borrow_mut()
@@ -731,7 +728,7 @@ impl GraphwarGameStateManager {
                 }
                 ShotResult::Obstacle { x, y, index, .. } => {
                     let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(
-                        &self.container,
+                        &self.modules,
                     )
                     .unwrap();
                     let tick = clock
@@ -740,7 +737,7 @@ impl GraphwarGameStateManager {
                         .wrapping_add(index / EXECUTION_POINTS_PER_TICK)
                         .wrapping_add(EXECUTION_LEAD_IN_TICKS);
                     GraphwarModuleContainer::get_module_wk::<GraphwarObstacleManager>(
-                        &self.container,
+                        &self.modules,
                     )
                     .unwrap()
                     .borrow_mut()
@@ -748,7 +745,7 @@ impl GraphwarGameStateManager {
                 }
                 ShotResult::Hit { target, index } => {
                     let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(
-                        &self.container,
+                        &self.modules,
                     )
                     .unwrap();
                     let tick = clock
@@ -756,23 +753,23 @@ impl GraphwarGameStateManager {
                         .current_tick
                         .wrapping_add(index / EXECUTION_POINTS_PER_TICK)
                         .wrapping_add(EXECUTION_LEAD_IN_TICKS);
-                    let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container)
+                    let life = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules)
                         .unwrap();
                     life.borrow_mut().set_queued_death(target, tick);
                     let positions =
                         GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(
-                            &self.container,
+                            &self.modules,
                         )
                         .unwrap();
                     let positions = positions.borrow();
                     if let Some(pos) = positions.get_position(target) {
                         let registered = GraphwarModuleContainer::get_module_wk::<
                             GraphwarEntityEffectManager,
-                        >(&self.container)
+                        >(&self.modules)
                         .unwrap();
                         let effects =
                             GraphwarModuleContainer::get_module_wk::<GraphwarEffectManager>(
-                                &self.container,
+                                &self.modules,
                             )
                             .unwrap();
                         let effect = registered.borrow().get_entity_effect(target);
@@ -816,7 +813,7 @@ impl GraphwarGameStateManager {
         }
         if self.state == GameState::WaitingForFunctions {
             let turns =
-                GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
+                GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
             let end = turns.borrow().get_end_of_turn_tick();
             if end.is_some() && current_tick >= end.unwrap() && self.is_server {
                 self.fire_functions();
@@ -839,17 +836,17 @@ impl GraphwarGameStateManager {
             return None;
         }
         let players =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
                 .unwrap();
         if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
             return None;
         }
         let id = players.borrow_mut().add_new_player(connection_id);
-        let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
+        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
         let team = teams.borrow().get_most_empty_team();
         teams.borrow_mut().add_to_team(id, team);
         let colors =
-            GraphwarModuleContainer::get_module_wk::<GraphwarColorManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarColorManager>(&self.modules)
                 .unwrap();
         colors.borrow_mut().add_team_color(id, team);
         Some(id)
@@ -860,18 +857,18 @@ impl GraphwarGameStateManager {
         if self.state != GameState::Setup {
             return;
         }
-        let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
+        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
         let Some(team) = teams.borrow_mut().get_team(player_id) else {
             return;
         };
         let to = team.other();
         teams.borrow_mut().add_to_team(player_id, to);
         let colors =
-            GraphwarModuleContainer::get_module_wk::<GraphwarColorManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarColorManager>(&self.modules)
                 .unwrap();
         colors.borrow_mut().add_team_color(player_id, to);
         let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
         for id in soldiers.borrow().get_soldiers_from_owner(player_id) {
             teams.borrow_mut().add_to_team(id, to);
         }
@@ -883,7 +880,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let handle =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
                 .unwrap();
         let players = handle.as_ref();
         let owner = players.borrow().get_player_connection_id(player_id);
@@ -918,7 +915,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
         let have = soldiers.borrow().get_soldiers_from_owner(player_id).len();
         let want = want as usize;
         for _ in have..want {
@@ -935,7 +932,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let modes =
-            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
         let next = AXIS_MODE_CHANGE[modes.borrow().get_axis_mode() as usize];
         modes.borrow_mut().set_axis_mode(next);
     }
@@ -946,7 +943,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let modes =
-            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
         let next = match modes.borrow().get_function_mode() {
             FunctionMode::NormalFunction => FunctionMode::DiffEqFunction,
             FunctionMode::DiffEqFunction => FunctionMode::NormalFunction,
@@ -956,11 +953,11 @@ impl GraphwarGameStateManager {
 
     /// Returns `true` if both teams have at least one soldier or target and `removed_entities` is empty.
     pub(crate) fn can_start(&self) -> bool {
-        let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
+        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
         let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
         let targets =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.modules)
                 .unwrap();
         let mut present = [false; 2];
         let mut visit = |id| {
@@ -983,7 +980,7 @@ impl GraphwarGameStateManager {
         if self.state != GameState::Setup {
             return;
         }
-        let turns = GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
+        let turns = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
         let next = match turns.borrow().get_turn_mode() {
             TurnMode::SequentialTurns => TurnMode::SimultaneousTurns,
             TurnMode::SimultaneousTurns => TurnMode::SequentialTurns,
@@ -997,7 +994,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let modes =
-            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
         let next = TIME_MODE_CHANGE[modes.borrow().get_time_mode() as usize];
         modes.borrow_mut().set_time_mode(next);
     }
@@ -1016,7 +1013,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let generator = crate::graphwar_level_generator::GraphwarLevelGenerator {
-            modules: self.container.clone(),
+            modules: self.modules.clone(),
             event_queue: self.event_queue.clone(),
         };
         generator.generate_level();
@@ -1026,7 +1023,7 @@ impl GraphwarGameStateManager {
     /// Queues `EntityRemoved` for every currently registered player entity.
     pub fn remove_all_players(&mut self) {
         let players =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
                 .unwrap();
         let ids: Vec<_> = players.borrow().get_all_players().map(|&id| id).collect();
         for id in ids {
@@ -1058,11 +1055,11 @@ impl GraphwarGameStateManager {
             panic!()
         };
         let players =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
                 .unwrap();
         let min_id = players.borrow().get_leader_connection_id();
         let owners =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
                 .unwrap();
         let ids = owners.borrow().get_players_from_connection(connection_id);
         for player_id in ids {
@@ -1096,13 +1093,13 @@ impl GraphwarGameStateManager {
     /// team, skin, face, hat, and corresponding death effect (`Ash` for bots, `Death` for humans).
     pub fn add_soldier_to_player(&mut self, player_id: u32) {
         let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
-        let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
         let graphics =
-            GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(&self.modules)
                 .unwrap();
         let effects =
-            GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.modules)
                 .unwrap();
         if soldiers.borrow().get_soldiers_from_owner(player_id).len() >= MAX_SOLDIERS_PER_PLAYER {
             return;
@@ -1139,7 +1136,7 @@ impl GraphwarGameStateManager {
     /// Queues `EntityRemoved` for the last soldier collected for `player_id`, if any.
     pub fn remove_soldier_from_player(&mut self, player_id: u32) {
         let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
         let owned = soldiers.borrow().get_soldiers_from_owner(player_id);
         if let Some(&last) = owned.last() {
             self.removed_entities.push(last);
@@ -1153,67 +1150,58 @@ impl GraphwarGameStateManager {
 
     /// Creates a target entity on `team` with the `"target"` skin and `Spark` hit effect.
     pub fn add_target(&mut self, team: GraphwarTeam) {
-        let targets =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.container)
-                .unwrap();
-        let graphics =
-            GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(&self.container)
-                .unwrap();
-        let effects =
-            GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.container)
-                .unwrap();
-        let id = targets.borrow_mut().add_new_target();
-        let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
-        teams.borrow_mut().add_to_team(id, team);
-        graphics
-            .borrow_mut()
-            .set_skin_graphics(id, "target".to_owned());
-        effects.borrow_mut().set_entity_effect(id, EffectType::Spark);
+        let target_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.modules).unwrap();
+        let graphics_manager = GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(&self.modules).unwrap();
+        let entity_effect_manager = GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.modules).unwrap();
+
+        let new_target_id = target_manager.borrow_mut().add_new_target();
+
+        let team_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
+        team_manager.borrow_mut().add_to_team(new_target_id, team);
+
+        graphics_manager.borrow_mut().set_skin_graphics(new_target_id, "target".to_owned());
+        entity_effect_manager.borrow_mut().set_entity_effect(new_target_id, EffectType::Spark);
     }
 
-    /// Revives soldiers and targets and clears recorded death ticks. Queued deaths remain.
+    /// Restore soldiers and targets without cancelling queued deaths.
     pub fn set_all_alive(&mut self) {
-        let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
-        for &id in soldiers.borrow().get_all_soldiers() {
-            life.borrow_mut().set_alive(id, true, None);
+        let life_manager = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules).unwrap();
+
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+        for soldier_id in soldier_manager.borrow().get_all_soldiers() {
+            life_manager.borrow_mut().set_alive(*soldier_id, true, None);
         }
-        let targets =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.container)
-                .unwrap();
-        for &id in targets.borrow().get_all_targets() {
-            life.borrow_mut().set_alive(id, true, None);
+
+        let target_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.modules).unwrap();
+        for target_id in target_manager.borrow().get_all_targets() {
+            life_manager.borrow_mut().set_alive(*target_id, true, None);
         }
     }
 
     fn clear_functions(&self) {
-        let function_manager =
-            GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.container)
-                .unwrap();
-        let soldier_manager =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+        let function_manager = GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.modules).unwrap();
+
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
         for soldier_id in soldier_manager.borrow().get_all_soldiers() {
             function_manager.borrow_mut().set_function(*soldier_id, "", None);
         }
     }
 
-    /// Updates the raw function expression for all active-turn soldiers owned by `player_id`.
+    /// Set the expression for every active soldier owned by this player.
     pub fn request_update_function(&mut self, player_id: u32, function: &str) {
         if self.state != GameState::WaitingForFunctions {
             return;
         }
-        let turns = GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
-        let turns = turns.borrow();
-        for sid in turns.get_current_turn_soldiers() {
-            let soldiers = soldiers.borrow();
-            if soldiers.get_soldier_owner(sid) == Some(player_id) {
-                GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.container)
-                    .unwrap()
-                    .borrow_mut()
-                    .set_function(sid, function, None);
+
+        let turn_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+
+        for current_soldier_id in turn_manager.borrow().get_current_turn_soldiers() {
+            if let Some(owner_player_id) = soldier_manager.borrow().get_soldier_owner(current_soldier_id) {
+                if owner_player_id == player_id {
+                    let function_manager = GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.modules).unwrap();
+                    function_manager.borrow_mut().set_function(current_soldier_id, function, None);
+                }
             }
         }
     }
@@ -1235,7 +1223,7 @@ impl GraphwarGameStateManager {
             return;
         }
         let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
         self.pending_fire.retain(|&soldier_id| {
             let soldiers = soldiers.borrow();
             if soldiers.get_soldier_owner(soldier_id) != Some(player_id) {
@@ -1254,11 +1242,11 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Checks `LifeState` and `TeamTable` to determine whether `(Team1, Team2)` each have at least one living entity.
-    /// Both soldiers and targets are tracked in `LifeState` and keep their assigned team alive.
+    /// Checks `GraphwarLifeManager` and `GraphwarTeamManager` to determine whether `(Team1, Team2)` each have at least one living entity.
+    /// Both soldiers and targets are tracked in `GraphwarLifeManager` and keep their assigned team alive.
     pub fn get_alive_teams(&self) -> (bool, bool) {
-        let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container).unwrap();
-        let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
+        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
+        let life = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules).unwrap();
         let ids = life.borrow().get_all_entities();
         let mut alive = [false; 2];
         for id in ids {
@@ -1287,16 +1275,16 @@ impl GraphwarGameStateManager {
         };
         self.removed_entities.retain(|&id| id != entity_id);
         let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
-        let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+        let life = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules).unwrap();
         let effects =
-            GraphwarModuleContainer::get_module_wk::<GraphwarEffectManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarEffectManager>(&self.modules)
                 .unwrap();
         let positions =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.modules)
                 .unwrap();
         let clock =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules).unwrap();
         {
             let soldiers = soldiers.borrow();
             for sid in soldiers.get_soldiers_from_owner(entity_id) {
@@ -1355,9 +1343,9 @@ impl GraphwarGameStateManager {
             return;
         }
         let soldiers =
-            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
         let effects =
-            GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.container)
+            GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.modules)
                 .unwrap();
         let soldiers = soldiers.borrow();
         for sid in soldiers.get_soldiers_from_owner(*entity_id) {

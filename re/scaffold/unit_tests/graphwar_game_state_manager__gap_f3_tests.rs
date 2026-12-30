@@ -174,7 +174,7 @@
         let soldiers = client
             .modules
             .borrow()
-            .get_module::<SoldierTable>()
+            .get_module::<GraphwarSoldierManager>()
             .unwrap();
         soldiers.borrow_mut().set_silent(1, 10);
         soldiers.borrow_mut().set_silent(2, 10);
@@ -238,7 +238,7 @@
     fn set_state_replaces_pending_fire_only_in_the_two_gated_states() {
         use crate::graphwar_game_client::GraphwarGameClient;
         let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
-        let turns = client.get_module::<TurnManager>();
+        let turns = client.get_module::<GraphwarTurnManager>();
         let manager = client.get_module::<GraphwarGameStateManager>();
         let mut m = manager.borrow_mut();
         turns.borrow_mut().set_turn_mode(TurnMode::SimultaneousTurns);
@@ -363,8 +363,8 @@
     fn request_change_team_flips_the_player_colors_him_and_flips_his_soldiers() {
         let client = crate::graphwar_game_client::GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let gsm = client.get_module::<GraphwarGameStateManager>();
-        let teams = client.get_module::<TeamTable>();
-        let soldiers = client.get_module::<SoldierTable>();
+        let teams = client.get_module::<GraphwarTeamManager>();
+        let soldiers = client.get_module::<GraphwarSoldierManager>();
         let colors = client.get_module::<GraphwarColorManager>();
         soldiers.borrow_mut().set_silent(1, 10);
         soldiers.borrow_mut().set_silent(2, 10);
