@@ -13,7 +13,7 @@ import subprocess
 
 import capstone as cs
 from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
-from unicorn.x86_const import UC_X86_REG_RIP
+from unicorn.x86_const import UC_X86_REG_RIP, UC_X86_REG_RSP
 
 from itch_reference import require
 from linux_oracle import REF_DIR, LinuxOracle
@@ -30,7 +30,7 @@ OPTION = "core::option::Option<"
 TYPES = {"GraphwarTurnData", "GraphwarTurnManager", "TurnHolder", "TurnMode"}
 
 
-def named(path, digest):
+def named(path, digest, *, vec_drop=False):
     require(sha256(path.read_bytes()).hexdigest() == digest, path)
     lines = subprocess.check_output(
         ["nm", "-aC", "--defined-only", path], text=True
@@ -38,7 +38,10 @@ def named(path, digest):
     symbols = []
     for line in lines:
         m = re.fullmatch(r"([0-9a-f]+) \S (.*)", line)
-        if m and "graphwarrust" in m[2]:
+        if m and (
+            "graphwarrust" in m[2]
+            or (vec_drop and m[2] == "core::ptr::drop_in_place<alloc::vec::Vec<u32>>")
+        ):
             if "graphwar_turn_manager" in m[2]:
                 require(TURN in m[2], line)
             symbols.append((int(m[1], 16), m[2]))
@@ -195,6 +198,107 @@ def check_constructor(machine, old):
             )
     print(
         "Win", hex(ctor), "vs", hex(cyclic), "2 key pairs, [0,36) and [40,89) matched"
+    )
+    return m.rd(data - 24, 120)
+
+
+def check_rotation_drop(m, table, old, initial):
+    """Compare independently named cleanups before interpreting an inlined field."""
+
+    def sites(name):
+        return sorted(
+            pc for pc, s in table if s == "core::ptr::drop_in_place<" + name + ">"
+        )
+
+    poison = "" if old else "poison::"
+    [outer] = sites(
+        "alloc::sync::ArcInner<std::sync::"
+        + poison
+        + "mutex::Mutex<"
+        + TURN
+        + "GraphwarTurnData>>"
+    )
+    [holder] = sites(TURN + "TurnHolder")
+    vectors = sites("alloc::vec::Vec<u32>")
+    leaves = [holder, *vectors]
+    require(
+        len(vectors) == (4 if old else 2) and len(set(leaves)) == len(leaves), leaves
+    )
+    [free] = [
+        pc
+        for pc, names in m.text.items()
+        if any(name.endswith("__rust_dealloc") for name in names)
+    ]
+    require(free == (0x1801AC000 if old else 0x1801E3160), hex(free))
+    md = cs.Cs(cs.CS_ARCH_X86, cs.CS_MODE_64)
+    md.detail = True
+    normalized = set()
+    for entry in leaves:
+        code = m.rd(entry, 28)
+        insns = list(md.disasm(code, entry))
+        require(
+            [i.mnemonic for i in insns]
+            == ["mov", "test", "je", "mov", "shl", "mov", "jmp", "ret"],
+            hex(entry),
+        )
+        jump = insns[-2]
+        start = jump.address - entry + jump.imm_offset
+        require(
+            (jump.operands[0].imm, start, jump.imm_size) == (free, 23, 4), hex(entry)
+        )
+        require(insns[2].operands[0].imm == entry + 27, hex(entry))
+        normalized.add(code[:start] + code[start + 4 :])
+    require(len(normalized) == 1, "different drop bodies")
+    calls = []
+
+    def release(ptr, size, align, _):
+        calls.append((ptr, size, align, m.rq(m.uc.reg_read(UC_X86_REG_RSP))))
+
+    m.hook(free, release)
+    trials = 0
+    for entry in [*leaves, outer]:
+        for cap, length, cursor in [
+            (0, 0, 0),
+            (4, 0, 0),
+            (4, 1, 0),
+            (4, 3, 2),
+            (8, 3, 2),
+        ]:
+            ptr = m.alloc(4 * cap) if cap else 4
+            base = m.alloc(len(initial))
+            m.wr(base, initial)
+            field = base + 24
+            m.wr(field, pack("<4Q", cap, ptr, length, cursor))
+            loads = []
+
+            def observe(uc, op, addr, size, *_):
+                require(op == UC_MEM_READ, "rotation write")
+                loads.append((addr - field, size))
+
+            calls.clear()
+            hook = m.uc.hook_add(
+                UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE,
+                observe,
+                begin=field,
+                end=field + 31,
+            )
+            try:
+                m.invoke(entry, base if entry == outer else field)
+            finally:
+                m.uc.hook_del(hook)
+            ret = (0x1801952D7 if old else 0x18013D6DC) if entry == outer else m.END
+            require(calls == ([(ptr, cap * 4, 4, ret)] if cap else []), calls)
+            require(loads == ([(0, 8), (8, 8)] if cap else [(0, 8)]), loads)
+            trials += 1
+    print(
+        "Win",
+        hex(outer),
+        "inline and",
+        len(leaves),
+        "named drops;",
+        trials,
+        "trials",
+        *(hex(pc) for pc in leaves),
     )
 
 
@@ -385,10 +489,11 @@ def main():
         dll = (
             DEFAULT_DLL.with_name("graphwarrust-early2026.dll") if old else DEFAULT_DLL
         )
-        table = named(dll, OLD if old else ORIGINAL_SHA256)
+        table = named(dll, OLD if old else ORIGINAL_SHA256, vec_drop=True)
         names(dll.name, [s for _, s in table], 36 if old else 33)
         m = Historical() if old else WindowsMachine()
-        check_constructor(m, old)
+        initial = check_constructor(m, old)
+        check_rotation_drop(m, table, old, initial)
         windows_edges(dll.name, m, table, old)
     arm = REF_DIR / "steam/android-2.0.60/libgraphwarrust.so"
     table = named(arm, ANDROID)

@@ -20196,3 +20196,28 @@ python -I -B $Trial both portable $Src $Seal
 .reference/venv/bin/python -B re/tools/effect_tip_cutoff.py --check
 cargo test --offline --test effect_drawer explosion_tips_stop_after_one_substep_on_tick_ten
 ```
+
+## 824. 回合轮转的释放与快照的读取宽度
+
+〔观测〕[Windows 析构对照](../tools/turn_type_history.py)以 COFF 名称分别找到 `TurnHolder`、`Vec<u32>` 和包含回合锁的 `ArcInner`。2024 年 DLL 的前两类入口有 1 + 4 个，2.0.60 有 1 + 2 个。每库分别解码 28 字节，核实末尾跳转目标后只略过 4 字节位移，其余字节在库内相同。外层在回合数据的开头内联释放，调用返回地址各为 `0x1801952d7`、`0x18013d6dc`。
+
+〔观测〕在模拟内存单独执行这些入口，拦截分配器释放调用。容量、长度、游标依次取 `(0,0,0) (4,0,0) (4,1,0) (4,3,2) (8,3,2)`，两库分别 30、20 次。观察窗口限于轮转的前 32 字节。容量为零只读容量。非零再取指针，释放容量乘 4 字节，对齐 4。没有读取长度和游标。**具名的不同类型本身就有相同的清理代码**，由此不能将内联的那份唯一归为其中之一。
+
+〔观测〕[快照对照](../tools/turn_snapshot_words.py)执行 `GraphwarFunctionEvolutionator::new`。回合锁内读完玩家表，末段取模式（+88）再读计时标志和载荷（+32、+36）。按原件固定读取点，区分下列三种形态。
+
+| 读取计时字段 | 原件 | 在第一条计时读取指令之后同时换掉两字，目的地收到什么 |
+|---|---|---|
+| 一次 8 字节 | 两份 Windows、Linux、Android、Mac 2.0.53 和 54 双架构 | 两个旧字 |
+| 一条 `ldp`，模拟器报告同一指令在相邻位置各读 4 字节 | Mac 2.0.57 和 60 arm64 | 两个旧字 |
+| 两条相邻指令，各 4 字节 | Mac 2.0.57 和 60 x86_64 | 旧标志与新载荷 |
+
+〔逐位〕12 份原件与 [§822](#822-服务端处理了空更新为什么没有回声) 的六份 Linux 玩家库各 32 组正常复制（两模式、两标志、四种载荷、空表或两名玩家）。两字均原样保留。另核名单、游标、非空向量的独立存储和来源引用计数。六份玩家库中 `d51caa287893`、`0cc1e863ccf4` 读 8 字节，另四份分两条指令读。每份再做两次指令间替换，结果按上表分组。检查器拒绝 108 个改坏的观察值。
+
+〔未知〕替换只在模拟器内进行。这里没有让其他线程在锁内写入，也没有由此证明原子性。全部字节都由试验预先填写，标志为零时第二字没有计时含义。复制宽度不能唯一辨认 [§742](#742-截止时间的类型与构造) 的源码声明。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/turn_type_history.py --check
+# 复核六库时两份 8 字节库各加 --wide-player "$SO"，四份双指令库各加 --split-player "$SO"。
+"$P" -B re/tools/turn_snapshot_words.py --check --negative
+```
