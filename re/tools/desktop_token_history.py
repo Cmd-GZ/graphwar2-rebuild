@@ -18,6 +18,7 @@ from capstone import Cs, CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_ARM, CS_MODE_64, CS
 import token_dispatch as td
 import parser_boundaries as pb
 from addr_probe import Ctx
+from desktop_history_vm import elf_machine
 from desktop_history import releases, release_path, RUST
 from macos_machine import load_segments
 from macos_symbols import CPU, fat_slices, function_starts
@@ -126,19 +127,7 @@ def elf_image(path, data):
     bodies = {k: body(a) for k, a in points.items()}
 
     def machine():
-        u = pb.machine(False)
-        size = max(s["addr"] + s["size"] for s in elf.secs if s["flags"] & 2)
-        require(0 < size < 0x8000000, "ELF virtual size")
-        mapped = bytearray((size + 4095) & -4096)
-        for s in elf.mapped:
-            start, count, offset = s["addr"], s["size"], s["offset"]
-            mapped[start:start+count] = data[offset:offset+count]
-        for slot, addr in ctx.rel.items():
-            require(0 <= slot <= size - 8, "relocation outside image")
-            mapped[slot:slot+8] = pack("<Q", addr)
-        u.mem_map(0, len(mapped))
-        u.mem_write(0, bytes(mapped))
-        return u
+        return elf_machine(ctx, elf, data)
 
     return points, bodies, machine
 
