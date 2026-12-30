@@ -115,6 +115,60 @@ static void print80(const unsigned char *p) {
     for (int i = 9; i >= 0; --i) printf("%02x", p[i]);
 }
 
+static void print_stages(struct power r) {
+    printf(" log2=");
+    print80(r.log2);
+    printf(" product=");
+    print80(r.product);
+    printf(" fraction=");
+    print80(r.fraction);
+    printf(" expm1=");
+    print80(r.expm1);
+    printf(" scaled=");
+    print80(r.scaled);
+    printf(" f64=%016" PRIx64 "\n", r.rounded);
+}
+
+// Test the two rounding boundaries near one. For the other three
+// bases, start with the same inputs as powers() but move the exponent.
+static void rounding_probes(int cpu, unsigned int core, unsigned short cw) {
+    static const struct { const char *name; uint64_t x, y; } cases[] = {
+        {"sqrt", UINT64_C(0x3ff0000000000003), UINT64_C(0x3fe0000000000000)},
+        {"exp2", UINT64_C(0x4000000000000000), UINT64_C(0x3cc14ff58bd00000)},
+        {"p1", UINT64_C(0x4022891be917bb68), UINT64_C(0x40300000000008c2)},
+        {"p2", UINT64_C(0x40198f3bb1b19540), UINT64_C(0x4030000000000551)},
+        {"p3", UINT64_C(0x4020f64cd834f37d), UINT64_C(0x40300000000004e6)},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        for (int step = -1; step <= 1; ++step) {
+            uint64_t x = cases[i].x, y = cases[i].y;
+            if (i == 0) x += step;
+            else y += step;
+            printf("cpu=%d type=%02x cw=%04x case=%s step=%d x=%016" PRIx64 " y=%016" PRIx64,
+                   cpu, core, cw, cases[i].name, step, x, y);
+            if (i == 0) {
+                uint64_t out;
+                unsigned char ext[10];
+                __asm__ volatile (
+                    "fldcw %[cw]\n\t"
+                    "fldl %[x]\n\t"
+                    "fsqrt\n\t"
+                    "fstpt %[wide]\n\t"
+                    "fldt %[wide]\n\t"
+                    "fstpl %[out]\n\t"
+                    : [wide] "=&m"(ext), [out] "=m"(out)
+                    : [x] "m"(x), [cw] "m"(cw)
+                    : "st");
+                printf(" root=");
+                print80(ext);
+                printf(" f64=%016" PRIx64 "\n", out);
+            } else {
+                print_stages(stages(x, y, cw));
+            }
+        }
+    }
+}
+
 static void powers(int cpu, unsigned int core, unsigned short cw) {
     static const struct { unsigned int line; uint64_t x, y; } inputs[] = {
         {27992, UINT64_C(0x4022891be917bb68), UINT64_C(0x4044c9eff4dc1278)},
@@ -123,21 +177,12 @@ static void powers(int cpu, unsigned int core, unsigned short cw) {
     };
     for (size_t i = 0; i < sizeof inputs / sizeof inputs[0]; ++i) {
         struct power r = stages(inputs[i].x, inputs[i].y, cw);
-        printf("cpu=%d type=%02x cw=%04x line=%u log2=", cpu, core, cw, inputs[i].line);
-        print80(r.log2);
-        printf(" product=");
-        print80(r.product);
-        printf(" fraction=");
-        print80(r.fraction);
-        printf(" expm1=");
-        print80(r.expm1);
-        printf(" scaled=");
-        print80(r.scaled);
-        printf(" f64=%016" PRIx64 "\n", r.rounded);
+        printf("cpu=%d type=%02x cw=%04x line=%u", cpu, core, cw, inputs[i].line);
+        print_stages(r);
     }
 }
 
-static bool probe(int cpu, unsigned short cw) {
+static bool probe(int cpu, unsigned short cw, bool extra) {
     const uint64_t x = UINT64_C(0x3ff1cb0395302059);
     unsigned int a, b, c, d;
     unsigned int core = __get_cpuid_count(0x1a, 0, &a, &b, &c, &d) ? a >> 24 : 0;
@@ -155,6 +200,7 @@ static bool probe(int cpu, unsigned short cw) {
         if (!equal(&first, &again)) good = false;
     }
     powers(cpu, core, cw);
+    if (extra) rounding_probes(cpu, core, cw);
     if (fesetenv(&saved) || !good || sched_getcpu() != cpu) return false;
     printf("cpu=%d type=%02x cw=%04x x=%016" PRIx64 " FYL2XP1 ext=", cpu, core, cw, x);
     print80(first.extended);
@@ -162,7 +208,12 @@ static bool probe(int cpu, unsigned short cw) {
     return true;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    bool extra = argc == 2 && !strcmp(argv[1], "--rounding");
+    if (argc != 1 && !extra) {
+        fprintf(stderr, "usage: %s [--rounding]\n", argv[0]);
+        return 2;
+    }
     cpu_set_t initial, single;
     if (sched_getaffinity(0, sizeof initial, &initial)) {
         perror("sched_getaffinity");
@@ -177,7 +228,7 @@ int main(void) {
             perror("sched_setaffinity");
             return 1;
         }
-        if (!probe(cpu, 0x027f) || !probe(cpu, 0x037f)) {
+        if (!probe(cpu, 0x027f, extra) || !probe(cpu, 0x037f, extra)) {
             fprintf(stderr, "CPU %d control, affinity or repeat check failed\n", cpu);
             return 1;
         }

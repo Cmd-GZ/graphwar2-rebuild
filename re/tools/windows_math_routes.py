@@ -80,7 +80,12 @@ def expected_route(profile, op, b, markers, fault, cold):
     return path + markers.split()
 
 
-def trace(tag, u, pcs, *, path, profile, redirect=False, inject=None, swap=False, **kw):
+def trace(tag, u, pcs, *, path, profile, redirect=False, inject=None, swap=False,
+          extra=(), **kw):
+    trunc = TRUNC.copy()
+    for op, _, b, _, _ in extra:
+        check(op == "pow", "expected power case")
+        trunc[b] = raw(int(struct.unpack("<d", q(b))[0]))
     pe = pb.PE(path)
     base, text = pe.image_base, pe.sec(".text")
     check(pe.machine == 0x8664 and pe.chars & 0x2000, "expected x64 DLL")
@@ -133,9 +138,9 @@ def trace(tag, u, pcs, *, path, profile, redirect=False, inject=None, swap=False
             calls.append(f"{prev:#x}->{slot:#x}")
             if target == (UCRT, "trunc"):
                 value = xmm(0)
-                check(value in TRUNC, (case, target, value))
+                check(value in trunc, (case, target, value))
                 route.append((*target, value))
-                put(x.UC_X86_REG_XMM0, TRUNC[value])
+                put(x.UC_X86_REG_XMM0, trunc[value])
                 finish(0)
                 return
             route.append(target)
@@ -199,7 +204,7 @@ def trace(tag, u, pcs, *, path, profile, redirect=False, inject=None, swap=False
     u.hook_add(UC_HOOK_CODE, observe)
     clean = u.context_save()
     loaded = set()
-    for op, a, b, markers, fault in CASES:
+    for op, a, b, markers, fault in (*CASES, *extra):
         local = op not in dynamic and profile != "ucrt"
         lazy = not local and adapter
         recursive_bits = None
@@ -259,9 +264,10 @@ def trace(tag, u, pcs, *, path, profile, redirect=False, inject=None, swap=False
             print(" ", *case[1:], *calls, route)
 
 
-def inspect(path, profile, redirect=False, *, inject=None, swap=False):
+def inspect(path, profile, redirect=False, *, inject=None, swap=False, extra=()):
     pb.windows(path, "2.0.60" if profile == "original" else str(path),
-               token_probe=partial(trace, path=path, profile=profile, redirect=redirect, inject=inject, swap=swap))
+               token_probe=partial(trace, path=path, profile=profile, redirect=redirect,
+                                   inject=inject, swap=swap, extra=extra))
 
 
 def reject_operand(rva, reg, before, after, reason, op):
@@ -321,11 +327,21 @@ def reject_profiles(players):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
+    parser.add_argument("--rounding", action="store_true",
+                        help="also trace the finite powers in windows_pow_rounding")
     parser.add_argument("--self-test", "--negative", action="store_true")
     for key in PROFILES:
         parser.add_argument("--" + key.replace("_", "-"), action="append", type=Path, default=[])
     args = parser.parse_args()
-    inspect(DEFAULT_DLL, "original")
+    extra = []
+    if args.rounding:
+        from windows_pow_rounding import cases
+
+        for label, _, a, b in cases():
+            markers = "fsqrt" if label == "sqrt" else "fyl2x f2xm1 fscale"
+            extra.append(("pow", a, b, markers, None))
+        check(len(extra) == 15, "incomplete rounding cases")
+    inspect(DEFAULT_DLL, "original", extra=extra)
     seen = {pb.WIN["2.0.60"]}
     players = {}
     for profile in PROFILES:
@@ -335,7 +351,7 @@ def main():
             check(digest not in seen, "duplicate input digest")
             seen.add(digest)
             players.setdefault(profile, resolved)
-            inspect(resolved, profile)
+            inspect(resolved, profile, extra=extra)
     if args.self_test:
         try:
             with redirect_stdout(io.StringIO()):
@@ -367,7 +383,7 @@ def main():
             else:
                 raise RuntimeError(("accepted inactive exponent", role))
         reject_profiles(players)
-    print(f"Checked {len(CASES)*2} routes in the original and {len(seen)-1} player DLLs")
+    print(f"Checked {(len(CASES) + len(extra))*2} routes in the original and {len(seen)-1} player DLLs")
     if len(seen) == 1:
         print("SKIP no player DLL specified")
 
