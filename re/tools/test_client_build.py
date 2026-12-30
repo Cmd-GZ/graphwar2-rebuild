@@ -4,7 +4,7 @@ from contextlib import redirect_stderr
 import hashlib
 from io import BytesIO, StringIO
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import struct
 import subprocess
 import sys
@@ -581,6 +581,30 @@ class Installation(TempCase):
                     self.assertEqual(command[:2], ["cargo", "build"])
                     self.assertNotIn("gw2_portable_mingw", command)
             self.assertNotIn("CARGO_HOME", env)
+
+    def test_cargo_home_follows_the_cargo_working_directory(self):
+        root, caller = self.tmp / "project", self.tmp / "caller"
+        for base in (root, caller):
+            (base / "cache").mkdir(parents=True)
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(caller)
+        env = {"CARGO_HOME": "cache"}
+        with patch.object(toolchain, "ROOT", root):
+            self.assertTrue(toolchain.default_mingw_link(env))
+            config = caller / "cache" / "config.toml"
+            config.touch()
+            self.assertTrue(toolchain.default_mingw_link(env))
+            self.assertFalse(toolchain.default_mingw_link({"CARGO_HOME": str(config.parent)}))
+            config.rename(root / "cache" / "config.toml")
+            self.assertFalse(toolchain.default_mingw_link(env))
+            self.assertTrue(toolchain.default_mingw_link({"CARGO_HOME": str(config.parent)}))
+            self.assertEqual(env["CARGO_HOME"], "cache")
+
+    def test_ambiguous_cargo_home_keeps_the_adapter(self):
+        for env in ({}, {"CARGO_HOME": ""}):
+            self.assertFalse(toolchain.default_mingw_link(env))
+        with patch.object(toolchain, "Path", PureWindowsPath):
+            self.assertFalse(toolchain.default_mingw_link({"CARGO_HOME": "Z:cache"}))
 
     def test_private_math_stays_off_with_local_overrides(self):
         root = self.tmp / "parent" / "project"

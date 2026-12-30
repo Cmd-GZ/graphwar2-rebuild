@@ -34,6 +34,40 @@ class Identity(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mutation_entry(text, False)
 
+    def test_compact_sample_identity(self):
+        code = bytearray(sample.COMPACT[0])
+        image = Mock(image_base=0x400000)
+        image.sec.return_value = {"vaddr": 0, "idx": 1}
+        image.u64.side_effect = lambda va: va + 4096
+        image.read.side_effect = lambda va, size: bytes(size)
+        # Zero displacements point to the byte immediately after each operand.
+        labels = [(str(pc), pc, 1) for pc in range(len(code))]
+        image.symbols.return_value = labels
+
+        def digest():
+            return sample.compact_digest(image, 0, code)
+
+        clean = digest()
+        self.assertEqual(sum(c.args[1] == 257 * 8 for c in image.read.call_args_list), 2)
+        image.image_base += 0x10000
+        self.assertEqual(digest(), clean)
+        code[0x4D] = 1
+        self.assertNotEqual(digest(), clean)
+        code[0x4D] = 0
+        code[0x1FF] = 1
+        self.assertNotEqual(digest(), clean)
+        code[0x1FF] = 0
+        image.read.side_effect = lambda va, n: bytes(n - 1) + bytes([int(n > 16)])
+        self.assertNotEqual(digest(), clean)
+        image.read.side_effect = lambda va, n: bytes(n - 1)
+        with self.assertRaisesRegex(ValueError, "constant"):
+            digest()
+        image.read.side_effect = lambda va, size: bytes(size)
+        for names in ([], labels + [("alias", 0x203, 1)]):
+            image.symbols.return_value = names
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                digest()
+
     def test_header_only_change(self):
         from windows_mutation_threshold import register_code
 

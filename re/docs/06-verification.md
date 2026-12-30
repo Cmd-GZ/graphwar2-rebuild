@@ -20469,3 +20469,29 @@ done
 "$P" -B re/tools/bot_replacement_passes.py --check --build "$D"
 PYTHONPATH=re/tools "$P" -B -m unittest test_bot_replacement_passes
 ```
+
+## 832. Windows 便携构建的配置目录
+
+〔观测〕Wine 11.23 与 §820 的私有工具链。原[构建入口](../../build_support/client_toolchain.py)先按 Python 进程当前目录检查相对 `CARGO_HOME`，启动 Cargo 时却指定源码根目录。若从别处直接调用 Python，配置只在源码根时会漏检，只在调用目录时会误报。`build.cmd` 先 `pushd`，避开了这两种情况。另有显式空值，Cargo 1.99.0 读用户默认目录，旧检查却查当前目录。修正前两个调用目录各做 7 个对照，以上共 4 次误选。现在非空相对路径从源码根检查。显式空值和盘符相对路径保留适配，原样传给子进程。未设置时仍给便携工具链指定私有目录。
+
+〔观测〕构造无依赖的独立库，在两个调用目录各测 13 组。用 `[build]` 下的 `target-dir="from_config"` 和 `rustflags=["--cfg","from_config"]` 区分读取的配置。相对路径分别只在两处之一放配置，另测带父目录、带子目录、绝对、根相对和盘符相对路径。显式空值时测用户默认目录有无配置，无配置时另测相对空目录、绝对空目录、单设 `CARGO_TARGET_DIR` 或 `CARGO_INCREMENTAL`。26 组均符合[选择规则](18-build.md#1-gdextension-入口与两种绑定模式)。配置文件即使只影响下载也保留适配。复跑时给每组单独的用户目录，从源码根执行 `cargo metadata --offline --no-deps --format-version 1` 检查目标目录，另用 `cargo rustc --offline --release --lib --target x86_64-pc-windows-gnu --target-dir .gw2-build/target -- --print cfg` 检查标志。后者显式目标目录优先。
+
+〔观测〕按 §820 在 Wine 中另从 `c9729b87` 的干净导出只替换本次 `client_toolchain.py`，524 项输入清单摘要 `03209424f1fd050500cd3fc233a27b1e1173337124c217151920cc03ede8042e`。无 `re/`、旧目标和导入缓存。首次未设置 `CARGO_HOME`。随后从独立的同级目录两次调用 Python，`CARGO_HOME=.gw2-build\cargo-home`，把仅含 `[net]` 与 `retry = 2` 的临时 `config.toml` 从源码根下的对应目录移到调用目录下的同名目录。三次均有 `GW2_CLIENT_READY` 且反向依赖检查失败。
+
+| 配置位置 | DLL 摘要前缀 | 依赖中 src / compat / re | 与原版错误码不同 |
+|---|---|---|---|
+| 无 | `187344c7267b` | 82 / 1 / 0 | 0 / 36 |
+| 只在源码根 | `e46a46089293` | 82 / 3 / 0 | 18 / 36 |
+| 只在调用目录 | `f5ce2ddbe299` | 82 / 1 / 0 | 0 / 36 |
+
+〔观测〕第二份 DLL 首次在调用前被[正态采样探针](../tools/windows_mutation_sample.py)拒绝。其 `Normal::sample` 位于 `0x2b230`，长 1,281 字节。相对入口 `+0x4d` 取随机源，`+0x90` 取游标，`+0x1de` 与 `+0x1fe` 分别调用均匀采样和指数函数，`+0x4b2` 与 `+0x4b7` 依次乘标准差、加均值。为此形态核对完整函数，9 处相对引用改用目标常量内容，16 处调用改用唯一目标符号。两张 257 项表与 [normal_oracle.py](../tools/normal_oracle.py) 读取的 `rand_distr 0.4.3` 两张表逐字节相同。连同 §820 的 Wine 构建，6 份 DLL 通过静态检查。对新形态分别改动 8 处指令、3 个常量及两张表各一处，13 份反例全部被拒。
+
+〔逐位〕重跑后每份 DLL 的 8 组采样在偏移 13、0、58 各测两次，消耗字数与结果位型均与同机原版相符。每份在 `027f` 和 `037f` 下各 30,106 行数值也与同机原版吻合。另测 36 次错误码对，返回值全部相同，适配组保留两项初值，差异见表。与历史归档的差异仍见 §819。〔未知〕本次相对路径实验未在原生 Windows 重测，未取得作者配置。
+
+复跑时首建沿用 §820，后两次从同级目录执行下列首行。每次部署另存 DLL，用 §819 的独立探针目录和原件，`$ProfileName` 按表顺序取 `msvcrt`、`unchanged`、`msvcrt`。
+
+```powershell
+python -I -X utf8 -B "$Src\build_support\build_client.py" $Zip --build-only --offline --portable
+python -I -B re\tools\windows_mutation_sample.py --check --original game.dll --x87 x87_control.dll --player $Dll
+python -I -B re\tools\windows_player_math.py --check --original game.dll --x87 x87_control.dll --player $Dll --expect-abi vec --errno-pair $ProfileName
+```

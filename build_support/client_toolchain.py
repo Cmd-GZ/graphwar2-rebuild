@@ -261,7 +261,14 @@ def default_mingw_link(env):
                     "LDFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"}
                 or key.startswith(("CARGO_BUILD_", "CARGO_PROFILE_", "CARGO_TARGET_"))):
             return False
+    # Cargo runs in ROOT and treats an empty CARGO_HOME as the user default.
+    # Leave ambiguous drive-relative paths to Cargo without opting into direct linking.
+    if not env.get("CARGO_HOME"):
+        return False
     home = Path(env["CARGO_HOME"])
+    if home.drive and not home.is_absolute():
+        return False
+    home = ROOT / home
     for directory in (home, *(p / ".cargo" for p in (ROOT, *ROOT.parents))):
         for name in ("config.toml", "config"):
             try:

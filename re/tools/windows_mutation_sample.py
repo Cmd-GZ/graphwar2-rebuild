@@ -30,6 +30,65 @@ HEAD, TAIL = 0x01144C50AEF9CBD3, 0xCBE83B7409762C78
 OUTCOMES = {(4, 0xC0231DDBDA9C660B), (6, 0x40233C2FCF61371E)}
 
 
+# One portable adapter build inlines the distribution but outlines the uniform draw.
+# Check the whole body and its inputs without depending on the image layout.
+COMPACT = (1281, "3c0aeaeeb7a87be2c6532d1b4c5808be3853ce3c9cf0a14949c3bc304ec12530")
+
+
+def compact_digest(image, entry, code):
+    body = bytearray(code)
+    refs = bytearray()
+
+    def address(offset):
+        rel = struct.unpack_from("<i", code, offset)[0]
+        body[offset : offset + 4] = bytes(4)
+        return entry + offset + 4 + rel
+
+    for off in (0x6A, 0x71, 0x7A, 0x81, 0x8A, 0x221, 0x22A, 0x233, 0x486):
+        va = image.image_base + address(off)
+        if off in (0x71, 0x81):
+            va = image.u64(va)
+            n = 257 * 8
+        else:
+            n = 16 if off == 0x7A else 8
+        data = image.read(va, n) if va else None
+        if not data or len(data) != n:
+            raise ValueError("missing Normal::sample constant")
+        refs.extend(data)
+    calls = [
+        address(off)
+        for off in (
+            0xF8,
+            0x12F,
+            0x13F,
+            0x16A,
+            0x1DF,
+            0x1FF,
+            0x243,
+            0x282,
+            0x294,
+            0x32C,
+            0x378,
+            0x3B7,
+            0x3CA,
+            0x421,
+            0x431,
+            0x45C,
+        )
+    ]
+    text = image.sec(".text")
+    labels = {pc: set() for pc in calls}
+    for name, start, section, *_ in image.symbols():
+        pc = text["vaddr"] + start
+        if section == text["idx"] and pc in labels:
+            labels[pc].add(name)
+    for pc in calls:
+        if len(labels[pc]) != 1:
+            raise ValueError("ambiguous Normal::sample call")
+        refs.extend(next(iter(labels[pc])).encode("ascii") + b"\0")
+    return sha256(body + refs).hexdigest()
+
+
 def player_entry(image):
     text = image.sec(".text")
     if image.machine != 0x8664 or not image.chars & 0x2000 or not text:
@@ -47,6 +106,8 @@ def player_entry(image):
     size = ends[entry] - entry
     code = image.read(image.image_base + entry, size)
     if (size, sha256(code[:112]).hexdigest()) == INLINE:
+        return entry
+    if size == COMPACT[0] and compact_digest(image, entry, code) == COMPACT[1]:
         return entry
     # Validate the wrapper, direct call target, and RNG access before calling.
     if (
@@ -109,7 +170,8 @@ def measure(path, original, control):
     print(f"image {path.name} {digest} sample={entry:#x}", flush=True)
     dll = C.CDLL(str(path.resolve()), winmode=0x1100)
     address = dll._handle + entry
-    if C.string_at(address, 28) != image.read(image.image_base + entry, 28):
+    length = 28 if original else dict(image.pdata_funcs())[entry] - entry
+    if C.string_at(address, length) != image.read(image.image_base + entry, length):
         raise ValueError("loaded entry does not match disk")
     fn = C.CFUNCTYPE(C.c_double, C.c_void_p, C.c_void_p)(address)
     rows = {}
