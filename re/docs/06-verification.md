@@ -22853,3 +22853,31 @@ llvm-dlltool -m i386:x86-64 -d exports.def -l libprobe_imports.a
 在各自副本用 `cargo rustc --release --offline --locked --target x86_64-pc-windows-gnu --lib`，录像另加 `--features video-codecs`。交叉构建还用 `-Clink-arg=-Wl,-Map,<路径>` 输出直接调用组的映射。全库组追加 `-- -lmsvcrt-os -lmingwex`，限定组追加 `-- -Lnative="$LAB" -lstatic=probe_math -lstatic=probe_imports -lmingwex`，`LAB` 是上述空目录生成库的绝对目录。末行只追加 `-- -Clink-self-contained=yes`，首行用 `cargo build`。CC、CXX、AR 和链接器用工具链的 `x86_64-w64-mingw32-{gcc,g++,ar,gcc}`。
 
 复跑 §819 的 `token_dispatch.py`（首行 `--full`，余下 `--player`）及 `eval_shape.py`（后三行，省去 `--windows-paths`）。`windows_math_routes.py --check --negative --rounding` 四行分别用 `--adapter-ucrt`、`--portable`、`--portable`、`--ucrt`，各重复两库。采样和变异沿用 §777–778 的实调及 §819 的 `--replay-local`。`windows_player_math.py --check --expect-abi vec` 前三行分别加 `--errno-pair unchanged`、`--errno-pair msvcrt`、`--errno-pair msvcrt`，末行只加 `--negative`。负对照成功仅表示检测到差异。
+
+## 908. 各桌面版处理完房间目录后从哪里继续
+
+〔观测〕按[桌面发行清单](../fixtures/desktop_history.tsv)逐份核对 Rust 库摘要，再由[后端实调](../tools/desktop_backend_history.py)运行 31 包、40 个架构切片。Windows 与 Mac 按完整的 `process` 方法路径取入口。Linux 45 至 50 同时查符号和展开范围。后六份 Linux 从根字段偏移筛选候选，再要求五个模块的 `Location`、展开范围、直接调用和 GOT 重定位同时成立。Linux 60 的阳性槽含 `0x9bac98 → 0x3c2530`。本节仅在模拟器执行本地切片，LAN、Global 和独立面板在入口记录参数并立即返回。
+
+| 平台 | 先恢复后端栈再尾跳 Global | Global 返回后端再收尾 | 进入面板前截断的切片 |
+|---|---:|---:|---|
+| Linux x86_64 | 11 | 0 | 45 |
+| Windows x86_64 | 10 | 0 | 45、47、48 |
+| macOS x86_64 | 6 | 4 | 45、47、48 |
+| macOS arm64 | 5 | 4 | 50 |
+
+〔观测〕Mac 两份 53、54、56 的双架构均普通调用，其他所测版本尾跳。Mac 56 与 57 均留有 `/rustc/88d9e12ae…/` 路径。Intel 56 在 `0x15cac6` 调用，Global 先回 `0x15cacb`。57 在 `0x4545d` 尾跳，Global 直接回根节点 `0xc66dc`。ARM 56 在 `0xe28e4` 执行 `bl`，57 在 `0x45650` 执行 `b`。见[逐片台账](../fixtures/desktop_backend_history.tsv)，Windows 用首选映像基址下的 VA，Linux 用 ELF VA，Mac 用切片内虚拟地址。
+
+〔观测〕每片分别组合 LAN 和 Global 有无、正常返回与替换返回寄存器，320 次后端调用都先检查 LAN，Global 尾跳时栈深增量为零，普通调用时返回地址紧跟该指令。另各跑八次根节点切片，固定无客户端、无回放、无 LAN、有 Global。替换返回值、面板有无、后端返回点换不换根字段分别控制。后端持独占借用进入 Global，返回根节点后先归还给原分配。存在面板时再读根字段，若人为换了分配，共享借用落在新对象上。
+
+〔观测〕根节点 288 次到达无面板分支的汇合点。其余 32 次只执行到共享借用写入后，表中 `prefix_end` 是第一条未执行指令。这八个切片没有定位到独立的面板入口，有面板时未核对其正文和释放。其余 32 片有面板时均核对两个参数并见共享、独占依次归还。篡改接收者、栈深及返回等记录共拒绝 298 条，删除借用事件或替换重读位置、归属等共拒绝 1,152 条。旧 12 份检查保留，样本有重叠，不相加。
+
+〔推断〕早期面板可能内联。〔未知〕不能用同一编译器路径唯一确定尾调用的成因、源码形参或发行参数。§825 的编译对照和 C-37 保留。替换根字段仅用于区分是否重读。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/desktop_backend_history.py --check
+for tool in backend_network_history backend_root_history backend_client_history; do
+    "$P" -B "re/tools/$tool.py" --check --negative || exit 1
+done
+"$P" -B -m unittest discover -s re/tools -p test_desktop_backend_history.py
+```

@@ -63,23 +63,44 @@ class Frame:
     arm: bool
     methods: dict
     read: object
+    # The desktop inventory distinguishes release versions within a platform.
+    version: int = 0
+    slots: dict | None = None
+
+    @property
+    def early(self):
+        return 0 < self.version < 53 or self.name == "Win-old"
+
+    @property
+    def absent_lan(self):
+        return U64 - 1 if self.mac and not self.early else (1 << 63) + 1
+
+    @property
+    def got(self):
+        if self.slots is not None:
+            return self.slots
+        return {0x9BA938: self.methods["B"], **GOT} if self.name == "Linux" else {}
 
     @property
     def win(self):
-        return self.name.startswith("Win")
+        return (
+            self.name.startswith("w") if self.version else self.name.startswith("Win")
+        )
 
     @property
     def mac(self):
-        return self.name.startswith("2.")
+        return self.name.startswith("m") if self.version else self.name.startswith("2.")
 
     @property
     def ordinary(self):
+        if self.version:
+            return self.mac and self.version in (53, 54, 56)
         return self.name.startswith(("2.0.53", "2.0.54"))
 
     def addresses(self):
         return dict(
-            L=0xE0 if self.name == "Win-old" else 0x110,
-            G=(0x200 if self.name == "Win-old" else 0x230) if self.win else 0x228,
+            L=0xE0 if self.early else 0x110,
+            G=(0x1F8 if self.early else 0x228) + 8 * self.win,
         )
 
 
@@ -197,12 +218,8 @@ def edges(f):
             op = ins.operands[0]
             if op.type == cs.CS_OP_IMM:
                 addr = op.imm
-            elif (
-                f.name == "Linux"
-                and op.type == cs.CS_OP_MEM
-                and op.mem.base == cs.x86_const.X86_REG_RIP
-            ):
-                addr = GOT.get(ins.address + ins.size + op.mem.disp)
+            elif op.type == cs.CS_OP_MEM and op.mem.base == cs.x86_const.X86_REG_RIP:
+                addr = f.got.get(ins.address + ins.size + op.mem.disp)
             else:
                 continue
             for k in keys:
@@ -270,10 +287,9 @@ def run(f, lan, glob, change):
     map_range(OBJ, 4096)
     map_range(STACK, 0x4000)
     map_range(STOP, 4096)
-    if f.name == "Linux":
-        for p, v in GOT.items():
-            map_range(p, 8)
-            put(p, v)
+    for p, v in f.got.items():
+        map_range(p, 8)
+        put(p, v)
     b, local, g = (f.methods[k] for k in "BLG")
     code = f.read(b)
     map_range(b, len(code))
@@ -290,7 +306,7 @@ def run(f, lan, glob, change):
     offsets = f.addresses()
     u.reg_write(recv, OBJ)
     put(OBJ, 2)
-    put(OBJ + offsets["L"], 0 if lan else (U64 - 1 if f.mac else (1 << 63) + 1))
+    put(OBJ + offsets["L"], 0 if lan else f.absent_lan)
     put(OBJ + offsets["G"], 1 if glob else 0)
     seen = []
 
@@ -324,7 +340,7 @@ def verify(f, edges, seen, lan, glob):
             after == (STOP if tail else edges[key].address + edges[key].size),
             "return pc",
         )
-        wanted = 0xF0 if f.win else 0xB0
+        wanted = 0xF0 if f.win else (0xA0 if f.early else 0xB0)
         if f.mac:
             wanted = (
                 (0xA0 if f.arm else 0xB0) if f.ordinary else (0xB0 if f.arm else 0xD0)
