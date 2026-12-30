@@ -134,25 +134,27 @@ use {
     crate::effect_drawer::EffectDrawer,
     crate::entity_drawer::EntityDrawer,
     crate::function_drawer::FunctionDrawer,
-    crate::graphwar_backend::GraphwarBackend,
     crate::graphwar_color_manager::GraphwarColorManager,
     crate::graphwar_function_manager::GraphwarFunctionManager,
     crate::graphwar_game_client::GraphwarGameClient,
     crate::graphwar_mode_manager::GraphwarModeManager,
+    crate::graphwar_nodes::GraphwarNodes,
     crate::graphwar_plane as gp,
+    crate::graphwar_root_node::GraphwarRootNode,
     crate::graphwar_soldier_manager::SoldierTable,
     crate::graphwar_tick_handler::GraphwarTickHandler,
     crate::obstacle_drawer::ObstacleDrawer,
     godot::classes::{Control, IControl},
     godot::prelude::*,
-    std::cell::RefCell,
-    std::rc::Rc,
 };
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 use {
+    crate::graphwar_backend::GraphwarBackend,
     crate::graphwar_module_container::GraphwarModuleContainer,
     crate::graphwar_obstacle_manager::GraphwarObstacleManager,
+    std::cell::RefCell,
+    std::rc::Rc,
 };
 
 #[cfg(feature = "gdext-bindings")]
@@ -261,20 +263,13 @@ impl GraphwarPlane {
         self as *const Self as usize
     }
 
+    #[cfg(not(feature = "player-build"))]
     fn live_backend(&self) -> Option<Rc<RefCell<GraphwarBackend>>> {
-        use crate::graphwar_nodes::GraphwarNodes;
-        use crate::graphwar_root_node::GraphwarRootNode;
-
-        let node = self.to_gd().upcast::<godot::classes::Node>();
-        #[cfg(not(feature = "player-build"))]
+        let node = self.base().clone().upcast::<godot::classes::Node>();
         if !node.is_inside_tree() {
             return None;
         }
-        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
-        #[cfg(not(feature = "player-build"))]
-        let root = root?;
-        #[cfg(feature = "player-build")]
-        let root = root.unwrap();
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode")?;
         let backend = root.bind().get_graphwar_backend();
         Some(backend)
     }
@@ -478,10 +473,15 @@ impl IControl for GraphwarPlane {
     fn ready(&mut self) {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_ready_calls();
-        let callable = self.to_gd().callable(gp::RESIZED_HANDLER);
+        let callable = self.base().callable(gp::RESIZED_HANDLER);
         let _ = self.base_mut().connect(gp::RESIZED_SIGNAL, &callable);
         self.on_resized();
 
+        #[cfg(feature = "player-build")]
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self.base().clone().upcast(), "GraphwarRootNode").unwrap();
+        #[cfg(feature = "player-build")]
+        let backend = root.bind().get_graphwar_backend();
+        #[cfg(not(feature = "player-build"))]
         let Some(backend) = self.live_backend() else {
             return;
         };
@@ -519,12 +519,14 @@ impl IControl for GraphwarPlane {
         if self.partial_updates.is_empty() {
             return;
         }
-        let backend = self.live_backend();
+        #[cfg(feature = "player-build")]
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self.base().clone().upcast(), "GraphwarRootNode").unwrap();
+        #[cfg(feature = "player-build")]
+        let backend = root.bind().get_graphwar_backend();
         #[cfg(not(feature = "player-build"))]
-        if backend.is_none() {
+        let Some(backend) = self.live_backend() else {
             return self.diag_flush_obstacles();
-        }
-        let backend = backend.unwrap();
+        };
         let backend = backend.borrow();
         let client = backend.client.as_ref();
         let flip = Self::mirror_x_for(client);
@@ -547,12 +549,14 @@ impl IControl for GraphwarPlane {
     fn draw(&mut self) {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_draw_calls();
-        let backend = self.live_backend();
+        #[cfg(feature = "player-build")]
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(self.base().clone().upcast(), "GraphwarRootNode").unwrap();
+        #[cfg(feature = "player-build")]
+        let backend = root.bind().get_graphwar_backend();
         #[cfg(not(feature = "player-build"))]
-        if backend.is_none() {
+        let Some(backend) = self.live_backend() else {
             return self.diag_draw_standalone();
-        }
-        let backend = backend.unwrap();
+        };
         let mut backend = backend.borrow_mut();
         let client = backend.client.as_mut();
 

@@ -100,6 +100,9 @@ class Run(Probe):
                 if original
                 else {p for p, n in m.symbols if n.endswith(parts[-1]) and all(x in n for x in parts[:-1])}
             )
+            if not original and trace and not targets and key in getattr(self, "inline_observers", ()):
+                self.missing_observers.append(key)
+                return
             check(targets, key)
             for p in targets:
                 self.hook(p, f, trace)

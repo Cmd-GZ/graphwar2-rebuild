@@ -302,7 +302,7 @@ pub struct GraphwarSetupControl {
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarSetupControl {
     /// Missing names leave the label untouched. An empty name clears it.
-    pub fn update_name(player_id: u32, row: Gd<Control>, client: &GraphwarGameClient) {
+    fn update_name(player_id: u32, row: Gd<Control>, client: &GraphwarGameClient) {
         let names = client.get_module::<GraphwarNameManager>();
         let mut label =
             GraphwarNodes::get_node_by_name_rec::<Label>(row.clone().upcast(), "PlayerNameLabel")
@@ -314,7 +314,7 @@ impl GraphwarSetupControl {
     }
 
     /// Missing ranks and ranks without a loaded icon share the empty texture.
-    pub fn update_rank(
+    fn update_rank(
         player_id: u32,
         row: Gd<Control>,
         client: &GraphwarGameClient,
@@ -325,18 +325,19 @@ impl GraphwarSetupControl {
             GraphwarNodes::get_node_by_name_rec::<Control>(row.clone().upcast(), "RankIcon")
                 .unwrap();
         let ranks = ranks.borrow();
-        if let Some(texture) = ranks
-            .get_rank(player_id)
-            .and_then(|rank| loader.get_rank_texture(rank))
-        {
-            icon.call("set_texture", &[texture.to_variant()]);
+        if let Some(rank) = ranks.get_rank(player_id) {
+            if let Some(texture) = loader.get_rank_texture(rank) {
+                icon.call("set_texture", &[texture.to_variant()]);
+            } else {
+                icon.call("set_texture", &[loader.get_empty_texture().to_variant()]);
+            }
         } else {
             icon.call("set_texture", &[loader.get_empty_texture().to_variant()]);
         }
     }
 
     /// Each slot keeps its previous textures until the new graphics are available.
-    pub fn update_soldiers(
+    fn update_soldiers(
         player_id: u32,
         row: Gd<Control>,
         client: &GraphwarGameClient,
@@ -844,35 +845,50 @@ impl IControl for GraphwarSetupControl {
                         let Some(team) = teams.get_team(pid) else {
                             continue;
                         };
-                        let (existing, parent) = match team {
-                            GraphwarTeam::Team1 => (self.team1_entries.get(&pid), "Team1Container"),
-                            GraphwarTeam::Team2 => (self.team2_entries.get(&pid), "Team2Container"),
-                        };
-                        let row = if let Some(row) = existing {
-                            row.clone()
-                        } else {
-                            let mut container = GraphwarNodes::get_node_by_name::<VBoxContainer>(
-                                self.base_mut().clone().upcast(),
-                                parent,
-                            )
-                            .unwrap();
-                            let scene = match team {
-                                GraphwarTeam::Team1 => &self.team1_entry_scene,
-                                GraphwarTeam::Team2 => &self.team2_entry_scene,
-                            };
-                            let row = scene.instantiate_as::<Control>();
-                            container.add_child(&row);
-                            let entries = match team {
-                                GraphwarTeam::Team1 => &mut self.team1_entries,
-                                GraphwarTeam::Team2 => &mut self.team2_entries,
-                            };
-                            entries.insert(pid, row.clone());
-                            self.connect_entry_buttons(pid, row.clone());
-                            row
-                        };
-                        Self::update_soldiers(pid, row.clone(), client, &loader);
-                        Self::update_name(pid, row.clone(), client);
-                        Self::update_rank(pid, row.clone(), client, &loader);
+                        match team {
+                            GraphwarTeam::Team1 => {
+                                if let Some(row) = self.team1_entries.get(&pid) {
+                                    let row = row.clone();
+                                    Self::update_soldiers(pid, row.clone(), client, &loader);
+                                    Self::update_name(pid, row.clone(), client);
+                                    Self::update_rank(pid, row.clone(), client, &loader);
+                                } else {
+                                    let mut container = GraphwarNodes::get_node_by_name::<VBoxContainer>(
+                                        self.base_mut().clone().upcast(),
+                                        "Team1Container",
+                                    )
+                                    .unwrap();
+                                    let row = self.team1_entry_scene.instantiate_as::<Control>();
+                                    container.add_child(&row);
+                                    self.team1_entries.insert(pid, row.clone());
+                                    self.connect_entry_buttons(pid, row.clone());
+                                    Self::update_soldiers(pid, row.clone(), client, &loader);
+                                    Self::update_name(pid, row.clone(), client);
+                                    Self::update_rank(pid, row.clone(), client, &loader);
+                                }
+                            }
+                            GraphwarTeam::Team2 => {
+                                if let Some(row) = self.team2_entries.get(&pid) {
+                                    let row = row.clone();
+                                    Self::update_soldiers(pid, row.clone(), client, &loader);
+                                    Self::update_name(pid, row.clone(), client);
+                                    Self::update_rank(pid, row.clone(), client, &loader);
+                                } else {
+                                    let mut container = GraphwarNodes::get_node_by_name::<VBoxContainer>(
+                                        self.base_mut().clone().upcast(),
+                                        "Team2Container",
+                                    )
+                                    .unwrap();
+                                    let row = self.team2_entry_scene.instantiate_as::<Control>();
+                                    container.add_child(&row);
+                                    self.team2_entries.insert(pid, row.clone());
+                                    self.connect_entry_buttons(pid, row.clone());
+                                    Self::update_soldiers(pid, row.clone(), client, &loader);
+                                    Self::update_name(pid, row.clone(), client);
+                                    Self::update_rank(pid, row.clone(), client, &loader);
+                                }
+                            }
+                        }
                     }
                 }
 

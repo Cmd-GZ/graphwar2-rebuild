@@ -179,7 +179,11 @@ class Rebuilt(PlayerRoom):
         self.wr(empty, b"\xff" * 16)
         self.wr(self.scene + 0x80, Q(empty, 0, 0, 0, 808, 17, 10, 11, 1))
         self.guard, self.axis = self.alloc(64), self.alloc(64)
-        self._hook("::GraphwarPlane>::live_backend", self.backend)
+        if self.legacy or any(n.endswith("::GraphwarPlane>::live_backend") for _, n in self.symbols):
+            self._hook("::GraphwarPlane>::live_backend", self.backend)
+        else:
+            from plane_root import install_plane_root
+            install_plane_root(self, self.symbols, self._hook)
         self._hook("::InitTracker>::assert_constructed", lambda u: 0)
         if self.legacy:
             self.hook_legacy_control()

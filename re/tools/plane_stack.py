@@ -181,11 +181,29 @@ def inline_layout(m, process, end):
     # Read the scale selector and the Rc base used to access client.modules.
     flip = find("cmp byte ptr [rsp", "jne ", "movss dword ptr [rsp")
     check(text[flip].endswith("], 0"))
-    owners = [i - 1 for i, op in enumerate(text) if op == "mov rbx, qword ptr [rax + 0x238]"]
-    check(len(owners) == 2 and all(text[i].startswith("mov rax, qword ptr [rsp") for i in owners))
-    warm, cold = owners
-    check(tag < flip < warm < cold)
-    check(code[tag + 3].operands[0].imm == code[warm].address and slot(warm, 1) == slot(cold, 1))
+    # Some builds load the module Rc once before testing the texture.
+    # Others load it separately in the two branches.
+    hoisted = text[tag - 3] == "mov r15, qword ptr [rax + 0x238]"
+    if hoisted:
+        owner = tag - 4
+        check(text[owner].startswith("mov rax, qword ptr [rsp"))
+        check([i for i, op in enumerate(text) if op.endswith("[rax + 0x238]")] == [owner + 1])
+        reads = [i for i, op in enumerate(text) if op == "mov rax, qword ptr [r15 + 0x10]"]
+        check(len(reads) == 2, ("inline module reads", reads))
+        warm, cold = reads
+        check(code[tag + 1].operands[0].imm in {op.address for op in code[warm + 1:cold]})
+        for i in reads:
+            check(text[i + 5:i + 7] == ["mov qword ptr [r15 + 0x10], rax", "lea rdi, [r15 + 0x18]"])
+            check(text[i + 7].startswith("call 0x"))
+        check(text[warm + 7] == text[cold + 7], "inconsistent module calls")
+    else:
+        owners = [i - 1 for i, op in enumerate(text) if op == "mov rbx, qword ptr [rax + 0x238]"]
+        check(len(owners) == 2 and all(text[i].startswith("mov rax, qword ptr [rsp") for i in owners))
+        warm, cold = owners
+        check(slot(warm, 1) == slot(cold, 1))
+        owner = warm
+    check(tag < flip < warm < cold and code[tag + 3].operands[0].imm == code[warm].address)
+    backend = slot(owner, 1)
 
     # Follow Vec::iter from ptr + (len << 4) to the common clear on exhaustion.
     length = find(f"mov rcx, qword ptr [{base} + 0x60]", "test rcx, rcx", "je ", "mov rax, rcx")
@@ -199,13 +217,14 @@ def inline_layout(m, process, end):
     check(text[ptr] == f"mov {reg}, qword ptr [{base} + 0x58]")
     done = code[length + 2].operands[0].imm
     if done != code[clear].address:
-        # The recording build first reloads the Rc and its borrow counter.
+        # The cleanup may first reload the Rc and its borrow counter.
+        borrow = "rcx" if hoisted else "rdi"
         check(done == code[clear - 2].address
               and text[clear - 2].startswith("mov rax, qword ptr [rsp")
-              and text[clear - 1].startswith("mov rdi, qword ptr [rsp")
-              and slot(clear - 1, 1) == slot(warm, 1)
+              and text[clear - 1].startswith(f"mov {borrow}, qword ptr [rsp")
+              and slot(clear - 1, 1) == backend
               and slot(clear - 2, 1) != slot(clear - 1, 1)
-              and text[clear + 1:clear + 3] == ["dec qword ptr [rdi + 0x10]", "dec qword ptr [rax]"],
+              and text[clear + 1:clear + 3] == [f"dec qword ptr [{borrow} + 0x10]", "dec qword ptr [rax]"],
               "unrecognized queue cleanup")
 
     # LLVM either spills the cursor across calls or keeps it in a callee-saved register.
@@ -269,7 +288,13 @@ def inline_layout(m, process, end):
     check(fields[1][0] == fields[0][0] + 1, "rectangle x/y loads")
     if spilled:
         check(fields[0][0] == start, "rectangle load after reload")
-    return code[tag].address, code[step].address, drawer, parent, slot(warm, 1), cursor, slot(flip, 0)
+    def current(u, sp):
+        if hoisted:
+            check(u.reg_read(x86_const.UC_X86_REG_R15) == m.rq(m.rq(sp + backend) + 0x238),
+                  "stale module pointer at texture test")
+        return cursor(u, sp)
+
+    return code[tag].address, code[step].address, drawer, parent, backend, current, slot(flip, 0)
 
 
 def inline_update(t, process, end):
@@ -420,7 +445,6 @@ def player(path):
     for parts, f in [
         ((p + " as ", "::WithBaseField>::base_mut"), t.begin),
         (("::InaccessibleGuard<", p + "> as ", "::drop"), t.end),
-        ((p + ">::live_backend",), lambda u: claim(m.owner)),
         (("::InitTracker>::assert_constructed",), lambda u: 0),
         (("::Control>>::from_obj_sys_weak",), weak),
         (("::Control>::get_size",), t.size),
@@ -433,6 +457,11 @@ def player(path):
         (("::AxisDrawer>>::bind_mut",), axis_mut),
     ]:
         m.hooks[one(*parts)] = f
+    if locate(p + ">::live_backend"):
+        m.hooks[one(p + ">::live_backend")] = lambda u: claim(m.owner)
+    else:
+        from plane_root import install_plane_root
+        install_plane_root(m, symbols)
     if locate("::FunctionDrawer>::update_transform") or locate("::FunctionDrawer>::draw"):
         m.hooks[one("::FunctionDrawer>::update_transform")] = t.lines
         m.hooks[one("::FunctionDrawer>::draw")] = t.comets

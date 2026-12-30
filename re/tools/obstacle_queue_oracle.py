@@ -593,7 +593,14 @@ class Player(MiniEmu):
                 self.hooks[pc] = lambda _: 0
             if plane + ">>::owned_cast::<" in name and "::Control>" in name:
                 self.hooks[pc] = lambda u: self.wr(u.reg_read(DI), struct.pack("<3Q", 0, 1, 2))
-        hook(lambda _: self.claim(self.owner), plane + ">::live_backend")
+        self.direct_root = not locate(plane + ">::live_backend")
+        self.root_clones = None
+        if self.direct_root:
+            from plane_root import install_plane_root
+            hook(lambda u: u.reg_write(DX, 2) or 1, "::Control>>::from_obj_sys_weak")
+            install_plane_root(self, symbols)
+        else:
+            hook(lambda _: self.claim(self.owner), plane + ">::live_backend")
         # Either overview entry may be inlined. Check the live argument for
         # each surviving entry, even when the ELF contains both symbols.
         modules = locate("::GraphwarDrawUtil>::from_modules")
@@ -816,7 +823,12 @@ class Player(MiniEmu):
         if self.rd(u.reg_read(SI), u.reg_read(DX)) == b"clone":
             if self.inline_update:
                 check(self.rd(u.reg_read(DI), 16) == struct.pack("<2Q", 1, 2), "Control clone")
-            self.clones.append(len(self.seen))
+            # Before borrowing the backend a separate Control clone finds the root.
+            if self.direct_root and self.root_clones is not None and not self.rq(self.owner + 16):
+                check(not self.seen and not self.clones, "late root clone")
+                self.root_clones += 1
+            else:
+                self.clones.append(len(self.seen))
         return 0
 
     def claim(self, ptr):
@@ -892,6 +904,7 @@ class Player(MiniEmu):
         )
 
     def process_once(self):
+        self.root_clones = 0
         sp = self.STACK_BASE + self.STACK_SIZE - 0x2008
         self.wq(sp, self.RET_SENTINEL)
         self.uc.reg_write(SP, sp)
@@ -902,6 +915,8 @@ class Player(MiniEmu):
         else:
             self.uc.emu_start(self.process, self.RET_SENTINEL, count=3000000)
         check(self.uc.reg_read(IP) == self.RET_SENTINEL)
+        check(self.root_clones == int(self.direct_root), "root clone count")
+        self.root_clones = None
         if self.gdext.mode == "lazy" and self.method_binds is not None:
             check(self.pending_key is None, "unused Scene cache hit")
 
