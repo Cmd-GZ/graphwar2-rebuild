@@ -7,6 +7,12 @@ Observe queue publication, the state borrow and the first roster reader.
 keeps the pair first but requires a FunctionFire length load after the conflict
 check and before the exclusive marker. --length-first-preload additionally
 requires the length write before the pair in set_state.
+--scheduler-matrix checks a separate four-build Android experiment. None of
+its additional instruction schedules are accepted by the ordinary flags.
+--legacy-scheduler-matrix checks the Rust 1.96.0 builds with a separate
+report_fired_function and queue writes inside the two sending methods.
+Only the matrix flags verify a pending_build.sh series. Other player
+arguments are for behavioral comparisons without a build manifest.
 No live device or socket. Synthetic prior borrows affect guest memory only.
 """
 
@@ -19,9 +25,17 @@ import struct
 from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_WRITE, arm64_const as a
 
+from pending_schedule import (
+    LEGACY_SCHEDULES,
+    NO_PRE,
+    SCHEDULES,
+    add_matrix_args,
+    check_matrix_args,
+    inspect_stores,
+)
 from history_recording_pair import ArmRoom
 from linux_oracle import LinuxOracle, _require as require
-from player_machine import player_elf_machines
+from player_machine import player_elf_machines, rustc_196
 from crossarch_emu import STACK, STACK_SZ
 
 HIGH = 1 << 63
@@ -55,23 +69,22 @@ class Conflict(Exception):
     """Stopped before the borrow panic."""
 
 
-def field_sequence(recs, role):
-    require(role in ("A", "B"), ("unknown order", role))
-    expected = (
-        ["cap", "ptr", "release", "len", "drop"]
-        if role == "A"
-        else ["len", "cap", "ptr", "release", "drop"]
-    )
-    require([k for k, pc in recs] == expected, ("stores", expected, recs))
-    sites = dict(recs)
-    require(sites["cap"] == sites["ptr"] and len(set(sites.values())) == 4, ("store sites", sites))
-
-
 class Probe:
     def __init__(self, path, role, preload):
         self.role = role
         self.preload = preload
         m = self.m = ArmRoom(path)
+        self.legacy = role in LEGACY_SCHEDULES
+        if self.legacy:
+            require(path and rustc_196(path), "expected a Rust 1.96.0 player")
+            self.senders = {
+                30: m.pick("::GraphwarGameStateManager>::send_game_state_info"),
+                FIRE: m.pick("::GraphwarGameStateManager>::report_fired_function"),
+            }
+            self.end = {x: min(pc for pc, _ in m.names if pc > x) for x in self.senders.values()}
+            for tag, addr in self.senders.items():
+                label = "notify" if tag == 30 else "report"
+                m.uc.hook_add(UC_HOOK_CODE, self.entry, label, begin=addr, end=addr)
         self.state = m.pick("::GraphwarGameStateManager>::set_state") if path else 0x4AE398
         self.query = m.pick("::GraphwarTurnManager>::get_current_turn_soldiers") if path else 0x49AA78
         self.push = m.pick("::GraphwarEventQueue>::add_event") if path else 0x3D7A40
@@ -152,6 +165,15 @@ class Probe:
             lr = uc.reg_read(a.UC_ARM64_REG_X30)
             require(self.rc_sites.setdefault("dispatch", lr - 4) == lr - 4)
             require(m.u32(lr - 4) == 0x94000000 | (((pc - lr + 4) // 4) & 0x3FFFFFF))
+        if key in ("notify", "report"):
+            require(pc == self.senders[self.tag])
+            require(x == (m.queue if key == "notify" else self.g))
+            require(y & (255 if key == "notify" else 0xFFFFFFFF) == self.phase)
+            call = uc.reg_read(a.UC_ARM64_REG_X30) - 4
+            require(m.u32(call) == 0x94000000 | (((pc - call) // 4) & 0x3FFFFFF))
+            caller = self.state if key == "notify" else m.remote
+            require(caller <= call < min(p for p, _ in m.names if p > caller))
+            require(self.rc_sites.setdefault(key, call) == call, ("sender call", key))
         if key == "push":
             require(x == m.queue + 24 and m.rq(m.queue + 16) == MUT)
             require(m.rq(y) == HIGH + self.tag)
@@ -164,6 +186,36 @@ class Probe:
             self.check_queue([(30, self.phase)])
             require(m.rq(m.queue + 16) == 0 and self.words() == self.old)
 
+    def publication(self, pc, addr, width, value):
+        """Legacy code writes directly inside each sender, bypassing add_event."""
+        m = self.m
+        q = m.queue
+        writing = self.slot <= addr < self.slot + 72
+        if not writing and addr not in (q + 16, q + 48):
+            return
+        sender = self.senders[self.tag]
+        require(sender <= pc < self.end[sender] and width == 8, ("queue owner", self.tag, hex(pc)))
+        require(m.rq(self.g - 8) == MUT)
+        if addr == q + 16 and value == MUT:
+            require(not self.copied and m.rq(addr) == 0)
+            return
+        require(m.rq(q + 16) == MUT)
+        if addr == q + 48:
+            require(not self.copied and m.rq(addr) + 1 == value)
+            require(self.rc_sites.setdefault(f"enqueue_{self.tag}", pc) == pc)
+        elif writing:
+            require(m.rq(q + 48) == self.count + 1)
+            off = addr - self.slot
+            if off == 0:
+                require(self.rc_sites.setdefault(f"tag_{self.tag}", pc) == pc)
+            self.copied.append(off)
+        else:
+            require(value == 0 and self.copied == [64, 32, 40, 48, 56, 16, 24, 0, 8], "queue copy")
+            require(m.rq(self.slot) == HIGH + self.tag)
+            payload = m.rd(self.slot + 8, 1)[0] if self.tag == 30 else m.u32(self.slot + 8)
+            require(payload == self.phase, ("queue payload", payload))
+            self.trace.append("copied")
+
     def memory(self, u, access, addr, width, value, unused):
         if not self.active:
             return
@@ -171,6 +223,8 @@ class Probe:
         pc = u.reg_read(a.UC_ARM64_REG_PC)
         write = access == UC_MEM_WRITE
         value &= MUT
+        if self.legacy and write:
+            self.publication(pc, addr, width, value)
         if self.track:
             if not write:
                 self.span_reads.append((addr, width, pc))
@@ -197,6 +251,8 @@ class Probe:
                 require(m.rq(self.g - 8) == MUT, ("pending outside state loan", self.tag, hex(pc)))
             if not write:
                 if self.tag == FIRE and not self.reads:
+                    if self.legacy:
+                        require(pc == self.senders[FIRE] + 16, ("first reader", hex(pc)))
                     require(self.words() == self.old and self.ids() == self.before_ids)
                     self.consumers.append((pc, self.ids()))
                 self.reads.append(pc)
@@ -221,6 +277,9 @@ class Probe:
                 require(self.rc_sites.setdefault(field, pc) == pc)
             self.trace.append((name, value))
             if addr == self.t - 8 and value == self.hold:
+                if self.role == "legacy-no-post":
+                    require(not self.track and not self.stores, "release must precede replacement")
+                    self.track = True
                 require(self.track and m.rq(self.g - 8) == MUT and m.rq(self.t - 8) == self.hold + 1)
                 self.middle = self.words()
                 self.stores.append(("release", pc))
@@ -259,6 +318,11 @@ class Probe:
         self.loan_checks = []
         self.old, self.before_ids = self.words(), self.ids()
         start = self.m.rq(self.m.queue + 48)
+        if self.legacy:
+            cap, ptr, head, self.count = struct.unpack("<4Q", self.m.rd(self.m.queue + 24, 32))
+            require(0 <= self.count < cap and head < cap)
+            self.slot = ptr + ((head + self.count) % cap) * 72
+            self.copied = []
         self.active = True
         try:
             self.send(tag, value)
@@ -268,19 +332,27 @@ class Probe:
         require(not self.track and m.rq(self.g - 8) == 0 and m.rq(self.g - 24) == 1)
         require(m.rq(self.t - 8) == self.hold and m.rq(self.t - 24) == 1)
         trace = [("gsmref", 2), ("gsm", MUT)] + (["state"] if tag == 30 else [])
-        trace += [("queue", MUT), "push", ("queued", start + 1), ("queue", 0)]
+        if self.legacy:
+            trace += ["notify" if tag == 30 else "report", ("queue", MUT),
+                      ("queued", start + 1), "copied", ("queue", 0)]
+        else:
+            trace += [("queue", MUT), "push", ("queued", start + 1), ("queue", 0)]
         if tag == 30:
-            field_sequence(self.stores, self.role)
+            self.audit_span()
             trace += [("turnref", 2), ("turn", 1 + self.hold), "query"]
             trace += [
                 ("turn", self.hold) if k == "release" else ("turnref", 1) if k == "drop" else k
                 for k, pc in self.stores
             ]
             require(self.final == self.words())
-            require(self.middle == (self.final if self.role == "B" else self.final[:2] + self.old[2:]))
+            middle = self.final
+            if self.role in ("A", "legacy-plain"):
+                middle = self.final[:2] + self.old[2:]
+            elif self.role == "legacy-no-post":
+                middle = self.old
+            require(self.middle == middle)
             self.sites.append(self.stores)
             self.releases.append((self.old[2], self.final[2], self.middle[0], self.middle[2]))
-            self.audit_span()
         else:
             require(self.reads and self.ids() == tuple(x for x in self.before_ids if x != value))
         trace += [("gsm", 0), ("gsmref", 1)]
@@ -288,23 +360,44 @@ class Probe:
         self.observed.append((tag, value, self.words()[0], self.ids()))
 
     def audit_span(self):
-        # Between first replacement and the Rc decrement, require a straight-line
-        # span with no other memory traffic, branch, callback or list reader.
+        # From first store (possibly borrow release) to the Rc decrement, require
+        # a straight-line span with only the specified reads and writes.
         start, end = self.stores[0][1], self.stores[-1][1]
+        bound = 36 if self.role == "legacy-neither" else 32
+        require(0 <= end - start <= bound, "unexpected publication span")
         rows = list(self.disasm.disasm_lite(self.m.rd(start, end + 4 - start), start))
-        ops = [op for _, _, op, _ in rows]
-        if self.role == "A":
-            require(ops == "str str ldr ldr str subs str".split(), ops)
+        inspect_stores(self.role, self.stores, rows)
+        if self.legacy:
+            # Reacquire the Rc pointer from the frame in the two no-pre builds.
+            reads = {
+                "legacy-plain": [(8, None), (12, self.t - 24)],
+                "legacy-no-pre": [(4, self.t - 8), (20, None), (24, self.t - 24)],
+                "legacy-no-post": [(4, None), (8, self.t - 24)],
+                "legacy-neither": [(4, None), (12, self.t - 8), (24, None), (28, self.t - 24)],
+            }
+            expected = reads[self.role]
+            require(len(expected) == len(self.span_reads), self.span_reads)
+            for (offset, addr), (p, n, pc) in zip(expected, self.span_reads, strict=True):
+                require(n == 8 and pc == start + offset)
+                require(STACK <= p <= STACK + STACK_SZ - 8 if addr is None else addr == p)
+        elif self.role == "A":
             require(len(self.span_reads) == 2)
             (p, n, pc), other = self.span_reads
             require(STACK <= p < STACK + STACK_SZ and n == 8 and pc == start + 8)
             require(other == (self.t - 24, 8, start + 12))
+        elif self.role in NO_PRE:
+            reads = self.span_reads
+            if self.role == "C-neither":
+                require(len(reads) == 3, reads)
+                p, n, pc = reads[0]
+                require(STACK <= p <= STACK + STACK_SZ - 8 and n == 8 and pc == start + 4)
+                reads = reads[1:]
+                offset = 12
+            else:
+                offset = 4
+            require(reads == [(self.t - 8, 8, start + offset), (self.t - 24, 8, end - 8)], reads)
         else:
-            require(
-                ops == "str sub subs str str str".split() and not self.span_reads, (ops, self.span_reads)
-            )
-        require(len(rows) * 4 == end + 4 - start)
-        require({pc for pc, _, op, _ in rows if op == "str"} == {pc for _, pc in self.stores})
+            require(not self.span_reads, self.span_reads)
 
     def setup(self):
         self.send(30, 1)
@@ -355,7 +448,9 @@ class Probe:
             self.releases
             == (
                 [(0, 6, 8, 0), (5, 6, 8, 5), (6, 1, 4, 6)]
-                if self.role == "A"
+                if self.role in ("A", "legacy-plain")
+                else [(0, 6, 0, 0), (5, 6, 8, 5), (6, 1, 8, 6)]
+                if self.role == "legacy-no-post"
                 else [(0, 6, 8, 6), (5, 6, 8, 6), (6, 1, 4, 1)]
             ),
             self.releases,
@@ -391,9 +486,21 @@ def negatives(path, role, preload):
 
     p = Probe(path, role, preload)
     p.setup()
-    p.role = "B" if role == "A" else "A"
-    with TestCase().assertRaisesRegex(AssertionError, "stores"):
+    if role in LEGACY_SCHEDULES:
         p.refresh(2, False)
+        # Swap the first two observed fields, leaving span size and PCs intact.
+        first, second = p.stores[:2]
+        p.stores[:2] = [(second[0], first[1]), (first[0], second[1])]
+        with TestCase().assertRaisesRegex(AssertionError, "store order"):
+            p.audit_span()
+        p.pump()
+        p.end[p.senders[FIRE]] = p.senders[FIRE]
+        with TestCase().assertRaisesRegex(AssertionError, "queue owner"):
+            p.issue(FIRE, min(SOLDIERS))
+    else:
+        p.role = "B" if role == "A" else "A"
+        with TestCase().assertRaisesRegex(AssertionError, "store order"):
+            p.refresh(2, False)
     p = Probe(path, role, preload)
     p.setup()
     p.refresh(2, False)
@@ -429,17 +536,28 @@ def main():
     parser.add_argument("--length-first-preload", type=Path, action="append", default=[])
     parser.add_argument("--player", type=Path, action="append", default=[])
     parser.add_argument("--pair-first-preload", type=Path, action="append", default=[])
+    add_matrix_args(parser)
     args = parser.parse_args()
-    players = player_elf_machines(args.player, args.pair_first_preload, args.length_first_preload)
+    groups = args.player, args.pair_first_preload, args.length_first_preload
+    matrix = args.legacy_scheduler_matrix or args.scheduler_matrix
+    check_matrix_args(parser, args, groups)
+    players = player_elf_machines(*groups, matrix or [])
     if not players:
         parser.error("supply a named Android player to compare")
     require(all(arch == 183 for arch in players.values()), "expected AArch64")
     expected = run(None, "A", False)
     if args.negative:
         negatives(None, "A", False)
-    for path in players:
-        role = "B" if path in args.length_first_preload else "A"
-        preload = path not in args.player
+    if args.legacy_scheduler_matrix:
+        runs = zip(matrix, LEGACY_SCHEDULES, (False,) * 4, strict=True)
+    elif args.scheduler_matrix:
+        # A build with the right field order but the wrong read span must fail.
+        runs = zip(args.scheduler_matrix, SCHEDULES,
+                   (True, True, True, False), strict=True)
+    else:
+        runs = ((p, "B" if p in args.length_first_preload else "A", p not in args.player)
+                for p in players)
+    for path, role, preload in runs:
         require(run(path, role, preload) == expected, "different observations")
         if args.negative:
             negatives(path, role, preload)

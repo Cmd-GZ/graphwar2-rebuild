@@ -20317,3 +20317,64 @@ done
   --id-first "$D/arm96/order.so" --id-first "$D/arm96/orderpos.so" \
   --id-first "$D/arm99/order.so" --id-first "$D/arm99/orderpos.so" --id-first "$D/arm99/plainpos.so"
 ```
+
+## 827. 待发名单的写入和首读发生在哪一步
+
+[§744](#744-android-待发名单何时能被读取) 的三份玩家库都提前读长度。这一结论限于当时的产物。另取 `36a23716` 的玩家源码，固定 ARM64、API 24 和 release，分别用 Rust 1.96.0 配 NDK r27-beta2、1.99.1 配 r27c。`early`、`late`、`both` 分别禁用机器调度、寄存器分配后调度、两者。仅向顶层 crate 加参数。以下顺序按指令选择后、两次调度各自的前后排列，禁用的阶段保留前后对照。记录编译过程和普通构建的成品在各组内逐字节相同。
+
+〔观测〕[写入](../tools/pending_store_codegen.py)用 P 表示成对写容量和指针，L 写长度，R 归还回合借用，D 递减强引用。A 为 PRLD，B 为 LPRD，C 为 PLRD，D 型为 RPLD。[首读](../tools/pending_read_codegen.py)另用 W 表示先写游戏状态独占标记，R 表示先读长度，二者都在冲突检查之后。两个 R 属于不同操作。
+
+| 工具链与观察点 | plain | early | late | both |
+|---|---|---|---|---|
+| 1.96.0 写入 | CCDDA | CCCCB | CCDDD | CCCCC |
+| 1.99.1 写入 | CCCCB | CCCCB | CCCCC | CCCCC |
+| 1.99.1 首读 | WWRRR | WWWWR | WWRRR | WWWWW |
+
+〔观测〕原件在 `0x4ae4cc/d0/dc` 按 A 写。令 H 为 `handle_server_remote_event`，R 为 `report_fired_function`，Q 为 `add_event`。原件 H 在 `0x3e7fe8` 查冲突、`0x3e7ff8` 写独占标记、`0x3e8004` 调 R，R 在 `0x4ab5ec` 首读，`0x4ab650` 调 Q。上述 1.96.0 的四库[保留 H 调 R](../tools/pending_read_outlined.py)，四次 IR 快照和五个机器阶段均先标记再调用，Q 已内联进 R。1.99.1 则把 R 内联进 H，仍调用 Q。普通构建的两次内联成本分别为 170、165，阈值同为 250。对未内联的另一条边，编译器在该次尝试时均称定义不可用。
+
+〔观测〕[单独换代码生成单元数](../tools/pending_unit_calls.py)。两工具链的 1 单元均在 R 首读、R 写入队列，4 和 8 单元均在 H 首读、Q 写入。显式关闭 LTO 的 4、8、16 单元均在 `retain` 首读，进入它的调用边又有差别。可见保留 R、首读顺序一致、写序一致各自都不足以证明方法边界相同。不能由一个内联备注反推最终调用。
+
+〔逐位〕三次独立目录的[清单](../tools/pending_manifest.py)各 57 项，35 个库按内容去重各 25 份。两两[比较](../tools/pending_compare.py)同角色的 222 段代码，每组均有 197 段原字节相同，余下 25 段均为 H。〔观测〕按第一与第二、第一与第三、第二与第三的顺序，差异分别限于 73、77、77 对日志模板地址中的 80、85、88 个指令字。第三次 `legacy/unit/{cgu1,cgu4,off4}` 的事件正文模板也移动了 177 字节。以 cgu1 为例，`0x4166a8` 的地址对从 `0x17e973` 改指 `0x17ea24`，各自唯一的完整模板相同，仍调用 `0x7f599c`。逐处校验参数准备、分支和消费者，拒绝模糊的正文地址。未比较整库语义或实际日志输出，地址变化量并非以后构建的固定要求。
+
+在 Linux x86_64 的仓库根执行。需已缓存依赖、两个含 ARM64 Android 目标的工具链、两份 NDK 及对应原件。D、E 为已存在父目录下两个尚不存在的绝对路径，编译器参数填 bin 目录，NDK 参数填根目录。重复构建多次时用独立目录两两比较。
+
+```bash
+set -e -o pipefail
+export CARGO_HOME="$PWD/.reference/cargo-home"
+P="$PWD/.reference/venv/bin/python"
+for out in "$D" "$E"; do
+  bash re/tools/pending_build.sh "$out" "$BIN99" "$NDK27C" "$BIN96" "$NDK27BETA2"
+  "$P" -B re/tools/pending_manifest.py --check --dir "$out"
+  for tool in pending_store_codegen pending_read_codegen pending_unit_calls; do
+    "$P" -B "re/tools/$tool.py" --check --dir "$out"
+  done
+  "$P" -B re/tools/pending_read_outlined.py --check --dir "$out/legacy" --compare-remarks "$out"
+done
+"$P" -B re/tools/pending_compare.py --check --first "$D" --second "$E"
+```
+
+## 828. 名单替换期间哪些调用能读到内容
+
+沿用[上节](#827-待发名单的写入和首读发生在哪一步)的源码、工具链和命令变量。除两组调度对照外，[七份玩家库](../tools/pending_boundaries.py)包括两组普通构建、交换 NDK 的两组、1.96.0 在 r27c 额外指定 v0 符号的一组，以及两种编译器配 r27-beta2 的 API 29 两组。下列均为 Unicorn 离线执行，连接、时钟、调度和指定异常由工具提供。
+
+〔逐位〕两组各四库与原件执行[房主](../tools/pending_server.py)同时发射、顺序发射和超时，两条模拟连接的受测字节分别相同。〔观测〕各组检查入队、分派、写序及[客户端](../tools/pending_visibility.py)借用。七库与原件另行[观察读回](../tools/pending_readback.py)。原件每次实际提交在 `0x3bc2ec` 和 `0x4ab71c` 先后读到删除前后的长度，超时跳过这两处。同步处 `0x4a71c8` 仍读一次，第二轮按事件 37 在 `0x4abb08` 读取。每种模式另检漏记、错序和重复记录的负例。
+
+〔观测〕[替换窗口](../tools/pending_reentry.py)从容量 8、长度 6 换到容量 4、长度 1。原件和三份 1.99.1 各 29 个指令切点，四份 1.96.0 各 30 个，跳过模拟导入入口。每次重建现场，分别插入一次发射或一次处理队列，随后丢弃虚拟机。236 次发射中，228 次只读到游戏状态的独占标记，另 8 次在解除独占后读到新名单中的 250。236 次队列处理均未访问名单。仅归还回合借用还不够。〔未知〕普通运行会否在这些指令间插入同样调用。
+
+〔观测〕[清理路径](../tools/pending_cleanup.py)分别从状态 2、4 制造回合借用冲突，或在已持有共享借用的查询处模拟抛出。八库每库四种情况，按两层着陆点检查恢复前的状态。原件冲突位置分别为 `224:54`、`231:54`。模拟展开不验证系统展开器、跨线程时序或设备运行。
+
+〔观测〕另用[§826](#826-三条特效读取指令能否确定源码写法) 的两个 Android `plain.so` 检查普通入口。其端口发送调用在 `0x3b5fe4`、`0x3d0600`，均由 `x1/x2` 传发送端、`x3` 传端口消息，结果经 `x0` 指向的栈槽返回。原件与上节普通构建用 `x1` 传消息、`x8` 指向结果。旧探针在新库把空寄存器当消息地址，读到模拟地址零处的 ELF 头，未进入对局。现从调用前后指令和帧地址识别传参，独立校验消息和处理器位置。〔逐位〕补测两库的三模式两端受测字节亦相同。〔观测〕首读均提前，写入分别为 A、B。C-41 仍保留指令和调用边界差异。
+
+```bash
+for tool in pending_server pending_visibility; do
+  "$P" -B "re/tools/$tool.py" --check --negative --scheduler-matrix "$D"/{plain,early,late,both}.so
+  "$P" -B "re/tools/$tool.py" --check --negative --legacy-scheduler-matrix "$D"/legacy/{plain,early,late,both}.so
+done
+"$P" -B re/tools/pending_boundaries.py --check --negative --dir "$D"
+for tool in pending_cleanup pending_readback pending_reentry; do
+  "$P" -B "re/tools/$tool.py" --check --dir "$D"
+done
+# F is the build root from section 826.
+"$P" -B re/tools/pending_server.py --check --negative --player "$F/arm96/plain.so" --length-first-arm "$F/arm99/plain.so"
+"$P" -B re/tools/pending_visibility.py --check --negative --pair-first-preload "$F/arm96/plain.so" --length-first-preload "$F/arm99/plain.so"
+```

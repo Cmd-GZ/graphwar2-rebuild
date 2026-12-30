@@ -3,13 +3,21 @@
 
 Compare Android 2.0.60 with each supplied player library. Advance the guest
 clock and supply two in-memory peers. No OS listener, control channel, native
-thread or real device. Guest call and store hooks make assertions, not edits.
+thread or real device. The optional scheduler matrix takes four builds of
+one crate: normal, machine scheduler off, post-RA scheduler off, both off.
+--legacy-scheduler-matrix selects the 1.96 builds, including their direct
+FIFO and staging writes. Never infer a matrix from the observed sequence.
+Only the matrix flags verify a pending_build.sh series. Other player
+arguments are for behavioral comparisons without a build manifest.
+Guest call and store hooks make assertions, not edits.
 """
 
 import argparse
 import gc
 from hashlib import sha256
 import json
+import re
+import subprocess
 from pathlib import Path
 from struct import pack, unpack
 
@@ -26,6 +34,15 @@ from crossarch_emu import MAGIC, STACK, STACK_SZ
 from history_recording_pair import ArmRoom
 from linux_oracle import LinuxOracle, _require as check
 from player_machine import player_elf_machines, rustc_196
+from pending_schedule import (
+    LEGACY_SCHEDULES,
+    NO_PRE,
+    SCHEDULES,
+    add_matrix_args,
+    check_matrix_args,
+    inspect_stores,
+    split_sender_offset,
+)
 from server_connection_oracle import frame
 
 HIGH = 1 << 63
@@ -33,28 +50,89 @@ MUT = (1 << 64) - 1
 PC = a.UC_ARM64_REG_PC
 LR = a.UC_ARM64_REG_X30
 SP = a.UC_ARM64_REG_SP
-ORDER = {"A": "cap ptr release len drop", "B": "len cap ptr release drop"}
-SPAN = {"A": "str str ldr ldr str subs str", "B": "str sub subs str str str"}
 
 
-def inspect_stores(order, stores, actual):
-    """Constrain every instruction between the first write and the final Rc decrement."""
-    check([name for name, pc in stores] == ORDER[order].split(), ("store order", order, stores))
-    sites = dict(stores)
-    check(sites["cap"] == sites["ptr"] and len(set(sites.values())) == 4, "pair store")
-    check(
-        [op for pc, size, op, args in actual] == SPAN[order].split(),
-        ("unexpected publication span", actual),
-    )
-    check(
-        {pc for pc, size, op, _ in actual if op == "str"} == set(sites.values()),
-        "unexpected writes",
-    )
-    start = stores[0][1]
-    check(
-        all(size == 4 and pc == start + i * 4 for i, (pc, size, _, _) in enumerate(actual)),
-        "discontinuous publication span",
-    )
+class LegacyQueue:
+    """In the 1.96 matrix some enqueue sites bypass GraphwarEventQueue::add_event."""
+
+    INLINE = {
+        "ColorManager::add_team_color": (61,),
+        "ColorManager::send_all_info_events": (61,),
+        "TurnManager::next_turn": (43, 49),
+        "TurnManager::send_all_info_events": (47,),
+        "TurnManager::set_turn_mode": (47,),
+        "ObstacleManager::clear_obstacles": (39,),
+        "ObstacleManager::add_obstacle": (40,),
+        "GameStateManager::send_game_state_info": (30,),
+        "GameStateManager::send_game_name_info": (29,),
+        "GameStateManager::set_turn_count": (58,),
+        "GameStateManager::start_game": (5, 6),
+        "GameStateManager::handle_new_connection_event": (6,),
+        "GameStateManager::fire_functions": (33,),
+        "GameStateManager::handle_function_points": (38,),
+    }
+
+    def __init__(self, m, path):
+        self.m = m
+        self.growth, self.flushed = [], 0
+        # Use actual symbol extents, not an unbounded nearest-name lookup.
+        self.ranges = []
+        wanted = set(self.INLINE) | {"EventQueue::add_event", "EventQueue::send_buffer"}
+        rows = subprocess.check_output(["nm", "-S", "-C", "--defined-only", path], text=True)
+        for row in rows.splitlines():
+            hit = re.fullmatch(
+                r"(\w+) (\w+) [Tt] (<)?gw2_rebuild::\w+::Graphwar(\w+)(>)?::(\w+)", row
+            )
+            if not hit or bool(hit[3]) != bool(hit[5]):
+                continue
+            name = f"{hit[4]}::{hit[6]}"
+            if name in wanted:
+                start, size = int(hit[1], 16), int(hit[2], 16)
+                check(size > 0, name)
+                self.ranges.append((range(start, start + size), name))
+        check(sorted(n for _, n in self.ranges) == sorted(wanted), "legacy queue methods")
+
+    def install(self, queue):
+        self.queue = queue
+        for offset in (48, 72):
+            addr = queue + offset
+            check(self.m.rq(addr) == 0, "initial queue length")
+            self.m.uc.hook_add(UC_HOOK_MEM_WRITE, self.observe, begin=addr, end=addr + 7)
+
+    def observe(self, u, op, addr, width, value, _):
+        m = self.m
+        n = m.rq(addr)
+        if value <= n:
+            return
+        check(n + 1 == value and width == 8 and m.rq(self.queue + 16) == MUT, "queue growth")
+        pc = u.reg_read(PC)
+        (owner,) = [name for span, name in self.ranges if pc in span]
+        if owner == "EventQueue::send_buffer":
+            # One batch of 13 events. Its copies count only once.
+            check(m.tick_count == 5 and addr == self.queue + 48 and self.flushed == n)
+            check(m.rq(self.queue + 72) == 13)
+            self.flushed += 1
+            return
+        staged = addr == self.queue + 72
+        check(m.rd(self.queue + 80, 1) == bytes([staged]))
+        self.growth.append((m.tick_count, owner, staged))
+        if m.stage:
+            check(owner == "GameStateManager::send_game_state_info" and not staged)
+            m.trace.append("queue")
+
+    def direct(self, rows):
+        check(len(rows) == len(self.growth), "queue length trace")
+        check(self.flushed == 13 and sum(row[2] for row in self.growth) == 13, "staged count")
+        direct = []
+        for (tick, tag), (time, owner, staged) in zip(rows, self.growth, strict=True):
+            check(time == tick and (not staged or tick == 5), "publication time")
+            if owner == "EventQueue::add_event":
+                direct.append(tag)
+            else:
+                check(tag in self.INLINE[owner], ("inline tag", tag, owner))
+        check(len(rows) - len(direct) == (42 if self.m.timeout else 40 if self.m.sim else 37),
+              "inline count")
+        return direct
 
 
 class Host(ArmRoom):
@@ -104,6 +182,10 @@ class Host(ArmRoom):
         self.new = method(0x482CC4, "GameServer", "new")
         self.sub = method(0x486BC8, "EventHandler", "subscribe_to_event")
         self.port_high = self.reference or rustc_196(path)
+        self.legacy = None
+        if order in LEGACY_SCHEDULES:
+            check(path and self.port_high, "expected a 1.96 player")
+            self.legacy = LegacyQueue(self, path)
         if path and self.port_high and any(
             n == "gw2_rebuild::graphwar_server_connection_handler::GraphwarServerConnectionHandler<L>::new"
             for _, n in self.names
@@ -209,14 +291,30 @@ class Host(ArmRoom):
             not hasattr(self, "handler") and self.net == ["bind", "local", 7],
             "listener initialization",
         )
-        check(self.rq(self.x(1)) == (HIGH if self.port_high else MUT))
-        check(self.rd(self.x(1) + 8, 2) == pack("<H", 35469), "port")
+        # Some player builds pass the sender in x1/x2 and return via x0.
+        # Check both address calculations before emulating the channel send.
+        site = self.uc.reg_read(LR) - 24
+        block = self.disasm.disasm_lite(self.rd(site, 28), site)
+        split = split_sender_offset(block, self.port, self.port_high)
+        if split is None:
+            payload, self.port_result = self.x(1), self.x(8)
+        else:
+            fp = self.uc.reg_read(a.UC_ARM64_REG_X29)
+            payload, self.port_result = self.x(3), self.x(0)
+            check(not self.reference and payload == fp - split, "port argument")
+            check(self.port_result == fp - 0x30, "port result")
+        check(self.rq(payload) == (HIGH if self.port_high else MUT), "port discriminant")
+        check(self.rd(payload + 8, 2) == pack("<H", 35469), "port")
         # Original moves the handler after registration. Players keep one receiver.
         if self.reference:
             self.handler = self.uc.reg_read(SP) + 0x70
         else:
             (self.handler,) = self.handlers
-            check(self.handler == self.uc.reg_read(SP) + (0x30 if self.port_high else 0x40))
+            offset = 0x30 if self.port_high else (0x48 if split else 0x40)
+            if self.order in NO_PRE:
+                check(not self.port_high)
+                offset = 0x50
+            check(self.handler == self.uc.reg_read(SP) + offset, "handler stack slot")
         self.queue = self.rq(self.handler)
         container = self.rq(self.handler + 56)
         check(
@@ -224,7 +322,10 @@ class Host(ArmRoom):
             and self.rq(self.queue) == 21
             and self.rq(self.queue + 48) == 1
         )
-        check(len(self.registrations) == 88 and self.tags == [30])
+        check(len(self.registrations) == 88 and self.tags == ([] if self.legacy else [30]), "initial enqueue")
+        if self.legacy:
+            check(self.legacy.queue == self.queue)
+            check(self.legacy.growth == [(0, "GameStateManager::send_game_state_info", False)])
         regs = {
             self.rq(b + 16) + 24: self.rq(self.rq(b + 24) + 8)
             for b in LinuxOracle.buckets(self, container + 24, 32)
@@ -375,7 +476,7 @@ class Host(ArmRoom):
                 u.reg_write(a.UC_ARM64_REG_X0, 0)
             else:
                 self.installed()
-                self.wq(self.x(8), HIGH + 1 if self.port_high else MUT - 1)
+                self.wq(self.port_result, HIGH + 1 if self.port_high else MUT - 1)
             u.reg_write(PC, u.reg_read(LR))
         elif pc == self.sub:
             self.handlers.add(self.x(0))
@@ -402,6 +503,8 @@ class Host(ArmRoom):
         elif pc == self.state:
             if k == 0:
                 self.g = self.x(0)
+                if self.legacy:
+                    self.legacy.install(self.rq(self.g + 216))
                 check(self.x(1) & 255 == 1)
             else:
                 self.begin(self.x(1) & 255, u.reg_read(LR) - 4)
@@ -442,6 +545,8 @@ class Host(ArmRoom):
             check(k == self.sync and self.rd(self.g + 288, 1) == b"\4")
             owner = self.u32(self.x(1) + 32)
             check(self.active_points is None and owner in self.ids(), "points owner")
+            check(self.loan == getattr(self, "points_loan", self.loan), "points loan site")
+            self.points_loan = self.loan
             self.active_points = (owner, self.ids())
             self.access = []
 
@@ -462,6 +567,7 @@ class Host(ArmRoom):
         )
         self.trace = []
         self.stores = []
+        self.turn_reads = []
         self.stage = dict(
             tick=self.tick_count, site=hex(site), phase=phase, old=self.words(), loan=hex(self.loan)
         )
@@ -488,6 +594,8 @@ class Host(ArmRoom):
             return
         if self.pending <= addr < self.pending + 24:
             check(self.callback != 30, "pending header accessed during GameStateInfo callback")
+            if self.callback == 37:
+                check(self.active_points is not None, "points access outside the consumer")
             if self.active_points is not None:
                 check(self.rq(self.g - 8) == MUT)
                 if not self.access:
@@ -509,6 +617,8 @@ class Host(ArmRoom):
             for j in range(0, width, 8):
                 self.stores.append((("cap", "ptr", "len")[(addr - self.pending + j) // 8], pc))
         if not write:
+            if self.stores and self.t - 24 <= addr < self.t:
+                self.turn_reads.append((pc - self.stores[0][1], addr - self.t, width))
             return
         if addr == self.t - 8:
             if value == 1:
@@ -532,18 +642,34 @@ class Host(ArmRoom):
     def commit(self):
         m = self.stage
         start, end = self.stores[0][1], self.stores[-1][1] + 4
-        check(0 < end - start <= 32)
+        limit = 40 if self.legacy else 36 if self.order in NO_PRE else 32
+        check(0 < end - start <= limit)
         inspect_stores(
             self.order,
             self.stores,
             list(self.disasm.disasm_lite(self.rd(start, end - start), start)),
         )
+        reads = {
+            "A": [(12, -24, 8)],
+            "B-no-pre": [(4, -8, 8), (20, -24, 8)],
+            "C-neither": [(12, -8, 8), (24, -24, 8)],
+            "legacy-plain": [(12, -24, 8)],
+            "legacy-no-pre": [(4, -8, 8), (24, -24, 8)],
+            "legacy-no-post": [(8, -24, 8)],
+            "legacy-neither": [(12, -8, 8), (28, -24, 8)],
+        }
+        check(self.turn_reads == reads.get(self.order, []), ("turn reads", self.turn_reads))
         expected = ["queue", "strong", "borrow", "query"] + (["free"] if m["old"][0] else [])
         check(self.trace == expected, ("publication phases", self.trace))
         check(self.tail() == m["queued"])
         final = self.words()
         check(final[0] == 4 and self.ids() == (self.next if len(self.stages) == 2 else self.first))
-        check(self.middle == (final if self.order == "B" else final[:2] + m["old"][2:]))
+        middle = final
+        if self.order in ("A", "legacy-plain"):
+            middle = final[:2] + m["old"][2:]
+        elif self.order == "legacy-no-post":
+            middle = m["old"]
+        check(self.middle == middle, "roster at turn release")
         m.update(
             done=self.ids(), during=self.middle[2], stores=[hex(pc) for name, pc in self.stores]
         )
@@ -603,8 +729,9 @@ class Host(ArmRoom):
             len(targets) == 2
             and all({a[4], b[4]} == targets for a, b in zip(self.events[::2], self.events[1::2]))
         )
-        check(self.tags.count(37) == len(self.first) and self.tags.count(38) == 1)
-        check(self.tags.count(33) == len(self.first))
+        published = [tag for _, tag in self.enqueues] if self.legacy else self.tags
+        check(published.count(37) == len(self.first) and published.count(38) == 1)
+        check(published.count(33) == len(self.first))
         check(
             [t for k, conn, t in self.calls if t != 1]
             == [4, 4, 8, 8]
@@ -617,6 +744,8 @@ class Host(ArmRoom):
         check(all(self.tx.values()))
         check(self.bulk == [(5, 0, 13)], ("batched setup", self.bulk))
         expected_tags = [t for k, t in self.enqueues if not (self.reference and k == 5 and t == 56)]
+        if self.legacy:
+            expected_tags = self.legacy.direct(self.enqueues)
         check(self.tags == expected_tags, "queue method vs released queue")
         check(
             [(k, active) for k, active, pc in self.effect_releases]
@@ -632,6 +761,8 @@ class Host(ArmRoom):
                     sha256=sha256(self.data).hexdigest(),
                     stages=self.stages,
                     points=self.acks,
+                    points_loan=hex(self.points_loan),
+                    points_entry=hex(self.points),
                     reader=hex(self.reader),
                     queued=len(self.enqueues),
                     calls=len(self.calls),
@@ -670,16 +801,38 @@ def downlink(raw, first):
     return n, len(raw), sha256(raw).hexdigest()
 
 
-def negatives(players, length_first):
+def negatives(players, length_first, matrix=(), legacy=()):
     """Perturb only the expected order or a private copy of an observation."""
     from unittest import TestCase
 
     tc = TestCase()
     for path in [None, *players]:
-        wrong = "A" if path in length_first else "B"
+        if legacy and path is not None:
+            wrong = LEGACY_SCHEDULES[legacy.index(path) ^ 1]
+        elif matrix and path is not None:
+            # Switching the pre-RA scheduler changes the stack slot first.
+            # Switching just the late scheduler changes the store sequence.
+            other = SCHEDULES[matrix.index(path) ^ 1]
+            with tc.assertRaisesRegex(AssertionError, "handler stack slot"):
+                Host(path, "simultaneous", other).play()
+            gc.collect()
+            wrong = SCHEDULES[matrix.index(path) ^ 2]
+        else:
+            wrong = "A" if path in length_first else "B"
         with tc.assertRaisesRegex(AssertionError, "store order"):
             Host(path, "simultaneous", wrong).play()
         gc.collect()
+    if legacy:
+        probe = Host(legacy[0], "simultaneous", LEGACY_SCHEDULES[0])
+        probe.play()
+        with tc.assertRaisesRegex(AssertionError, "inline tag"):
+            probe.legacy.direct([(0, 29)] + probe.enqueues[1:])
+        with tc.assertRaisesRegex(AssertionError, "queue length trace"):
+            probe.legacy.direct(probe.enqueues[:-1])
+        probe.legacy.flushed -= 1
+        with tc.assertRaisesRegex(AssertionError, "staged count"):
+            probe.legacy.direct(probe.enqueues)
+        print("rejected wrong initial tag, missing enqueue and incomplete staging")
     host = Host(None, "simultaneous", "A")
     host.play()
     rows = host.stores
@@ -707,21 +860,29 @@ def main():
     p.add_argument("--check", action="store_true", required=True)
     p.add_argument("--length-first-arm", type=Path, action="append", default=[])
     p.add_argument("--player", type=Path, action="append", default=[])
+    add_matrix_args(p)
     args = p.parse_args()
     check(__debug__, "requires assertions")
-    players = player_elf_machines(args.player, args.length_first_arm)
+    matrix = args.scheduler_matrix or []
+    legacy = args.legacy_scheduler_matrix or []
+    check_matrix_args(p, args, (args.player, args.length_first_arm))
+    players = player_elf_machines(args.player, args.length_first_arm, matrix, legacy)
     if not players or set(players.values()) != {183}:
         p.error("requires Android ARM64 players")
     for mode in ("simultaneous", "sequential", "timeout"):
         expected = Host(None, mode, "A").play()
         for path in players:
             order = "B" if path in args.length_first_arm else "A"
+            if matrix:
+                order = SCHEDULES[matrix.index(path)]
+            if legacy:
+                order = LEGACY_SCHEDULES[legacy.index(path)]
             actual = Host(path, mode, order).play()
             check(actual == expected, ("wire, released queue or dispatch", mode))
             print(mode, "two endpoint streams, enqueue tags and request calls match")
             gc.collect()
     if args.negative:
-        negatives(players, args.length_first_arm)
+        negatives(players, args.length_first_arm, matrix, legacy)
 
 
 if __name__ == "__main__":
