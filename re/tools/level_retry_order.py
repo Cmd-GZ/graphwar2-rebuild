@@ -200,7 +200,7 @@ def windows_room(mode, path):
     return m, refs, sites, panic
 
 
-def run(path, mode, tag, *, mach=None, boxes=None):
+def run(path, mode, tag, *, mach=None, boxes=None, arm_stores=None):
     android = tag == "android"
     pe = tag == "windows"
     if pe:
@@ -391,6 +391,9 @@ def run(path, mode, tag, *, mach=None, boxes=None):
                 check(size == (1 if pe else 4), ("futex word width", tag, size))
             if v >= 2**63:
                 v -= 2**64
+            if arm_stores is not None and k in ("buffer", "Q"):
+                check(android, "ARM64 writer only")
+                arm_stores[len(out["changes"])] = u.reg_read(a64c.UC_ARM64_REG_PC), size
             out["changes"].append([k, v - d])
 
     m.uc.hook_add(UC_HOOK_MEM_WRITE, write, begin=min(notes), end=max(notes) + 1)

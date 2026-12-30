@@ -22397,3 +22397,37 @@ done
 "$p" -B re/tools/replay_capture_pair.py --check --player "$L" --negative
 "$p" -B re/tools/level_retry_order.py --check --negative --player "$L" --player "$A"
 ```
+
+## 895. 两次队列写入的先后取决于哪些编译条件
+
+〔观测〕[§893](#893-清空位置表的方法属于谁) 的 ARM64 差异位于清空**事件缓冲**时，发生在地形回调之前。Android 原件 `generate_level_custom 0x3dc29c` 在 `0x3dc314` 把队列 `Rc` 分配块 `+16` 的借用标志写为 −1，`0x3dc318` 把 `+72` 的暂存长度清零。二者都是 8 字节写入。这组观察在 Linux 宿主上的 ARM64 模拟器取得，未在 Android 真机运行。
+
+〔观测〕固定玩家源码，Android ARM64 API 29，关闭默认特性，启用 `player-build`，ELF 符号用 v0。只给工作区的玩家 crate 传 `-Ccodegen-units=N` 或 `-Copt-level=…`，其余参数沿用 release。下表记载每次开始新地形前的两次写入，含同版同源码的默认重建。〔逐位，限库文件〕各工具链默认重建和显式 16 单元的产物均与各自首次构建逐字节相同。
+
+| 工具链 | 1 单元 | 4 单元 | 8 单元 | 16 单元 | 32 单元 | 优化 2 | 优化 s |
+|---|---|---|---|---|---|---|---|
+| Rust 1.96.0 与 NDK r27-beta2 | 借用先 | 长度先 | 借用先 | 长度先 | 长度先 | 借用先 | 借用先 |
+| Rust 1.99.1 与 NDK r27c | 借用先 | 借用先 | 借用先 | 借用先 | 借用先 | 借用先 | 借用先 |
+
+〔观测〕[写入检查](../tools/level_retry_schedule.py)从原件 19 案中找出 18 案的 27 次地形回调。每次先读出原件轨迹中的三次写入，最后一次归还借用。只有显式要求验证反序时才把前两次对换，另外 9 次结束发送时的清空保持原序。要求每份库的 291 次观察和 1,074 次选定写入都符合声明，包括非队列字段。长度先写的库与原件严格比较会有 54 个写入序位不同。将两份默认库的声明互换，均在锁中毒案的第二次写入被拒绝。
+
+〔观测〕Rust 1.96.0 默认库的 `0x40de08 / 0x40de0c` 与改动前 `bb05c35b` 的 `0x4183c0 / 0x4183c4` 都先清长度。1.99.1 两份默认库都先写借用。除两份重复的 16 单元构建外，逐库核对 16 份。另有同一源码下两条写入分属不同代码区间的样本，不能把回调间的相邻记录等同于相邻机器指令。
+
+〔观测〕另用 §893 同一份源码，Windows GNU 1.96.0 仅给玩家 crate 加 `-Csymbol-mangling-version=v0`，严格检查通过 19 案。未指定 v0 的那次检查停在旧符号定位，未执行到玩家写入，不能据此判断其写序。
+
+〔推断〕设置不同的代码生成单元数就足以改变这两次写入的相对次序，无需调整源码。保留严格对拍入口，反序仍报差。〔未知〕原件的构建参数组合、所有优化阶段以及这两个写点之间是否存在本组回调未覆盖的观察方式。
+
+用相同源码分别生成 A 和 B 两份 ARM64 库，传入配置好的 1.96.0 与 NDK r27-beta2。A 取 8 单元，B 取 16 单元。目录 T 用独立的目标目录。交叉链接器、CC 和 AR 见构建章。最后一条严格检查预期在 B 报写序不符。
+
+```bash
+export RUSTFLAGS=-Csymbol-mangling-version=v0
+for n in 8 16; do
+    cargo rustc --locked --offline --release -p gw2-rebuild --lib --no-default-features \
+        --features player-build --target aarch64-linux-android --target-dir "$T" -- -Ccodegen-units="$n"
+    cp "$T/aarch64-linux-android/release/libgw2_rebuild.so" "$T/$n.so"
+done
+p=.reference/venv/bin/python
+"$p" -B re/tools/level_retry_schedule.py --borrow-first "$T/8.so" --length-first "$T/16.so"
+"$p" -B re/tools/level_retry_order.py --check --negative --player "$T/8.so"
+"$p" -B re/tools/level_retry_order.py --check --player "$T/16.so"
+```
