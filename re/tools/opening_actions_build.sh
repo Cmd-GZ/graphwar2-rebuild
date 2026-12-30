@@ -16,12 +16,9 @@ gsm=src/graphwar_game_state_manager.rs
 turn=src/graphwar_turn_manager.rs
 mkdir "$out/candidate"
 candidate="$out/candidate/game.rs"
-if [[ -n ${ACTION_REVISION:-} ]]; then
-    [[ $ACTION_REVISION =~ ^[0-9a-f]{40}$ ]]
-    git -C "$root" show "$ACTION_REVISION:$gsm" > "$candidate"
-else
-    cp "$tools/../../$gsm" "$candidate"
-fi
+action_revision=${ACTION_REVISION:-5c54b2211fcc93baad4c8ba5a1ea5c70469c7c94}
+[[ $action_revision =~ ^[0-9a-f]{40}$ ]]
+git -C "$root" show "$action_revision:$gsm" > "$candidate"
 printf '%s  %s\n' \
     e15cf51987a2a0018bdab6fdd38cc15d5a4c2b6cd61cef805a05221a5d52f647 "$gsm" \
     14373f1db58a36d944896c26085b9fae1c9271bd078cf9ab0d9606e4e57ee7d7 "$turn" \

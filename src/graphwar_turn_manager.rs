@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
-use crate::graphwar_life_manager::LifeState;
+use crate::graphwar_life_manager::GraphwarLifeManager;
 use crate::graphwar_mode_manager::{GraphwarModeManager, TimeMode};
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
-use crate::graphwar_soldier_manager::SoldierTable;
-use crate::graphwar_team_manager::{GraphwarTeam, TeamTable};
+use crate::graphwar_soldier_manager::GraphwarSoldierManager;
+use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
@@ -157,7 +157,7 @@ impl GraphwarTurnData {
 pub struct GraphwarTurnManager {
     pub self_weak: Weak<RefCell<Self>>,
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
-    pub container: Weak<RefCell<GraphwarModuleContainer>>,
+    pub modules: Weak<RefCell<GraphwarModuleContainer>>,
     pub data: Arc<Mutex<GraphwarTurnData>>,
 }
 
@@ -192,13 +192,13 @@ impl GraphwarTurnManager {
     pub fn new(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
-        container: Weak<RefCell<GraphwarModuleContainer>>,
+        modules: Weak<RefCell<GraphwarModuleContainer>>,
     ) -> Rc<RefCell<Self>> {
         let manager = Rc::new_cyclic(|weak| {
             RefCell::new(Self {
                 self_weak: weak.clone(),
                 event_queue,
-                container,
+                modules,
                 data: Arc::new(Mutex::new(GraphwarTurnData::new())),
             })
         });
@@ -235,13 +235,13 @@ impl GraphwarTurnManager {
     /// Advance to the next turn, emit `TurnInfo` announcements, and schedule `EndOfTurnInfo`.
     pub fn next_turn(&mut self) {
         {
-            let life = GraphwarModuleContainer::get_module_wk::<LifeState>(&self.container).unwrap();
+            let life_manager = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules).unwrap();
             let mut data = self.data.lock().unwrap();
             match data.mode {
                 TurnMode::SequentialTurns => {
                     for _ in 0..data.rotation.ids.len() {
                         if let Some((player_id, soldier_id)) =
-                            Self::next_soldier(&mut data, &life.borrow())
+                            Self::next_soldier(&mut data, &life_manager.borrow())
                         {
                             self.event_queue
                                 .borrow_mut()
@@ -261,7 +261,7 @@ impl GraphwarTurnManager {
                         for _ in 0..count {
                             player.current = player.current.wrapping_add(1) % count;
                             let sid = player.ids[player.current];
-                            if let Some(true) = life.borrow().get_alive(sid) {
+                            if let Some(true) = life_manager.borrow().get_alive(sid) {
                                 found = true;
                                 self.event_queue
                                     .borrow_mut()
@@ -292,7 +292,7 @@ impl GraphwarTurnManager {
     }
 
     /// Try one player. The caller decides how many players to visit.
-    fn next_soldier(data: &mut GraphwarTurnData, life: &LifeState) -> Option<(u32, u32)> {
+    fn next_soldier(data: &mut GraphwarTurnData, life: &GraphwarLifeManager) -> Option<(u32, u32)> {
         let players = data.rotation.ids.len();
         if players == 0 {
             return None;
@@ -321,10 +321,10 @@ impl GraphwarTurnManager {
 
     fn start_turn_timer(&mut self) {
         let tick =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules).unwrap();
         let now = tick.borrow().current_tick;
         let modes =
-            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.container).unwrap();
+            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
         let mode = modes.borrow().time_mode;
         let mut data = self.data.lock().unwrap();
         data.start_timer(now, mode);
@@ -415,52 +415,67 @@ impl GraphwarTurnManager {
     pub fn initialize_players_turns(&mut self) {
         #[cfg(feature = "player-build")]
         use rand::thread_rng;
-        use rand::{seq::SliceRandom, Rng};
-
-        let manager =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container).unwrap();
-        let mut players: Vec<_> = manager.borrow().get_all_players().map(|&id| id).collect();
+        use rand::seq::SliceRandom;
         #[cfg(not(feature = "player-build"))]
         let thread_rng = crate::_scaffold::server_scope::turn_stream(&self.event_queue);
-        players.shuffle(&mut thread_rng());
 
-        // Every registered player is expected to have a team. An unassigned
-        // player stays in the list and is looked up again under the same lock.
+        let player_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules).unwrap();
+        let mut remaining_players: Vec<_> = player_manager.borrow().get_all_players().map(|&id| id).collect();
+        remaining_players.shuffle(&mut thread_rng());
+
         let mut data = self.data.lock().unwrap();
         data.rotation.ids.clear();
-        while !players.is_empty() {
-            for side in [GraphwarTeam::Team1, GraphwarTeam::Team2] {
-                if let Some(i) = players.iter().position(|&pid| {
-                    let teams = GraphwarModuleContainer::get_module_wk::<TeamTable>(&self.container)
-                        .unwrap();
-                    let team = teams.borrow().get_team(pid);
-                    team == Some(side)
-                }) {
-                    data.rotation.ids.push(players[i]);
-                    players.remove(i);
-                }
+        // An unassigned player stays in the list and is retried under this lock.
+        // Each pass takes the first remaining member of team one and then team two.
+        while !remaining_players.is_empty() {
+            if let Some(i) = remaining_players.iter().position(|&id| self.player_on_team(id, GraphwarTeam::Team1)) {
+                data.rotation.ids.push(remaining_players[i]);
+                remaining_players.remove(i);
+            }
+
+            if let Some(i) = remaining_players.iter().position(|&id| self.player_on_team(id, GraphwarTeam::Team2)) {
+                data.rotation.ids.push(remaining_players[i]);
+                remaining_players.remove(i);
             }
         }
 
-        let shift = (thread_rng().gen::<f64>() * data.rotation.ids.len() as f64) as usize;
-        for _ in 0..shift {
-            let player = data.rotation.ids.remove(0);
-            data.rotation.ids.push(player);
+        #[cfg(feature = "player-build")]
+        let draw = rand::random::<f64>();
+        #[cfg(not(feature = "player-build"))]
+        let draw = rand::Rng::gen::<f64>(&mut thread_rng());
+        for _ in 0..(draw * data.rotation.ids.len() as f64) as usize {
+            let first_player = data.rotation.ids.remove(0);
+            data.rotation.ids.push(first_player);
         }
     }
 
-    /// Populate each registered player's [`TurnHolder`] with their owned soldiers.
-    pub fn initialize_soldiers_turns(&mut self) {
-        let manager =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.container).unwrap();
-        let players: Vec<_> = manager.borrow().get_all_players().map(|&id| id).collect();
-        for pid in players {
-            let owners =
-                GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
-            let soldiers = owners.borrow().get_soldiers_from_owner(pid);
-            let mut data = self.data.lock().unwrap();
-            data.players.insert(pid, TurnHolder { ids: soldiers, current: 0 });
+    fn player_on_team(&self, player_id: u32, team: GraphwarTeam) -> bool {
+        let team_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
+
+        if let Some(player_team) = team_manager.borrow().get_team(player_id) {
+            return player_team == team;
         }
+        false
+    }
+
+    /// Refresh every registered player's list. Entity removal owns stale entries.
+    pub fn initialize_soldiers_turns(&mut self) {
+        let player_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules).unwrap();
+        let current_players: Vec<u32> = player_manager.borrow().get_all_players().map(|&id| id).collect();
+
+        for player_id in current_players {
+            self.initialize_player_soldiers(player_id);
+        }
+    }
+
+    fn initialize_player_soldiers(&self, player_id: u32) {
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+        let player_soldiers = soldier_manager.borrow().get_soldiers_from_owner(player_id);
+
+        let holder = TurnHolder { ids: player_soldiers, current: 0 };
+
+        let mut data = self.data.lock().unwrap();
+        data.players.insert(player_id, holder);
     }
 
     /// Remove an entity from the active player table without changing the rotation order or other rosters.

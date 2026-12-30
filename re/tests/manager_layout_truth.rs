@@ -272,7 +272,7 @@ fn client_manager_public_handle_offsets_match_constructor_truth() {
         [
             Some(offset_of!(GraphwarTurnManager, self_weak)),
             Some(offset_of!(GraphwarTurnManager, event_queue)),
-            Some(offset_of!(GraphwarTurnManager, container)),
+            Some(offset_of!(GraphwarTurnManager, modules)),
         ],
         by_name("GraphwarTurnManager")
     );
