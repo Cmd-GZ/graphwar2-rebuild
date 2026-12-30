@@ -21492,7 +21492,7 @@ cargo test --locked --offline -p gw2-re --features player-build --test graphwar_
 
 〔观测〕[Android 构造检查](../tools/turn_init_android_player.py)在原有短回调之外，仅对有 rustc 1.96.0 标记和 v0 具名序号的两处回调另识别 324、324 字节组合。保留原来的 44、48 字节检查和存储缺失反例。四份 Android 玩家库分别通过四个栈标记及两个相邻字对照。未重跑旧的双字声明。Linux 1.96.0 两份快照都整字读取，1.99.1 两份都拆开读取，交叉指定宽度的四次运行均被拒绝，沿用 [§824](#824-回合轮转的释放与快照的读取宽度) 的分组。
 
-先用相同工具链构建本节改动前后的未剥离 release 玩家库。`OLD_DLL` 与 `NEW_DLL` 分别配对同次编译的 `rlib`。`SO96`、`SO99` 为两版 Linux 库，`ARM` 为 Android 库，`--player` 可重复传入。
+先用相同工具链构建本节改动前后的未剥离 release 玩家库。Windows 的 `turn_rotation_symbols.py` 要求这两份源码只改变轮转声明。后续改变 `next_turn` 或 `set_turn` 后，仅用原来的比较口径会因逻辑同时变化而失败，参见[整段对照](#864-三个平台的整段轮转对照)。`OLD_DLL` 与 `NEW_DLL` 分别配对同次编译的 `rlib`。`SO96`、`SO99` 为两版 Linux 库，`ARM` 为 Android 库，`--player` 可重复传入。
 
 ```bash
 P=.reference/venv/bin/python
@@ -21504,4 +21504,106 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/turn_init_windows_player.py --check --player "$NEW_DLL"
 "$P" -B re/tools/turn_getter_image.py --check --negative --player "$SO96" --player "$SO99"
 "$P" -B re/tools/turn_snapshot_words.py --check --negative --wide-player "$SO96" --split-player "$SO99"
+```
+
+## 862. 谁在轮转时借用生命表
+
+〔观测〕[源码位置检查](../tools/turn_inline_locations.py)覆盖 Linux 三库、Windows 两库、Android 一库和 macOS 四版各两种架构。每个镜像有 45 个 `graphwar_turn_manager.rs` 位置槽、46 处直接引用，其中 15 个位置在 `next_turn`。以下执行对照限于 2.0.60。历史版只帮助判别边界。
+
+〔推断〕[管理器](../../src/graphwar_turn_manager.rs)保留顺序轮转的外层尝试次数和发布，单次尝试移到 `next_soldier`。士兵下标失败在 `320:70`，与 `261..294` 的调用和入队位置分开。两个 getter 在 `336:26`、`340:26`，其后 `344..362` 的六个位置同时进入计时路径，再往后 `366:41`、`374:26` 属于另一个设置入口。因此把取时钟、模式、锁和计时公告移到两个 getter 之后的 `start_turn_timer`。〔未知〕辅助的名称、可见性、接收者和返回类型没有独立符号证明，位置分组也不能排除同一函数内的分块。两处不增加原版起点数。
+
+### 862.1. 轮转分母与下标上限
+
+〔观测〕[长度检查](../tools/turn_rotation_lengths.py)把名单容量固定为三项，首次查询存活状态时改变长度。表中地址是入口取数和再次装载。扩大时先查到已死亡的 1020，缩小时先查到已死亡的 1010。
+
+| 名单 | Linux | Android | 2 改为 3 | 2 改为 0 或 1 |
+|---|---|---|---|---|
+| 顺序的玩家 | `4640a3 / 464203` | `49b618 / 49b6fc` | 再查 1030 | 跳过此人或再查 1010 |
+| 顺序的士兵 | `464154 / 4641a9` | `49b698 / 49b6a8` | 再查 1010 | 先写游标 1，后在 `320:70` 越界 |
+| 同时的士兵 | `463f27 / 463f79` | `49b4ec / 49b4f8` | 再查 1010 | 先写游标 1，后在 `283:78` 越界 |
+
+〔观测〕三个循环的尝试上限都取入口长度。玩家每次重新取分母。让后两次借生命表时读到的玩家数先为零再恢复为三，原件仍借还三次，只写游标 1、2，查 1020、1030。士兵则沿用进入该名单时的分母，再读长度用于下标检查。旧实现重新取模，扩容后会选 1030，缩为零能走到除零。新实现通过每库 105 组固定名单、9 组大游标、13 组改写，并拒绝 14 种错误记录。改写发生在锁内，只用来区分读数的时间，未观测到普通对局产生这样的名单变化。
+
+### 862.2. 三处公告与延迟移除
+
+〔观测〕[Linux](../tools/turn_announce_origins.py) 和 [Windows](../tools/turn_announce_windows.py) 各有三处队列独占失败位置。Windows 的顺序命中、同时命中、同时无人存活分别在 `0x18004bf74`、`0x18004bc63`、`0x18004bc0d` 发布，失败位于 `269:46`、`287:50`、`294:46`。旧共用闭包合并了三处，现分别写入。按每库 168 组普通、8 组占用和 6 组读取标记核验 Windows，另拒绝六个反例。
+
+〔观测〕[借用检查](../tools/turn_life_scope.py)中给一名玩家三名士兵，前两名阵亡。顺序模式在 Linux `0x4641ff` 借一次，三次调用 `get_alive`。同时模式在 `0x463fac` 每名士兵各借一次。两种命中路径都先还队列再归还生命表读借用。全灭时最后一次查询已归还借用，随后发布士兵号零。
+
+〔观测〕[暂存编号检查](../tools/turn_deferred_ids.py)在最后一次查询后临时将桶内键 101 改为 203。旧实现提前解构键，发 101。原件与新实现读 203。命中时先取得队列再读键，队列占用时不走该读取。全灭时先读键，扩容、存编号并增长长度（Linux `0x463fe4`、`0x463fef`、`0x463ff6`），再试借队列。即使借用失败也能看到暂存写入。成功时遍历结束才按收集顺序删表。改键只作读时点标记，未把改变哈希键当成合法玩法。
+
+## 863. 设置回合与设置截止时间
+
+### 863.1. 接到公告时保存了哪份编号
+
+〔观测〕[设置检查](../tools/turn_set_origins.py)执行 Linux `0x4638f0` 和 Windows `0x18004b4e0`。两个原件先把玩家号 A 保存到栈上，再取回合锁。把 `set_turn(A, 0)` 的这个副本在上锁时换成 B，玩家游标仍指向 A，公告仍为 A 和零，删除的却是 B 的士兵表项。旧代码在取锁之后才写副本，删的是 A。毒化时原件也有该写入。只用于判断哪份值被取址，未假定游戏可以改写栈。
+
+〔观测〕将两处查找与追加分别写在 `set_turn`，去掉共用的 `announce` 和 `find_or_append`。先在玩家序列定位或追加，士兵号为零时仅移除表项，其他情况再在该玩家的序列定位或追加。取队列失败时表和游标已变更，命中移除的向量已释放。分别检验 34 次普通设置、1 次栈替换、4 次队列占用和 1 次毒化，35 次入队各比较前 16 字节。另拒绝四种错配记录。
+
+〔逐位〕沿用 §861 的双输出 release 条件。清除 RIP 相对地址和直接调用位移后，本次 1.96.0 玩家库分别与两原件完整 FDE 的 1199 字节、`.pdata` 所界定的 1189 字节一致。旧库分别 1159、1146 字节。〔推断〕保留参数直用和两段查找。未为取锁前的栈写入增加显式拷贝或内存屏障。
+
+### 863.2. 两种设置入口
+
+〔观测〕[计时检查](../tools/turn_timer_scopes.py)每库 132 组。`next_turn` 先结束选择，再查时钟、模式并第二次取回合锁。查模式时换掉时钟，取锁时换掉模式，仍使用先前采样。借队列时替换有效位和截止，公告使用替换后的截止或零。直接设置（Linux `0x463170`、Windows `0x18004ad70`）不查这两个模块。两条路径在队列冲突前均已写字段。检查在错误入口截停。
+
+〔逐位〕五个有限档各自加 1800、3600、7200、10800 或 18000 刻，不限时只清标志。旧代码先合并秒数再做一次加法。改为逐档调用 `replace` 后，Linux `[0x4644ee,0x464519)` 的 43 字节及 Windows `[0x18004c085,0x18004c0ab)` 的 38 字节分别与对应 1.96.0 玩家库原样一致。这项比较含加法和中间短跳，不含跳表、整个计时路径或调用方。
+
+### 863.3. 房间时钟仍有不同
+
+〔观测〕[房间检查](../tools/turn_tick_routes.py)的 Windows `handle_tick` 在 `0x180055ea0` 占 780 字节。双输出的两份玩家库均为 758 字节。原件的普通返回和最后一个 `Rc` 释放后各有一次比较，玩家库汇合后比较，差 9 字节。另有跳过慢释放的 2 字节、队列冲突的分支长度差 4 字节和清理再失败的另一处 7 字节终止序列。检查了两边各 14 行异常表。Linux 原件也见两处比较。
+
+〔观测〕两原件和六份玩家库各 388 组，其中到达发射边界 52 次、慢释放 100 次，实际入队 50 条 `GameStateInfo(Setup)`。这些是不同条件，可重叠。比较受测字段和事件头，使用空的待触发列表并代供下游调用。未核非空回调和完整发射链，保留上述指令差异。
+
+## 864. 三个平台的整段轮转对照
+
+本节与 §862、§863 用同一对源码。每个工具链在各自独立的目录按旧、新、旧、新顺序编译，普通 `player-build`，同时输出 `cdylib` 和 `rlib`。每对 Linux 和 Android 库的重复结果逐字节相同。Windows 的两对 `rlib` 分别一致，DLL 仅允许 COFF 时间字段变化。
+
+| 对象 | 2.0.60 的 `next_turn` | 本批 Rust 1.96.0 | 对照范围 |
+|---|---:|---:|---|
+| Android arm64 | 2604 B | 2604 B | 651 条指令，归一后相同 |
+| Linux x86_64 | 3126 B | 3120 B | 698 与 697 条指令，控制流、读取和清理分开检查 |
+| Windows x86_64 GNU | 2937 B | 2937 B | 归一后仍有 114 字节不同 |
+
+〔逐位〕[Android](../tools/turn_android_selection.py) 原件从 `0x49b3e8` 开始。仅清除 56 个 `BL` 和 24 对相邻 `ADRP`、`ADD` 的地址立即数，不清局部跳转。原件与 r27-beta2、API 29 的玩家库得到相同的 `b6348a8928637310e1eb8de4f4b0132e4a224ae7f1e3a98b7a140a9eae98f757`。每库另测 36 组普通、2 次换键、2 次占用，拒绝 14 个反例。1.99.1 配 r27c 的新库只有 2596 字节，只计执行对照。离线模拟供给模块和导入，未在设备上跑这些人工改写。
+
+〔观测〕[Linux](../tools/turn_next_linux.py) 原件从 `0x463da0` 开始。56 个调用点有 24 个目标，检查 25 处数据引用、39 行异常表和 7 条动作记录。两次 `get_alive` 由直调变为经槽调用，各增加 1 字节，跳转合计增加 3 字节，对齐填充减少 11 字节。另有寄存器分配变化和两条归还路径的重排。用存活与全灭各测正常、队列占用、发布处模拟展开三条路径，另拒绝五次改写。没有执行系统展开器。
+
+〔观测〕[Windows](../tools/turn_next_windows.py) 原件从 `0x18004b990` 开始。差异在相对区间 `[0x88,0x30e)`。两种模式的判断分别比较 1 后不等跳转、比较 0 后相等跳转，另有两个队列归还片段的排布、分支和填充差异。只对合法的两种模式作判断。§861 的九段现在有七段归一一致，另外两段为本函数和 §863.3 的时钟。〔未知〕指令相同处也不能反推原作者写下的每个变量或辅助名，C-38 继续开放。
+
+### 864.1. 复跑
+
+`P` 是 `.reference/venv/bin/python`。`L`、`W`、`A` 取新 Linux、Windows、Android 的未剥离 1.96.0 库，`L0`、`W0`、`A0` 是 §861 的旧库。`L99`、`L99_OLD`、`A99`、`A99_OLD` 为对应 1.99.1 产物。ELF 使用 `-Csymbol-mangling-version=v0`。具名、条数和整段比较限定这些构建，其他形态被拒绝时要先检查入口和被调方法。
+
+```bash
+"$P" -B re/tools/turn_inline_locations.py --check
+"$P" -B re/tools/turn_rotation_lengths.py --check --negative --player "$L" --player "$L99"
+"$P" -B re/tools/turn_announce_origins.py --check --negative --previous "$L0" --previous "$L99_OLD" --player "$L" --player "$L99"
+"$P" -B re/tools/turn_announce_windows.py --check --negative --previous "$W0" --player "$W"
+"$P" -B re/tools/turn_deferred_ids.py --check --negative --early "$L0" --early "$W0" --player "$L" --player "$W"
+"$P" -B re/tools/turn_life_scope.py --check --negative --linux "$L" --linux "$L99" --windows "$W"
+"$P" -B re/tools/turn_set_origins.py --check --negative --require-body --early-split "$L" --early-split "$W" --late-merged "$L0" --late-merged "$W0"
+"$P" -B re/tools/turn_timer_scopes.py --check --negative --require-block --shared-add "$L0" --shared-add "$W0" --per-arm "$L" --per-arm "$W"
+"$P" -B re/tools/turn_tick_routes.py --check --negative --windows "$W0" --windows "$W" --player "$L0" --player "$L" --player "$L99_OLD" --player "$L99"
+"$P" -B re/tools/turn_android_selection.py --check --negative --previous "$A0" --previous "$A99_OLD" --full "$A" --player "$A99"
+"$P" -B re/tools/turn_next_linux.py --check --negative --player "$L"
+"$P" -B re/tools/turn_next_windows.py --check --player "$W"
+```
+
+### 864.2. 保持源码不变，只输出动态库
+
+同目录、同工具链、同源码顺序再次构建，改用 `cargo rustc --locked --offline --release -p gw2-rebuild --lib --crate-type cdylib --no-default-features --features player-build`。跨平台仍传对应 `--target` 和原有编译环境。只取本轮生成的动态库，忽略目录中上次留下的 `rlib`。以下限 1.96.0。首次按双输出标准检查时，Linux 的指令对应、两平台 `set_turn` 整段一致和 Linux 的房间初始化均未通过。保留原判据，另外验证下面的解释。
+
+* 〔逐位〕Android `next_turn` 仍通过 §864 的全部 2604 字节检查，Windows 也仍是上述 114 字节差异。
+* 〔观测〕[Linux 单输出](../tools/turn_single_linux.py)的 `next_turn` 与 §864 的双输出不同。相对原版，4 处入队和 6 处慢释放改为直调，短 10 字节，填充短 14 字节，合计 3102 字节。`set_turn` 为 1192 字节，入队和扩容各短 1 字节，省去传常量 1 的 5 字节，扩容助手在两种失败调用前直接写 1。核对两段各 39、10 行异常表，6 条轮转路径和 40 组设置。单输出缺少房间初始化工具依赖的独立 `GraphwarEvent::serialize`，改以受控模块验证六条路径，未计为该房间测试通过。
+* 〔观测〕[Windows 扩容](../tools/turn_set_windows_calls.py)处省掉 `mov r9b,1`，`set_turn` 从 1189 变为 1186 字节，三处跳转也相应缩短距离。单独调用扩容助手，第四参分别传 0、1，在容量溢出和分配失败入口读取标记。原件和双输出均转发传入值，单输出固定传 1。实测的 `set_turn` 路径原本只传 1。未把人工传 0 视为可达的游戏分歧。
+
+`LS`、`WS` 和 `AS` 分别是单输出的三份新库。旧声明对照仍按 §861 的条件执行。
+
+```bash
+"$P" -B re/tools/turn_single_linux.py --check --negative --single "$LS"
+"$P" -B re/tools/turn_set_windows_calls.py --check --negative --dual "$W" --single "$WS"
+"$P" -B re/tools/turn_set_origins.py --check --negative --early-split "$LS" --early-split "$WS"
+"$P" -B re/tools/turn_deferred_ids.py --check --negative --player "$W" --player "$WS"
+"$P" -B re/tools/turn_next_windows.py --check --player "$WS"
+"$P" -B re/tools/turn_android_selection.py --check --negative --full "$AS"
 ```
