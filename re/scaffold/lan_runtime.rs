@@ -38,6 +38,14 @@ pub struct LanTickSummary {
     pub socket_closed_on_error: bool,
 }
 
+/// Injectable clock and socket operations for one research poll.
+pub struct LanPoll<'a> {
+    pub(crate) now: &'a dyn Fn() -> Instant,
+    pub(crate) recv: &'a mut dyn FnMut(&UdpSocket, &mut [u8]) -> io::Result<(usize, SocketAddr)>,
+    pub(crate) send: &'a mut dyn FnMut(&UdpSocket, &[u8], SocketAddr) -> io::Result<usize>,
+    pub(crate) tick: &'a mut LanTickSummary,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct LanDiagnostics {
     pub received: u64,
@@ -89,30 +97,38 @@ impl GraphwarLanBroadcasterV6 {
         );
     }
 
-    /// Return diagnostics from a single production poll.
-    pub fn process_observed(&mut self) -> LanTickSummary {
+    pub(crate) fn process_io(
+        &mut self,
+        now: impl Fn() -> Instant,
+        mut recv: impl FnMut(&UdpSocket, &mut [u8]) -> io::Result<(usize, SocketAddr)>,
+        mut send: impl FnMut(&UdpSocket, &[u8], SocketAddr) -> io::Result<usize>,
+        tick: &mut LanTickSummary,
+    ) {
+        *tick = LanTickSummary::default();
+        self.process(LanPoll {
+            now: &now,
+            recv: &mut recv,
+            send: &mut send,
+            tick,
+        });
+    }
+
+    fn poll_with(&mut self, now: impl Fn() -> Instant) -> LanTickSummary {
         let mut tick = LanTickSummary::default();
-        self.process(&mut tick);
+        self.process_io(now, UdpSocket::recv_from, UdpSocket::send_to, &mut tick);
         tick
     }
 
+    pub fn process_observed(&mut self) -> LanTickSummary {
+        self.poll_with(Instant::now)
+    }
+
     pub fn process_at(&mut self, now: Instant) -> LanTickSummary {
-        let mut tick = LanTickSummary::default();
-        self.process_io(
-            || now,
-            UdpSocket::recv_from,
-            |s, data, addr| s.send_to(data, addr),
-            &mut tick,
-        );
-        tick
+        self.poll_with(|| now)
     }
 
     pub fn ingest(&mut self, from: SocketAddr, bytes: &[u8], now: Instant) -> bool {
         self.receive(from, bytes, || now)
-    }
-
-    pub fn expire_stale(&mut self, now: Instant) -> usize {
-        self.expire(|| now)
     }
 }
 

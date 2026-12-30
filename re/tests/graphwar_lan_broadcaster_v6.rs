@@ -66,6 +66,7 @@ fn period_is_one_second() {
         "判据是 > 1s，整 1 秒不发"
     );
     assert!(b.due_to_broadcast(t0 + Duration::from_millis(1001)));
+    assert!(b.due_to_broadcast(t0 + Duration::from_nanos(1_000_000_001)));
 }
 
 #[test]
@@ -73,9 +74,20 @@ fn ttl_is_ten_seconds() {
     assert_eq!(ENTRY_TTL_SECS, 10);
     let t0 = Instant::now();
     let mut b = GraphwarLanBroadcasterV6::new(55463);
+    let bind = "127.0.0.1:0".parse().unwrap();
+    b.start_on(bind, bind).unwrap();
     b.ingest(addr(1), info("[::1]:1").to_json().as_bytes(), t0);
-    assert_eq!(b.expire_stale(t0 + Duration::from_secs(9)), 0);
-    assert_eq!(b.expire_stale(t0 + Duration::from_secs(10)), 1);
+    assert_eq!(b.process_at(t0 + Duration::from_secs(9)).expired, 0);
+    assert_eq!(
+        b.process_at(t0 + Duration::from_nanos(9_999_999_999))
+            .expired,
+        0
+    );
+    assert_eq!(b.process_at(t0 + Duration::from_secs(10)).expired, 1);
+    let later = t0 + Duration::from_secs(20);
+    assert!(b.ingest(addr(2), info("[::1]:2").to_json().as_bytes(), later));
+    assert_eq!(b.process_at(t0).expired, 0);
+    assert_eq!(b.process_at(later + Duration::from_secs(10)).expired, 1);
     assert!(b.rooms.is_empty());
 }
 

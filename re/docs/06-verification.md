@@ -22260,3 +22260,41 @@ p=.reference/venv/bin/python
     --snapshot .reference/replays/gw2-replays-snapshot/replays \
     --player "$N" --player "$V" --player "$L96" --player "$L99"
 ```
+
+## 890. 局域网房间过期检查属于哪个方法
+
+〔观测〕Mac Intel 四版的 `HashMap<SocketAddr, LanGameInfoInt>::retain` 实例都带 `GraphwarLanBroadcasterV6::process::{closure#0}`。调用点和目标分别是 2.0.53 的 `0x6a8e4 → 0xad4f0`、2.0.54 的 `0x705e4 → 0x23030`、2.0.57 的 `0x182dea → 0x18acb0`、2.0.60 的 `0x5170a → 0x106410`。取样沿用 [§59.3](#593-四版-macos-对照) 的四版 Mac 库。只据这四个 Intel 切片指认闭包，arm64 未见完全相同的独立名称。
+
+〔观测〕Linux `0x457790` 在 `0x457c29` 调 `0x4451c0`。它按 120 字节桶取末尾的时间，`0x445276` 和 `0x445286` 经 `0x9ba8f8`、`0x9baf28` 调 `0x8f3a10`、`0x90cdd0`。后者与 Rust 1.96.0 的 `Instant - Instant` 实例核过，见下节命令。`0x44528c` 比较整秒和 10，低于 10 则保留。父方法在有本地房间信息时另读时钟，`0x457c39` 和 `0x457c4e` 调同一对入口。整 1 秒不广播，1 秒加 1 纳秒达到发包条件。Mac Intel 2.0.60 在两个位置也都调用具名的 `Instant::now` 和 `Sub::sub`，位于 `0x548bf0`、`0x563310`。
+
+〔观测〕Windows 2.0.60 以 RVA 计。`0x1914a4 → 0xfa400`，桶内取时与求差在 `0xfa4b3/0xfa4c1`，外层在 `0x1914b4/0x1914c4`。2.0.50 的对应入口是 `0x7e5b4 → 0x6b3e0`。两版都按值传入时刻。早于保存时刻时差值归零。`duration_since` 和 `saturating_duration_since` 互为同址别名，二者与这里的 `Sub` 入口可以区分。
+
+〔逐位，限所比字段〕Rust 1.96.0 MinGW 玩家版原写法与只移回闭包的对照都产生 439 字节的桶清理函数，改用减法后为 413 字节。核对 `now`、`Sub`、释放函数三个直调的目标名后，只排除各四字节的相对位移，其余 401 字节与原版相同。按引用捕获取时函数也能得到这份清理体，但调用前还给 `rdx` 准备地址。改为值捕获后只传表地址，与原版一致。父方法的其他分支位移仍有差异。
+
+〔观测〕Android arm64 的 `process` 在 `0x3de654..0x3de7a4` 内联清理。`0x3de6d4/0x3de6e0` 读时并相减，`0x3de7b8/0x3de7c4` 决定是否发包。独立核对传参后，按已识别的寄存器分配、调用角色和局部跳转归一，清理循环的 82 项相符。原件与四个构建各运行 12 组离线片段。每份观察到 38 次读房间时钟、23 次释放和 8 次判断广播时刻。28 条相邻记录里，8 条年龄为 9.999999999 秒的记录保留，20 条恰好 10 秒的记录清除并留下墓碑。另测时钟倒退、稀疏桶和空房名。核对时差、释放顺序、表头、控制字节及镜像和分支落点。本实验未在真机收发数据。
+
+〔推断〕将过期闭包并回 `process`，每条记录和广播各自使用时刻减法。原来的 `expire` 和 `process_io` 不再作为玩家源码的方法边界。诊断环境仍可注入时刻和收发结果。此次改动保持 [§794](#794-局域网广播器的安装与套接字替换) 的过期和广播行为。〔未知〕原作者是否写了 `move`、是否直接在闭包内调用 `Instant::now()`，都不能从机器码唯一确定。
+
+### 890.1. 区分时钟写法和闭包归属
+
+〔观测〕同一次检查也核了 M6 区域样本中的另三条。Linux `0x4361c3 → 0x420f10` 是初始化时进入帮助处理的包装，`0x4d3686 → 0x444760`、`0x4d3886 → 0x443de0` 分属准备页两队的旧行清理。Mac Intel 有具名的 `handle_panic` 及 `remove_old_players` 两个谓词的容器实例。Linux 三者的泛型原名属推断。不能以相邻地址都进过 `region:gdext` 就认定该区间全是引擎包装。此处不额外计入游戏函数分母。
+
+按 §887.1 准备 `L96`、`L99`、`A`、`W`。`STD96` 是 Linux x86_64 的 Rust 1.96.0 `libstd-*.so`。`OLD_` 表示 `325f7ccd` 的构建。可在独立副本另做两个对照。`CAP_` 去掉 `retain(move |` 中的 `move`，并按中间构建给 `receive` 传 `&now`。研究版的收发参数当时尚未合并成 `LanPoll`，这些参数在玩家版中均未编入。`CLOCK_` 在 `CAP_` 上再把 `now() - room.seen_at` 和 `now - self.last_broadcast` 换回各自的 `duration_since`。使用相同工具链和参数分别编译，保留未剥离符号。省略对照参数时只能报告实际输入过的库。
+
+```bash
+p=.reference/venv/bin/python
+"$p" -B re/tools/replay_clock_operators.py --check --libstd "$STD96"
+"$p" -B re/tools/gdext_region_roles.py --check --negative --history \
+    --process "$L96" --process "$L99" --process "$CAP_L96" --process "$CAP_L99" \
+    --clock "$CLOCK_L96" --clock "$CLOCK_L99" --expire "$OLD_L96" --expire "$OLD_L99"
+"$p" -B re/tools/lan_win_roles.py --check --negative --history --player "$W" \
+    --capture "$CAP_W" --previous "$OLD_W" --previous "$CLOCK_W"
+"$p" -B re/tools/lan_arm_roles.py --check --negative --cases --player "$A" \
+    --player "$CAP_A" --previous "$OLD_A" --previous "$CLOCK_A"
+"$p" -B re/tools/lan_retention.py --check --player "$L96" --player "$OLD_L96" \
+    --player "$CAP_L96" --player "$CLOCK_L96" --player "$N" --player "$V"
+"$p" -B re/tools/lan_tick_return.py --check --player "$L96" --previous "$OLD_L96"
+"$p" -B re/tools/lan_socket_assignment.py --check --player "$L96" --player "$OLD_L96"
+```
+
+〔观测〕Linux 和 Android 各拒绝 9 项调用、分支或布局改动，Windows 两份原件各拒绝 7 项。把带引用捕获的 DLL 当无捕获版本、只改链接时间重复使用同一 DLL、重复提交同一 ARM 库也均被拒绝。Linux 模拟收发、取时与控制字节的对照仍相符，不能单凭最终房间列表识别上述源码差异。

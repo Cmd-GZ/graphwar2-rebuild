@@ -1,5 +1,5 @@
     use super::*;
-    use crate::_scaffold::lan_runtime::is_group_target;
+    use crate::_scaffold::lan_runtime::{is_group_target, LanTickSummary};
     use crate::_scaffold::re_meta::graphwar_lan_broadcaster_v6::{
         FD_NONE, OFF_ROOMS, OFF_ROOMS_HASHER, OFF_ROOMS_LEN, STRUCT_SIZE,
     };
@@ -73,14 +73,41 @@
 
     #[test]
     fn entry_ttl_is_ten_seconds() {
+        let _guard = crate::_scaffold::lan_runtime::socket_test_guard();
         let t0 = Instant::now();
         let mut b = GraphwarLanBroadcasterV6::new(55463);
+        b.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         assert!(b.ingest(addr(1), info("[::1]:1").to_json().as_bytes(), t0));
         assert_eq!(b.rooms.len(), 1);
-        assert_eq!(b.expire_stale(t0 + Duration::from_secs(9)), 0);
+        assert_eq!(b.process_at(t0 + Duration::from_secs(9)).expired, 0);
         assert_eq!(b.rooms.len(), 1);
-        assert_eq!(b.expire_stale(t0 + Duration::from_secs(10)), 1);
+        assert_eq!(b.process_at(t0 + Duration::from_secs(10)).expired, 1);
         assert!(b.rooms.is_empty());
+    }
+
+    #[test]
+    fn expiry_samples_the_clock_for_each_sender() {
+        use std::cell::Cell;
+        let _guard = crate::_scaffold::lan_runtime::socket_test_guard();
+        let mut b = GraphwarLanBroadcasterV6::new(0);
+        b.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let t0 = Instant::now();
+        for sender in [addr(1), addr(2)] {
+            assert!(b.ingest(sender, info("[::1]:1").to_json().as_bytes(), t0));
+        }
+        let calls = Cell::new(0);
+        let mut tick = LanTickSummary::default();
+        b.process_io(
+            || {
+                let n = calls.get();
+                calls.set(n + 1);
+                t0 + Duration::from_nanos(9_999_999_999 + n)
+            },
+            |_, _| Err(io::ErrorKind::WouldBlock.into()),
+            |_, _, _| panic!("no room was published"),
+            &mut tick,
+        );
+        assert_eq!((calls.get(), tick.expired, b.rooms.len()), (2, 1, 1));
     }
 
     #[test]

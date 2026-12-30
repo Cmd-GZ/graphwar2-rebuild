@@ -6,7 +6,7 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::time::{Duration, Instant};
 
 #[cfg(not(feature = "player-build"))]
-use crate::_scaffold::lan_runtime::LanTickSummary;
+use crate::_scaffold::lan_runtime::LanPoll;
 use crate::graphwar_game_info::GameInfo;
 use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
@@ -139,35 +139,28 @@ impl GraphwarLanBroadcasterV6 {
     }
 
     /// Polls at most one incoming datagram, prunes expired entries, and sends a due announcement.
-    pub fn process(&mut self, #[cfg(not(feature = "player-build"))] tick: &mut LanTickSummary) {
+    pub fn process(&mut self, #[cfg(not(feature = "player-build"))] poll: LanPoll<'_>) {
         let _probe =
             crate::time_probe::TimeProbe::new("src/graphwar_lan_broadcaster_v6.rs:78", false);
-        self.process_io(
+        #[cfg(not(feature = "player-build"))]
+        let LanPoll {
+            now,
+            recv,
+            send,
+            tick,
+        } = poll;
+        #[cfg(feature = "player-build")]
+        let (now, recv, send) = (
             Instant::now,
             UdpSocket::recv_from,
-            |s, data, addr| s.send_to(data, addr),
-            #[cfg(not(feature = "player-build"))]
-            tick,
+            UdpSocket::send_to::<SocketAddr>,
         );
-    }
-
-    pub(crate) fn process_io(
-        &mut self,
-        now: impl Fn() -> Instant,
-        recv: impl FnOnce(&UdpSocket, &mut [u8]) -> io::Result<(usize, SocketAddr)>,
-        send: impl FnOnce(&UdpSocket, &[u8], SocketAddr) -> io::Result<usize>,
-        #[cfg(not(feature = "player-build"))] tick: &mut LanTickSummary,
-    ) {
-        #[cfg(not(feature = "player-build"))]
-        {
-            *tick = LanTickSummary::default();
-        }
         let Some(socket) = &self.socket else {
             return;
         };
         let mut buf = [0; RECV_BUF];
         let _received = match recv(socket, &mut buf) {
-            Ok((n, from)) => self.receive(from, &buf[..n], &now),
+            Ok((n, from)) => self.receive(from, &buf[..n], now),
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => false,
             Err(err) => {
                 println!(
@@ -184,13 +177,17 @@ impl GraphwarLanBroadcasterV6 {
             }
         };
 
-        let _expired = self.expire(&now);
+        #[cfg(not(feature = "player-build"))]
+        let before = self.rooms.len();
+        self.rooms
+            .retain(move |_, room| (now() - room.seen_at).as_secs() < ENTRY_TTL_SECS);
         let mut _sent = false;
         if let Some(info) = &self.room_info {
             if self.due_to_broadcast(now()) {
                 let encoded = serde_json::to_string(info);
                 if let Ok(data) = encoded {
-                    _sent = send(self.socket.as_ref().unwrap(), data.as_bytes(), self.group).is_ok();
+                    _sent =
+                        send(self.socket.as_ref().unwrap(), data.as_bytes(), self.group).is_ok();
                 } else {
                     println!(
                         "[{}] src/graphwar_lan_broadcaster_v6.rs:126 - {}",
@@ -204,7 +201,7 @@ impl GraphwarLanBroadcasterV6 {
         #[cfg(not(feature = "player-build"))]
         {
             tick.received = usize::from(_received);
-            tick.expired = _expired;
+            tick.expired = before - self.rooms.len();
             tick.broadcast_sent = _sent;
         }
     }
@@ -252,14 +249,7 @@ impl GraphwarLanBroadcasterV6 {
     }
 
     pub fn due_to_broadcast(&self, now: Instant) -> bool {
-        now.duration_since(self.last_broadcast) > Duration::from_secs(BROADCAST_PERIOD_SECS)
-    }
-
-    pub(crate) fn expire(&mut self, now: impl Fn() -> Instant) -> usize {
-        let before = self.rooms.len();
-        self.rooms
-            .retain(|_, r| now().duration_since(r.seen_at).as_secs() < ENTRY_TTL_SECS);
-        before - self.rooms.len()
+        now - self.last_broadcast > Duration::from_secs(BROADCAST_PERIOD_SECS)
     }
 
     /// Parses an incoming JSON datagram and stores it keyed by `from`, keeping the sender IP

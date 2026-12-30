@@ -149,14 +149,13 @@ impl GraphwarBackend {
             }
         }
         if let Some(lan) = &mut self.lan_broadcaster {
+            #[cfg(feature = "player-build")]
+            lan.process();
             #[cfg(not(feature = "player-build"))]
-            let mut tick = Default::default();
-            lan.process(
-                #[cfg(not(feature = "player-build"))]
-                &mut tick,
-            );
-            #[cfg(not(feature = "player-build"))]
-            self.record_lan_diagnostics(&tick);
+            {
+                let tick = lan.process_observed();
+                self.record_lan_diagnostics(&tick);
+            }
         }
         if let Some(broker) = &mut self.broker {
             #[cfg(not(feature = "player-build"))]
