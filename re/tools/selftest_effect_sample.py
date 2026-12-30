@@ -1,11 +1,12 @@
-"""Replay one observed five-frame selftest rejection, without accepting live errors.
+"""Replay two captured particle failures without accepting live errors.
 
-The two observed tips and coordinates below are from the same particle.
+The level rules test recorded five rejections and play flow recorded one.
 Other ticks, reversed winding and translated positions are controlled inputs.
 """
 
 import argparse
 from copy import deepcopy
+from itertools import permutations
 from pathlib import Path
 import json
 import tempfile
@@ -36,6 +37,33 @@ WORDS = {
 }
 
 
+FLOW_INPUTS = {
+    "godot": effects.ENGINE,
+    "library": "bfbe3058cfb9543700388a215a0e90f9d70cace868edd7234300eb2c0df3c818",
+    "server": "5c8fd935196cf55a0ad380e95836c9a1af34df5dc49c45326020768a5e7807f8",
+}
+FLOW_CENTER = ["c0333a15edc2fa04", "402dfde639bb3384"]
+FLOW_TIP = ["c0333a155403a346", "402dfde1e8af13d8"]
+FLOW_VELOCITY = ["3f42046c2a894175", "bf602fed76c18898"]
+FLOW_WORDS = [3248083115, 1097854735, 3247982100, 1097910990, 3248184139, 1097798550]
+
+
+def flow_observed(rows):
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["kind"] == "effect" and row["phase"] == 1
+    assert (row["group"], row["particle"], row["ordinal"]) == (3258, 1, 2)
+    assert (row["start"], row["tick"], row["birth"], row["duration"]) == (
+        795,
+        796,
+        805,
+        15,
+    )
+    assert (row["frame"], row["draw"], row["submission"]) == (8498, 14955, 66807)
+    assert (row["center"], row["velocity"]) == (FLOW_CENTER, FLOW_VELOCITY)
+    assert (row["tip"], row["words"]) == (FLOW_TIP, FLOW_WORDS)
+
+
 def observed(rows):
     assert len(rows) == 5
     for i, row in enumerate(rows):
@@ -58,16 +86,17 @@ def observed(rows):
         assert (row["tip"], row["words"]) == (TIPS[tick], WORDS[tick])
 
 
-def recorded(inputs, capture, log, report):
+def recorded(inputs, capture, log, report, flow):
     """Check the historical inputs and counters, without requiring the old build."""
-    assert inputs == INPUTS
-    assert (capture["frames"], capture["draws"], capture["submissions"]) == (
-        8624,
-        13937,
-        67742,
-    )
+    assert inputs == (FLOW_INPUTS if flow else INPUTS)
+    expected_counts = (9640, 16015, 71457) if flow else (8624, 13937, 67742)
+    assert (
+        capture["frames"],
+        capture["draws"],
+        capture["submissions"],
+    ) == expected_counts
     rows = validate_capture(capture, log, observer)
-    observed(rows)
+    (flow_observed if flow else observed)(rows)
     script = REPO_ROOT / "client/tools/selftest.gd"
     windows = group_windows(log, script)
     assert len(windows) == 34 and report["windows"] == windows
@@ -83,14 +112,20 @@ def recorded(inputs, capture, log, report):
         for row in rows
     ]
     errors = _polygon_errors(log, script)
+    if flow:
+        assert errors == report["errors"]
     intervals = errors.pop("intervals")
-    assert errors == report["errors"] and errors["count"] == 5
+    if not flow:
+        # This earlier capture predates the interval counter.
+        assert errors == report["errors"]
+    assert errors["count"] == len(rows)
+    group = "play_flow" if flow else "level_rules"
     assert intervals == [
         dict(
-            previous_group_end="audio",
-            next_group_end="level_rules",
+            previous_group_end="fire_fx" if flow else "audio",
+            next_group_end=group,
             after_done=False,
-            count=5,
+            count=len(rows),
         )
     ]
     assert log.splitlines()[-2:] == [
@@ -102,45 +137,48 @@ def recorded(inputs, capture, log, report):
     except ValueError:
         pass
     else:
-        raise AssertionError("strict selftest accepted the five rejections")
-    [target] = [w for w in windows if w["name"] == "level_rules"]
+        raise AssertionError("strict selftest accepted a rejected triangle")
+    [target] = [w for w in windows if w["name"] == group]
     assert [
         i for i, line in enumerate(log.splitlines(), 1) if effects.ERROR in line
-    ] == list(range(46, 56, 2))
-    assert target["begin"] == 45 and target["end"] == 61
+    ] == ([65] if flow else list(range(46, 56, 2)))
+    assert (target["begin"], target["end"]) == ((60, 69) if flow else (45, 61))
     return rows
 
 
-def compare_capture(directory):
+def compare_capture(directory, flow=False):
     """Optional original observation, separate from the deterministic replay."""
     inputs, capture, report = (
         json.loads((directory / name).read_text())
         for name in ("inputs.json", "capture.json", "report.json")
     )
     log = (directory / "console.log").read_text()
-    rows = recorded(inputs, capture, log, report)
+    rows = recorded(inputs, capture, log, report, flow)
     for changed in (
         (dict(inputs, library=""), capture, log, report),
-        (inputs, dict(capture, submissions=67743), log, report),
+        (inputs, dict(capture, submissions=capture["submissions"] + 1), log, report),
         (inputs, capture, log, dict(report, watched=False)),
     ):
         try:
-            recorded(*changed)
+            recorded(*changed, flow)
         except AssertionError:
             continue
         raise AssertionError("altered provenance accepted")
     for field in ("tick", "frame", "velocity", "words", "particle"):
         changed = deepcopy(rows)
+        index = 0 if flow else 2
         if field in ("velocity", "words"):
-            changed[2][field][0] = 0
+            changed[index][field][0] = 0
         else:
-            changed[2][field] += 1
+            changed[index][field] += 1
         try:
-            observed(changed)
+            (flow_observed if flow else observed)(changed)
         except AssertionError:
             continue
         raise AssertionError(f"changed {field} accepted")
-    print("Recorded run: five matched rejections, eight altered observations rejected")
+    print(
+        f"Recorded run: {len(rows)} matched rejections, eight altered observations rejected"
+    )
 
 
 def cases():
@@ -174,15 +212,37 @@ def cases():
     return rows, expected
 
 
-def replay(client):
-    center = tuple(observer.doubles(CENTER))
+def flow_cases():
+    """Only the first step and original order are from the captured submission."""
+    center = tuple(observer.doubles(FLOW_CENTER))
+    velocity = observer.doubles(FLOW_VELOCITY)
+    point = center
+    rows, expected = [], []
+    for step in range(1, 6):
+        point = free_step(point, velocity)
+        words = list(polygon(point, center))
+        if step == 1:
+            assert point == tuple(observer.doubles(FLOW_TIP))
+            assert words == FLOW_WORDS
+            assert effects.signed_area(words, False) == 0.0
+            assert effects.signed_area(words, True) == 6.891787052154541e-06
+        for i, j, k in permutations(range(3)):
+            order = (i, j, k)
+            rows.append([v for r in order for v in words[2 * r : 2 * r + 2]])
+            original_winding = j == (i + 1) % 3
+            expected.append([0 if step == 1 and original_winding else 3, 3])
+    return rows, expected
+
+
+def replay(client, center_bits, tips, failures):
+    center = tuple(observer.doubles(center_bits))
     samples = [(0.1, 0.1, 1)]
-    for tip in map(observer.doubles, TIPS.values()):
+    for tip in map(observer.doubles, tips):
         dx, dy = (x - y for x, y in zip(tip, center, strict=True))
         assert (center[0] + dx, center[1] + dy) == tuple(tip)
         samples.append((dx, dy, 1))
     samples.append((0.5, 0.2, 1))
-    frame = effects.Frame(center, samples, ["polygon"] * 4, list(WORDS.values()))
+    frame = effects.Frame(center, samples, ["polygon"] * len(samples), failures)
     effects.compare(client, frame, False)
 
 
@@ -195,13 +255,25 @@ def main():
     parser.add_argument(
         "--capture-dir", type=Path, help="also verify the matching private capture"
     )
+    parser.add_argument(
+        "--flow-capture-dir", type=Path, help="verify the separate play_flow capture"
+    )
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("checks require Python assertions")
     observer.engine_only()
     if args.capture_dir:
         compare_capture(args.capture_dir)
     else:
-        print("Original selftest capture NOT RUN (no --capture-dir)")
+        print("Level rules capture NOT RUN (no --capture-dir)")
+    if args.flow_capture_dir:
+        compare_capture(args.flow_capture_dir, flow=True)
+    else:
+        print("Play flow capture NOT RUN (no --flow-capture-dir)")
     rows, expected = cases()
+    extra, indices_flow = flow_cases()
+    rows.extend(extra)
+    expected.extend(indices_flow)
     staging = REPO_ROOT / ".agent-work"
     staging.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=staging) as out:
@@ -211,8 +283,13 @@ def main():
         ]:
             indices = engine_indices(exe, digest, version, Path(out) / version, rows)
             assert indices == expected, (version, indices)
-            print(version, "14 original-coordinate and 14 shifted index counts matched")
-    replay(args.client)
+            print(
+                version,
+                len(rows),
+                "original-coordinate and shifted index counts matched",
+            )
+    replay(args.client, CENTER, TIPS.values(), list(WORDS.values()))
+    replay(args.client, FLOW_CENTER, [FLOW_TIP], [FLOW_WORDS])
 
 
 if __name__ == "__main__":

@@ -141,7 +141,7 @@ fn gsm_request_new_player_matches_three_platform_binary_truth() {
         assert_eq!(players.borrow().get_player_connection_id(id), Some(conn));
         assert_eq!(teams.borrow().get_team(id), Some(team));
         let color = *colors.borrow().get_color(id).unwrap();
-        assert!(colors.borrow().pool(team).unwrap().contains(&color));
+        assert!(colors.borrow().pools[&team].contains(&color));
     }
     // 0x473a38。满员时只读玩家数，不借队伍或颜色表，也不分配 ID。
     let players = players.borrow();

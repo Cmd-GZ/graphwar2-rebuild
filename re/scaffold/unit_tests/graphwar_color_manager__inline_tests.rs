@@ -1,6 +1,6 @@
     use super::*;
     use crate::_scaffold::re_meta::graphwar_color_manager::{
-        ColorInfo, SeqRng, COLOR_INFO_B_OFFSET, COLOR_INFO_ENTITY_OFFSET, COLOR_INFO_G_OFFSET,
+        ColorInfo, COLOR_INFO_B_OFFSET, COLOR_INFO_ENTITY_OFFSET, COLOR_INFO_G_OFFSET,
         COLOR_INFO_R_OFFSET, CONTAINER_WEAK_OFFSET, EVENT_QUEUE_OFFSET, HEADER_SIZE,
         POOL_MAP_OFFSET, SELF_WEAK_OFFSET, SUBSCRIPTIONS, USED_MAP_OFFSET,
     };
@@ -74,13 +74,12 @@
     /// `handle_entity_removed_event` **一条都不发**（`0x465570` 体内零 `add_event`）。
     #[test]
     fn outbox_tracks_the_two_emitters() {
-        let mut rng = SeqRng::new(vec![0], vec![]);
         let mut m = GraphwarColorManager::default();
         m.set_color(1, GraphwarColor::new(1, 2, 3));
         assert_eq!(m.outbox_len(), 1);
         assert_eq!(m.take_outbox(), vec![crate::_scaffold::events::Event::ColorInfo]);
-        // `add_team_color` 走同一条 `set_color` ⇒ 同样一条
-        m.add_team_color_with_rng(2, TEAM1_KEY, &mut rng);
+        // 独立的分配入口也只投递一条通知。
+        m.add_team_color_with_rng(2, TEAM1_KEY, || 0, || panic!("unexpected fallback draw"));
         assert_eq!(m.get_color(2), Some(&TEAM1_COLORS[0]));
         assert_eq!(m.outbox_len(), 1);
         // 整表重播：两行 ⇒ 两条
@@ -92,4 +91,71 @@
         }));
         assert_eq!(m.outbox_len(), 3, "0x465570 体内零 add_event");
         assert!(m.get_color(2).is_none(), "删掉之后颜色回到池子");
+    }
+
+    #[test]
+    fn scoped_color_draws_advance_the_room_stream_before_enqueue() {
+        use crate::_scaffold::{rng::ChaCha12, server_scope::ServerScope};
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let mut m = GraphwarColorManager::default();
+        let queue = m.event_queue.clone();
+        let rng = Rc::new(RefCell::new(ChaCha12::from_seed(&[7; 32])));
+        let mut expected = ChaCha12::from_seed(&[7; 32]);
+        let position = || match &*rng.borrow() {
+            ChaCha12::Fixed(stream) => stream.get_word_pos(),
+            ChaCha12::Thread => unreachable!(),
+        };
+        ServerScope::new(&queue, rng.clone()).during(|| {
+            // A conflicting stream borrow prevents both the draw and the notification.
+            let held = rng.borrow();
+            assert!(catch_unwind(AssertUnwindSafe(|| m.add_team_color(1, TEAM1_KEY))).is_err());
+            drop(held);
+            assert_eq!(position(), 0);
+            assert!(m.used.is_empty());
+            assert!(queue.borrow().is_empty());
+
+            // A busy queue stops the insert, after one index and three channel draws.
+            for (i, color) in TEAM1_COLORS.into_iter().enumerate() {
+                m.used.insert(i as u32, color);
+            }
+            let before = m.used.clone();
+            let busy = queue.borrow();
+            assert!(catch_unwind(AssertUnwindSafe(|| m.add_team_color(1, TEAM1_KEY))).is_err());
+            assert_eq!(position(), 5);
+            for _ in 0..5 {
+                expected.next_u32();
+            }
+            assert_eq!(m.used, before);
+            assert!(busy.is_empty());
+            drop(busy);
+
+            // Continue on the same stream. A missing pool consumes just the three channels.
+            m.pools.remove(&TEAM1_KEY);
+            m.add_team_color(1, TEAM1_KEY);
+            assert_eq!(position(), 8);
+            let color = GraphwarColor::new(
+                expected.next_u32() as u8 % 180,
+                expected.next_u32() as u8 % 180,
+                expected.next_u32() as u8 % 180,
+            );
+            assert_eq!(m.used[&1], color);
+            assert_eq!(
+                queue.borrow_mut().get_event(),
+                Some(GraphwarEvent::ColorInfo(ge::ColorInfoEvent { entity_id: 1, color }))
+            );
+            assert!(queue.borrow().is_empty());
+
+            // A free pool uses one 64-bit index, without drawing any channels.
+            m.used.clear();
+            m.add_team_color(2, TEAM2_KEY);
+            assert_eq!(position(), 10);
+            let color = TEAM2_COLORS[expected.next_u64() as usize % TEAM2_COLORS.len()];
+            assert_eq!(m.used[&2], color);
+            assert_eq!(
+                queue.borrow_mut().get_event(),
+                Some(GraphwarEvent::ColorInfo(ge::ColorInfoEvent { entity_id: 2, color }))
+            );
+            assert!(queue.borrow().is_empty());
+        });
     }

@@ -16668,7 +16668,7 @@ python3 re/tools/player_mir.py --check --before "$d/before" "$d/before.mir" \
 
 〔观测〕士兵、靶子和对局状态管理器的五个队列检查方法移入 `re/scaffold/re_meta/`。只把已有弱引用和事件队列的可见性放宽到本 crate，仍要求取出队列时自身弱引用的强计数为零。颜色、特效、队伍、关卡、平面等模块的研究调用直接引用各自的元数据。旧的根模块导入需要更新。玩家配置不再提供这些研究用方法。
 
-〔观测〕用同一版 `rustc` 逐项编译外部调用。Linux 研究库接受 59 项，旧元数据路径 26 项均为 `E0425`。Linux x86_64、Windows GNU x86_64、Android arm64 的普通玩家库各接受 6 组正常调用，拒绝 53 项研究调用。每个拒绝都检查主报错位置、名称和错误编号。互换研究库和玩家库时工具报错。这里只做编译，不链接或运行目标程序。用相应构建的 `rlib` 与同目录 `deps` 复算。
+〔观测〕当时用同一版 `rustc` 逐项编译外部调用，后续条目见 [§860](#860-获取队色时每次抽样占用多久)。Linux 研究库接受 59 项，旧元数据路径 26 项均为 `E0425`。Linux x86_64、Windows GNU x86_64、Android arm64 的普通玩家库各接受 6 组正常调用，拒绝 53 项研究调用。每个拒绝都检查主报错位置、名称和错误编号。互换研究库和玩家库时工具报错。这里只做编译，不链接或运行目标程序。用相应构建的 `rlib` 与同目录 `deps` 复算。
 
 ```bash
 "$P" re/tools/appearance_api.py --check --research "$RESEARCH_RLIB" \
@@ -17220,7 +17220,7 @@ P=.reference/venv/bin/python
 
 〔观测〕[取色检查](../tools/color_selection.py)扫描八份 Mac 切片的 `add_team_color`，只采纳目标唯一具名的直接调用。五份切片共命中 12 处。2.0.60 ARM64 的 `0x843c0 → 0x7f79c` 取 `rand::random::<usize>`，Intel 的 `0x17d904 / 0x17d916 / 0x17d926 → 0x179730` 各取 `rand::random::<u8>`。2.0.57 Intel 同时保留两种实例。内联可能消除具名调用，未命中的切片不作反证。
 
-〔观测〕复原端 `ThreadColors` 原先抽 `u64` 和 `u32` 再缩成返回类型，现直接抽 `usize` 和 `u8`。用 Rust 1.99.1 的发布 MIR 核对了两处实例。锁定的 rand 0.8.5 在 64 位目标上以 `next_u64` 实现 `usize`，取 `u8` 时截取 `next_u32` 的低字节。这里的改动保留了对 180 取余的顺序。
+〔观测〕本节当时使用 `ThreadColors`（[后续替换](#860-获取队色时每次抽样占用多久)），原先抽 `u64` 和 `u32` 再缩成返回类型，现直接抽 `usize` 和 `u8`。用 Rust 1.99.1 的发布 MIR 核对了两处实例。锁定的 rand 0.8.5 在 64 位目标上以 `next_u64` 实现 `usize`，取 `u8` 时截取 `next_u32` 的低字节。这里的改动保留了对 180 取余的顺序。
 
 〔逐位〕对照 Linux、Android 和八份 Mac 原库，再加上 §698 两代各四份 Linux 玩家库。给每份库注入同样的线程随机流，核对两队各 64 种占用组合和 6 个 64 位起点，共 768 次选色，另测两次缺池。各份的队池、颜色事件、写回内容和消耗字数一致。只对原版 Linux 另测了池存在但长度为零。这里只比较注入后的取值，未比较系统播种或 32 位程序。
 
@@ -21421,4 +21421,49 @@ rmdir -- "$old"
 "$P" -B re/tools/test_loc_xrefs.py
 "$P" -B re/tools/test_file_structure.py
 "$P" -B re/tools/file_structure.py check --ours-so "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
+```
+
+## 860. 获取队色时，每次抽样占用多久
+
+〔观测〕原版 Linux 2.0.60 的 `GraphwarColorManager::new`（`0x465620`）先建占用表，再调用 `init_team_colors`（`0x465070`）。[构造检查](../tools/palette_receiver.py)在 Linux、Android arm64、macOS 两架构分别记录四次哈希种子推进。前两次分属占用表和配色表，构造体写入后强引用计数变为 1，随后按顺序订阅新连接和移除。另给初始化函数分别填入两种标记，48 字节返回区在写入前没有被读取，返回两队配色并保留已存在的管理器。改前改后 Linux 和 Android 各用 Rust 1.96.0、1.99.1 构建，八份玩家库均通过。〔推断〕支持把配色表作为返回值，单凭返回区不能还原签名。
+
+〔观测〕沿用 [§853](#853-满色后还会影响另一队的选色) 的两种房间输入，[跟踪抽样和入队](../tools/roster_palette_leases.py)。Linux 原件 `0x464d10` 的 18 次选色中，16 次只消耗起点的两个 32 位字。第 13 和 15 次已无可用预设色，各多取三个通道，游标相对起点依次增加到 2、3、4、5。每次推进时线程随机源的引用数为 2，随后降到 1，才有下一次抽样或队列写借用。删去释放记录、提前入队或让三个通道共用一次持有，均不通过检查。
+
+〔逐位〕在队列写借用开始和归还两个取样点，原有颜色表仍未变。归还前队尾的标签 61、实体号和颜色，与管理器归还写借用前的新记录对应。两种输入各跑 19 刻，分别比较两路下行的 14,955 字节和 18 次选色记录，Linux 两版编译器的改前、改后玩家库均与原件相符。另按 [§699](#699-队伍配色的随机数类型) 比较每库 768 次选色和两次缺池。提供固定的线程随机流，未验证系统播种。
+
+〔推断〕移除 `ColorRng`、`ThreadColors`、`SeqRng` 和只供测试的查询。玩家调用把 `rand::random::<usize>` 和 `rand::random::<u8>` 直接传给共用的选色逻辑。保留本地分配和远程写色两处入队，原件借用冲突分落在 `92:26` 和 `114:26`。〔未知〕泛型辅助方法的原始拼写、可见性及是否独立成方法。对外编译检查仅核对当前接口。
+
+〔观测〕[§673](#673-管理器的研究接口与玩家库) 的旧检查在本节扩展。Rust 1.99.1 的 Linux 研究库接受 59 项、拒绝 34 项，Linux x86_64、Windows GNU x86_64 和 Android arm64 普通玩家库各接受 7 项、拒绝 59 项。逐项校验诊断位置和错误码，仅生成外部调用者的元数据。玩家特性下另执行颜色管理器和外观同步测试，直接接收订阅和事件，未以测试专用查询代替。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/palette_receiver.py --check --player "$PLAYER" --player "$ARM"
+"$P" -B re/tools/color_selection.py --check --player "$PLAYER"
+"$P" -B re/tools/roster_palette_leases.py --check --negative --player "$PLAYER"
+"$P" -B re/tools/color_position_scope.py --check --player "$PLAYER"
+"$P" -B re/tools/appearance_api.py --check --research "$RESEARCH_RLIB" \
+  --player x86_64-unknown-linux-gnu "$LINUX_RLIB" \
+  --player x86_64-pc-windows-gnu "$WINDOWS_RLIB" \
+  --player aarch64-linux-android "$ANDROID_RLIB"
+cargo test --locked --offline -p gw2-re --features player-build --test graphwar_color_manager --test appearance_sync_truth
+```
+
+`PLAYER`、`ARM` 分别为保留符号的 Linux 和 Android 玩家库。四份 `rlib` 保留 Cargo 原目录及依赖，使用编译它们的 `rustc`。
+
+### 860.1. 选色改动后的独立自检记录
+
+〔观测〕同一 Linux 开发库首轮运行 `self_audit.py --only godot` 时，24 个脚本和 34 组 783 条断言均通过，严格检查仍失败。自检两次报告 `Invalid polygon data, triangulation failed.`，第一条在第 41 行，前后组尾为 `fire_fx` 和 `play_flow`。另建临时目录复跑两次，均通过同一严格检查。
+
+〔观测〕按 [§808](#808-绘制来源不明时保留哪些现场) 单独诊断同一开发库（SHA-256 前缀 `bfbe3058cfb95437`）。普通诊断和第一次 `--watch` 无错误，后者记录 71,268 次提交。第二次 `--watch` 在 71,457 次提交中捕获一次拒绝。本轮也有 783 项通过，严格检查按预期拒绝这次运行。`play_flow` 从第 60 行到第 69 行，错误在第 65 行。第 8,498 帧、绘制 14,955、提交 66,807 对应特效组 3258 的第 2 颗粒子。组从刻 795 开始，拒绝发生在 796，粒子内的时刻字段是 805，不能把它当作首次绘制时刻。
+
+〔逐位〕用[固定样本](../tools/selftest_effect_sample.py)中的中心和速度推进 10 个 1/600 秒步长，尖端的两个双精度字和三点的六个单精度字均符合现场。单精度有向面积为零，把原点移到尖端后为 `6.891787052154541e-6`。按 [§474](#474-实录报错与爆炸三角形的独立重现) 在合成回放中将此次位移放在两颗正常粒子之间，Linux 原件与开发库提交的 18 个坐标字相同，两边都只拒绝中间一颗。
+
+〔观测〕发行的 Godot 4.7 和本机 4.7.2 各查 5 刻、6 种顶点顺序、2 种原点，共 60 个索引数。第一刻在原坐标下，三种保持绕序的排列均返回空索引，反向排列均返回 3 个索引。其余 54 组都返回 3 个。仅第一刻的原序原坐标来自现场。另复验 [§814](#814-自检中同一粒子的五次绘制拒绝) 的 28 组，两次私有现场各有 8 个反例被拒。〔未知〕本次未恢复随机数种子，首轮两条错误仍没有顶点，不能从相邻组名推断同因或归到选色逻辑。C-35 保持开放。
+
+在仅有回环的环境中复验。两份私人现场各用独立选项，缺省时只做对应的固定样本检查。
+
+```bash
+"$P" -B re/tools/selftest_effect_sample.py --check --client "$DEBUG"
+"$P" -B re/tools/selftest_effect_sample.py --check --client "$DEBUG" \
+    --capture-dir "$LEVEL_CAPTURE" --flow-capture-dir "$FLOW_CAPTURE"
 ```

@@ -377,7 +377,7 @@
             m.state = state;
             m.request_change_team(10);
             assert_eq!(teams.borrow().get_team(10), Some(GraphwarTeam::Team1));
-            assert!(colors.borrow().is_empty());
+            assert!(colors.borrow().used.is_empty());
             assert!(client.event_queue.borrow().is_empty());
         }
         m.state = GameState::Setup;
@@ -402,7 +402,7 @@
                 );
             }
             let color = *colors.borrow().get_color(10).unwrap();
-            assert!(colors.borrow().pool(to).unwrap().contains(&color));
+            assert!(colors.borrow().pools[&to].contains(&color));
             assert_eq!(entries[1], GraphwarEvent::ColorInfo(ge::ColorInfoEvent { entity_id: 10, color }));
             assert_eq!(teams.borrow().get_team(11), Some(GraphwarTeam::Team2));
             assert_eq!(teams.borrow().get_team(3), None);

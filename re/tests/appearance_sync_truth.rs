@@ -9,10 +9,14 @@ use gw2_rebuild::{
     graphwar_local_player_manager::GraphwarLocalPlayerManager,
     graphwar_name_manager::GraphwarNameManager,
     graphwar_rank_manager::GraphwarRankManager,
+    graphwar_team_manager::GraphwarTeam,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 #[derive(Deserialize)]
 struct Case {
@@ -82,7 +86,16 @@ fn setters_and_two_weak_subscriptions_per_manager() {
         let rank = GraphwarRankManager::new(&mut handler, queue.clone(), Default::default());
         let color = GraphwarColorManager::new(&mut handler, queue.clone(), Default::default());
         let seen = Rc::new(RefCell::new(Vec::new()));
+        let weak_counts = || {
+            [
+                Rc::weak_count(&graphics),
+                Rc::weak_count(&rank),
+                Rc::weak_count(&color),
+            ]
+        };
+        assert_eq!(weak_counts(), [3; 3]); // Self plus two subscriptions.
         for name in ["entity_removed_event", "new_connection_event"] {
+            #[cfg(not(feature = "player-build"))]
             assert_eq!(handler.subscriber_count(name), 3);
             let log = seen.clone();
             handler.subscribe_to_event(name, Box::new(move |ev| log.borrow_mut().push(ev.clone())));
@@ -151,7 +164,7 @@ fn setters_and_two_weak_subscriptions_per_manager() {
             let actual_sizes = match case.owner.as_str() {
                 "GraphwarGraphicsManager" => vec![gfx.skins.len(), gfx.faces.len(), gfx.hats.len()],
                 "GraphwarRankManager" => vec![rank.borrow().ranks.len()],
-                "GraphwarColorManager" => vec![color.borrow().len()],
+                "GraphwarColorManager" => vec![color.borrow().used.len()],
                 _ => panic!("{label}"),
             };
             assert_eq!(actual_sizes, sizes, "{label}");
@@ -189,6 +202,8 @@ fn setters_and_two_weak_subscriptions_per_manager() {
             }
             assert_eq!(actual, emitted, "{label}");
         }
+        drop(handler);
+        assert_eq!(weak_counts(), [1; 3]);
     }
 }
 
@@ -266,26 +281,31 @@ struct Palette {
     missing: [u8; 4],
 }
 
-struct Words {
-    data: [u32; 5],
-    pos: usize,
-}
-
-impl gw2_rebuild::graphwar_color_manager::ColorRng for Words {
-    fn next_usize(&mut self) -> usize {
-        let n = self.data[self.pos] as u64 | (self.data[self.pos + 1] as u64) << 32;
-        self.pos += 2;
-        n as usize
-    }
-    fn next_u8(&mut self) -> u8 {
-        self.pos += 1;
-        self.data[self.pos - 1] as u8
-    }
+// Share the captured 32-bit stream between the two draw sizes.
+fn assign_from_words(
+    mgr: &mut GraphwarColorManager,
+    team: GraphwarTeam,
+    words: [u32; 5],
+    pos: &Cell<usize>,
+) {
+    let next = || {
+        let word = words[pos.get()];
+        pos.set(pos.get() + 1);
+        word
+    };
+    mgr.add_team_color_with_rng(
+        0,
+        team,
+        || {
+            assert_eq!(pos.get(), 0);
+            (u64::from(next()) | (u64::from(next()) << 32)) as usize
+        },
+        || next() as u8,
+    );
 }
 
 #[test]
 fn team_color_grid_and_random_stream_position() {
-    use gw2_rebuild::graphwar_team_manager::GraphwarTeam;
     for row in include_str!("../fixtures/color_selection_truth.jsonl").lines() {
         let palette: Palette = serde_json::from_str(row).unwrap();
         let team = GraphwarTeam::from_byte(palette.team).unwrap();
@@ -306,12 +326,12 @@ fn team_color_grid_and_random_stream_position() {
             }
             let mut table = mgr.used.clone();
             table.insert(0, GraphwarColor::new(r, g, b));
-            let mut rng = Words { data, pos: 0 };
+            let pos = Cell::new(0);
             if mask.is_none() {
                 mgr.pools.remove(&team);
             }
-            mgr.add_team_color_with_rng(0, team, &mut rng);
-            assert_eq!(rng.pos, usize::from(words));
+            assign_from_words(&mut mgr, team, data, &pos);
+            assert_eq!(pos.get(), usize::from(words));
             assert_eq!(mgr.used, table);
             assert_eq!(
                 queue.borrow_mut().get_event(),
@@ -339,15 +359,12 @@ fn present_but_empty_pool_reaches_remainder_by_zero_after_start_draw() {
     let owner = GraphwarColorManager::new(&mut handler, queue.clone(), Default::default());
     let mut mgr = owner.borrow_mut();
     mgr.pools.get_mut(&TEAM1_KEY).unwrap().clear();
-    let mut rng = Words {
-        data: [1; 5],
-        pos: 0,
-    };
+    let pos = Cell::new(0);
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        mgr.add_team_color_with_rng(0, TEAM1_KEY, &mut rng);
+        assign_from_words(&mut mgr, TEAM1_KEY, [1; 5], &pos);
     }));
     assert!(outcome.is_err());
-    assert_eq!(rng.pos, 2);
+    assert_eq!(pos.get(), 2);
     assert!(mgr.used.is_empty());
     assert!(queue.borrow().is_empty());
     #[cfg(not(feature = "player-build"))]

@@ -53,26 +53,6 @@ pub const TEAM1_KEY: GraphwarTeam = GraphwarTeam::Team1;
 /// Map key for Team 2's color pool.
 pub const TEAM2_KEY: GraphwarTeam = GraphwarTeam::Team2;
 
-/// Random-number source used when selecting a starting palette index or fallback RGB color.
-pub trait ColorRng {
-    /// Draws a `usize` used to pick the initial probe index in a team's palette.
-    fn next_usize(&mut self) -> usize;
-    /// Draws a `u8` used for fallback random RGB channel generation.
-    fn next_u8(&mut self) -> u8;
-}
-
-struct ThreadColors;
-
-impl ColorRng for ThreadColors {
-    fn next_usize(&mut self) -> usize {
-        rand::random::<usize>()
-    }
-
-    fn next_u8(&mut self) -> u8 {
-        rand::random::<u8>()
-    }
-}
-
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
@@ -164,11 +144,6 @@ impl GraphwarColorManager {
         pools
     }
 
-    /// Returns the preset color slice for `team`, if configured.
-    pub fn pool(&self, team: GraphwarTeam) -> Option<&[GraphwarColor]> {
-        self.pools.get(&team).map(|v| v.as_slice())
-    }
-
     /// Assigns an unused color from `team`'s pool (or a random fallback RGB color if exhausted).
     ///
     /// Any previous color held by `entity_id` remains in `used` during selection so team changes
@@ -176,21 +151,28 @@ impl GraphwarColorManager {
     pub fn add_team_color(&mut self, entity_id: u32, team: GraphwarTeam) {
         #[cfg(not(feature = "player-build"))]
         if let Some(rng) = crate::_scaffold::server_scope::generator(&self.event_queue) {
-            return self.add_team_color_with_rng(entity_id, team, &mut *rng.borrow_mut());
+            let rng = RefCell::new(rng.borrow_mut());
+            return self.add_team_color_with_rng(
+                entity_id,
+                team,
+                || rng.borrow_mut().next_u64() as usize,
+                || rng.borrow_mut().next_u32() as u8,
+            );
         }
-        self.add_team_color_with_rng(entity_id, team, &mut ThreadColors);
+        self.add_team_color_with_rng(entity_id, team, rand::random::<usize>, rand::random::<u8>);
     }
 
-    /// Assigns a team color using an explicit [`ColorRng`] source.
-    pub fn add_team_color_with_rng<R: ColorRng>(
+    /// Draws the starting index for an existing pool and RGB on fallback.
+    pub fn add_team_color_with_rng(
         &mut self,
         entity_id: u32,
         team: GraphwarTeam,
-        rng: &mut R,
+        index: impl FnOnce() -> usize,
+        mut channel: impl FnMut() -> u8,
     ) {
         let color = 'pick: {
             if let Some(pool) = self.pools.get(&team) {
-                let start = rng.next_usize() % pool.len();
+                let start = index() % pool.len();
                 for k in 0..pool.len() {
                     let color = pool[(start + k) % pool.len()];
                     if !self.used.values().any(|&used| used == color) {
@@ -198,22 +180,17 @@ impl GraphwarColorManager {
                     }
                 }
             }
-            Self::random_color(rng)
+            GraphwarColor::new(
+                channel() % RANDOM_COLOR_MODULO,
+                channel() % RANDOM_COLOR_MODULO,
+                channel() % RANDOM_COLOR_MODULO,
+            )
         };
         self.event_queue.borrow_mut().add_event(GraphwarEvent::ColorInfo(ge::ColorInfoEvent {
             entity_id,
             color,
         }));
         self.used.insert(entity_id, color);
-    }
-
-    /// Generates a fallback color with three independent `next_u8() % 180` channel draws.
-    pub fn random_color<R: ColorRng>(rng: &mut R) -> GraphwarColor {
-        GraphwarColor::new(
-            rng.next_u8() % RANDOM_COLOR_MODULO,
-            rng.next_u8() % RANDOM_COLOR_MODULO,
-            rng.next_u8() % RANDOM_COLOR_MODULO,
-        )
     }
 
     /// Emits `ColorInfo` and records `color` for `entity_id` without checking pool membership.
@@ -246,16 +223,6 @@ impl GraphwarColorManager {
     /// Looks up the active color assigned to `entity_id`.
     pub fn get_color(&self, entity_id: u32) -> Option<&GraphwarColor> {
         self.used.get(&entity_id)
-    }
-
-    /// Returns the number of active color assignments.
-    pub fn len(&self) -> usize {
-        self.used.len()
-    }
-
-    /// Returns `true` if no entities currently hold an assigned color.
-    pub fn is_empty(&self) -> bool {
-        self.used.is_empty()
     }
 }
 

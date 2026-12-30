@@ -22,7 +22,7 @@ GROUPS = [
         "SELF_WEAK_OFFSET EVENT_QUEUE_OFFSET CONTAINER_WEAK_OFFSET HEADER_SIZE "
         "USED_MAP_OFFSET USED_MAP_HASHER_OFFSET POOL_MAP_OFFSET POOL_MAP_HASHER_OFFSET "
         "COLOR_INFO_ENTITY_OFFSET COLOR_INFO_R_OFFSET COLOR_INFO_G_OFFSET COLOR_INFO_B_OFFSET",
-        "SeqRng Subscription ColorInfo", "", "Clone Default",
+        "Subscription ColorInfo", "", "Clone Default",
     ),
     (
         "effect", "GraphwarEffectManager", "new add_effect get_effect",
@@ -45,6 +45,8 @@ QUEUES = [
 
 
 def cases(research):
+    missing_method = "" if research else "E0599"
+    missing_trait = "" if research else "E0277"
     for stem, name, shared, items, types, members, traits in GROUPS:
         header = f"use gw2_rebuild::graphwar_{stem}_manager::{{self as m, {name} as T}};\n"
         public = "".join(f"let _ = T::{member};" for member in shared.split())
@@ -58,19 +60,29 @@ def cases(research):
                 meta = f"use gw2_rebuild::_scaffold::re_meta::graphwar_{stem}_manager as m;\n"
                 yield meta, expr, item, ""
         for member in members.split() + ["take_outbox", "outbox_len"]:
-            yield header, f"let _ = T::{member};", member, "E0599"
+            yield header, f"let _ = T::{member};", member, missing_method
         for trait in traits.split():
-            yield header, f"fn check<X: {trait}>() {{}} check::<T>();", trait, "E0277"
+            yield header, f"fn check<X: {trait}>() {{}} check::<T>();", trait, missing_trait
         if stem == "color":
+            yield header, "let _ = |mgr: &mut T| mgr.add_team_color_with_rng(0, m::TEAM1_KEY, || 0, || 0);", "", ""
+            for method in ("pool", "len", "is_empty", "random_color"):
+                yield header, f"let _ = T::{method};", method, "E0599"
+            yield header, "fn check<X: m::ColorRng>() {}", "ColorRng", "E0405"
+            for removed in ("ThreadColors", "SeqRng"):
+                yield header, f"let _: Option<m::{removed}> = None;", removed, "E0425"
+            if research:
+                for path in ("rng", "re_meta::graphwar_color_manager"):
+                    old = f"use gw2_rebuild::_scaffold::{path} as m;\n"
+                    yield old, "let _: Option<m::SeqRng> = None;", "SeqRng", "E0425"
             for key in ("SIZE", "FIELD_NAMES", "from_u32", "triple"):
-                yield header, f"let _ = m::GraphwarColor::{key};", key, "E0599"
+                yield header, f"let _ = m::GraphwarColor::{key};", key, missing_method
         if stem == "effect":
-            yield header, "let _ = m::EffectType::name;", "name", "E0599"
+            yield header, "let _ = m::EffectType::name;", "name", missing_method
     for stem, name, shared, members in QUEUES:
         header = f"use gw2_rebuild::graphwar_{stem}_manager::{name} as T;\n"
         yield header, f"let _ = T::{shared};", "", ""
         for member in members.split():
-            yield header, f"let _ = T::{member};", member, "E0599"
+            yield header, f"let _ = T::{member};", member, missing_method
 
 
 def verify(path, output, target=None):
@@ -89,7 +101,7 @@ def verify(path, output, target=None):
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     accepted = rejected = 0
     checks = list(cases(target is None))
-    expected = 59 if target else 85
+    expected = 66 if target else 93
     if len(checks) != expected or len(set(checks)) != len(checks):
         raise RuntimeError(f"expected {expected} distinct probes")
     for header, expr, name, code in checks:
@@ -97,11 +109,10 @@ def verify(path, output, target=None):
             [*args, "-"], input=header + "fn main() { " + expr + " }\n",
             text=True, capture_output=True, timeout=45,
         )
-        expect = code if target or code == "E0425" else ""
-        if result.returncode == 0 and not expect:
+        if result.returncode == 0 and not code:
             accepted += 1
             continue
-        if result.returncode == 1 and expect:
+        if result.returncode == 1 and code:
             errors = [
                 d for d in map(json.loads, result.stderr.splitlines())
                 if d.get("level") == "error" and (d.get("code") or d.get("spans"))
@@ -114,7 +125,7 @@ def verify(path, output, target=None):
                                 and s["file_name"] == "<anon>" for s in error["spans"])):
                     rejected += 1
                     continue
-        raise RuntimeError((target, header, expr, expect or "success", result.returncode, result.stderr[:650]))
+        raise RuntimeError((target, header, expr, code or "success", result.returncode, result.stderr[:650]))
     if digest != hashlib.sha256(path.read_bytes()).hexdigest():
         raise RuntimeError(f"{path} changed during the check")
     print(target or "research", digest, "accepted", accepted, "rejected", rejected)

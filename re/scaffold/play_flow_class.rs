@@ -891,9 +891,9 @@ fn register_fresh_online_match_modules() -> OnlineModules {
 
     // ---- ㉑ GraphwarColorManager（`new` 0x465620：两张 6 色表 + 2 条 subscribe）----------
     {
-        let before = read_of::<GraphwarColorManager, _, _>(&container, |m| m.len() as i64);
+        let before = read_of::<GraphwarColorManager, _, _>(&container, |m| m.used.len() as i64);
         let ok = rereg(&container, GraphwarColorManager::default());
-        let after = read_of::<GraphwarColorManager, _, _>(&container, |m| m.len() as i64);
+        let after = read_of::<GraphwarColorManager, _, _>(&container, |m| m.used.len() as i64);
         out.resets.push(ModuleReset { name: "GraphwarColorManager", before, after, ok });
     }
 

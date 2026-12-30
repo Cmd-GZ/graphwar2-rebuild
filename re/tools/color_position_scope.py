@@ -10,8 +10,8 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_RE
 from color_selection import rng
 from legacy_manager_sites import color_lookup, legacy_manager
 from linux_oracle import LinuxOracle
-from manager_callbacks import create_pair, seed_map
-from player_machine import DI, IP, R8, SI, SP, Machine
+from manager_callbacks import create_pair, handler_inputs, seed_map
+from player_machine import DI, IP, R8, SI, SP, Machine, rustc_196
 
 REF = Path(".reference/game/libgraphwarrust.so")
 OLD_SHA = "55aa922cf96490af5397145777855e6ecc2947fe46e18ca6da8642c6d06f0d70"
@@ -67,7 +67,20 @@ class Probe(Machine):
 
         self.color = color(0x465620, "new")
         self.local = color(0x464D10, "add_team_color")
-        self.colors = color(0x465460, "send_all_info_events")
+        # Some rustc 1.96 players inline the color replay into subscription 5.
+        self.inline_colors = (
+            kind == "new"
+            and not self.legacy
+            and not any(n.endswith("GraphwarColorManager>::send_all_info_events") for _, n in self.symbols)
+            and rustc_196(path)
+        )
+        if self.inline_colors:
+            self.colors = self.method(
+                "graphwar_color_manager::GraphwarColorManager>::subscribe_to_events_event_handler::{closure#0}"
+            )
+            self.colors_end = min(a for a, _ in self.symbols if a > self.colors)
+        else:
+            self.colors = color(0x465460, "send_all_info_events")
         self.plane = plane(0x3C6D30, "new")
         self.setter = plane(0x3C64C0, "set_position")
         self.getter = plane(0x3C62B0, "get_position")
@@ -134,6 +147,9 @@ class Probe(Machine):
         if p == self.lock and op != UC_MEM_READ:
             self.note("lock" if value else "unlock", pc)
         elif p == self.q + 16:
+            if self.inline_colors and self.case == "colors":
+                assert self.colors <= pc < self.colors_end
+                assert unpack("<QQQ", self.rd(self.m - 24, 24)) == (2, 5, (1 << 64) - 1)
             if op == UC_MEM_READ and not self.queue_seen:
                 self.note("check", pc)
                 self.queue_seen = True
@@ -210,9 +226,32 @@ class Probe(Machine):
             self.rd(p, 4) + self.rd(p + 8, 24) for p in LinuxOracle.buckets(self, self.lock + 8, 32)
         )
 
+    def replay_subscription(self):
+        """Recover the real FnMut and its Weak capture from this manager's handler."""
+        handler, queue, container = handler_inputs(self)
+        rc = self.invoke(self.color, handler, queue, container)
+        assert unpack("<6Q", self.rd(rc, 48)) == (1, 4, 0, rc, queue, container)
+        assert self.rq(handler + 32) == 2
+        slots = sorted(
+            (self.rq(entry), self.rq(sub + 8), self.rq(sub + 16))
+            for entry in LinuxOracle.buckets(self, handler + 8, 56)
+            for sub in LinuxOracle.buckets(self, entry + 8, 24)
+        )
+        (tag, capture, table), (other, _, _) = slots
+        assert (tag, other) == (5, 14) and self.rq(capture) == rc
+        callback = self.rq(table + 32)
+        assert callback == self.colors == self.relative_slots[table + 32]
+        event = self.alloc(72)
+        self.wr(event, pack("<QI", TAG + 5, KEY).ljust(72, b"\0"))
+        self.color_call = callback, capture, event
+        return rc + 24, queue
+
     def setup(self, case, src, busy):
         self.case, self.src = case, src
-        self.m, self.q = create_pair(self, self.color if src == C else self.plane)
+        if self.inline_colors and case == "colors":
+            self.m, self.q = self.replay_subscription()
+        else:
+            self.m, self.q = create_pair(self, self.color if src == C else self.plane)
         self.lock = 0 if src == C else self.rq(self.m + 16) + 16
         self.events = []
         self.reads = []
@@ -246,6 +285,7 @@ class Probe(Machine):
                 if self.expected:
                     self.read_order["colors:bucket-after-borrow"] = (
                         observed(index["borrow"], index["push"]) == all_bytes
+                        and not observed(-1, index["borrow"])
                     )
                     assert observed(index["check"], index["push"]) == all_bytes
                 else:
@@ -288,7 +328,7 @@ class Probe(Machine):
                     self.wr(e, pack("<Q", TAG + 61) + AFTER)
                     call = self.remote, e, self.m + 8, self.m + 16
                 elif case == "colors":
-                    call = self.colors, self.m
+                    call = self.color_call if self.inline_colors else (self.colors, self.m)
                 else:
                     call = self.local, self.m, KEY, 0
                 self.at_push = [BEFORE]
@@ -299,6 +339,10 @@ class Probe(Machine):
                     [AFTER if case == "remote" and not busy else BEFORE],
                     ["check"] if busy else [],
                 )
+                if self.inline_colors and case == "colors":
+                    # On conflict the probe stops before unwinding the callback.
+                    counts = (2, 5, (1 << 64) - 1) if busy else (1, 4, 0)
+                    assert unpack("<QQQ", self.rd(self.m - 24, 24)) == counts
                 assert self.rq(self.state + 0x110) == {"palette": 2, "fallback": 3}.get(case, 0)
 
     def position_cases(self):

@@ -1653,12 +1653,11 @@ impl RootWiring {
         // ⑯ ColorManager（任务 77）：`add_team_color`(0x464d10) 发 (61) → `color_of` 读回
         //     → 整表重播 → `handle_entity_removed_event`(0x465570，**不发**) 删掉（幂等）。
         //
-        // `SeqRng` 固定序列 ⇒ 起点 = `0 % 6 = 0` ⇒ Team1[0] = (186,42,32)；不碰真 `rand` 流
+        // 固定起点 = `0 % 6 = 0` ⇒ Team1[0] = (186,42,32)；不碰真 `rand` 流
         // （原版用线程局部 ChaCha，本层只验"判定规则"，模块文档 §6 已登记这条差异）。
         if let Some(color) = self.color_manager() {
             let mut m = color.borrow_mut();
-            let mut rng = re_meta::graphwar_color_manager::SeqRng::new(vec![0], vec![0]);
-            m.add_team_color_with_rng(9041, crate::graphwar_color_manager::TEAM1_KEY, &mut rng);
+            m.add_team_color_with_rng(9041, crate::graphwar_color_manager::TEAM1_KEY, || 0, || 0);
             let rgb = |c: crate::graphwar_color_manager::GraphwarColor| format!("{},{},{}", c.r, c.g, c.b);
             out.push(("color.rgb", rgb(m.used[&9041])));
             out.push((

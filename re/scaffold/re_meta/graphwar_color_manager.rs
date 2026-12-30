@@ -1,6 +1,5 @@
 //! Color layout, subscription descriptors and test projections.
 
-pub use crate::_scaffold::rng::SeqRng;
 use crate::graphwar_color_manager::{GraphwarColor, GraphwarColorManager};
 use crate::graphwar_event::{ColorInfoEvent, Event};
 use crate::graphwar_event_queue::GraphwarEventQueue;
