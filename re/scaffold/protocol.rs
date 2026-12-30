@@ -27,7 +27,7 @@ impl crate::graphwar_event::GraphwarEvent {
 
     /// 客户端连接处理器在共享事件总线上转发的 24 种请求。
     pub fn is_client_request(&self) -> bool {
-        crate::graphwar_event_handler::dispatch_name(self.event()).is_some_and(|name| {
+        crate::_scaffold::events::dispatch_name(self.event()).is_some_and(|name| {
             crate::graphwar_client_connection_handler::FORWARDED_REQUEST_EVENTS.contains(&name)
         })
     }

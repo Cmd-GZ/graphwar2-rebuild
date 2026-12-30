@@ -20767,3 +20767,36 @@ unshare -Urn bash -ec 'ip link set lo up
   .reference/venv/bin/python -B re/tools/input_pointer.py --check --negative --client "$1"' _ "$CLIENT"
 cargo test --offline --test room_cycle_truth the_last_submission_before_or_after_an_edit_between_button_callbacks
 ```
+
+## 841. 订阅时构造了哪些临时事件
+
+〔观测〕[订阅探针](../tools/subscription_prototypes.py)先从 Linux 2.0.60 解出 72 个名字和分支位置。74 个事件中编号 63、65 没有名字。逐名登记后核对实际表中的判别值、分配的订阅编号、闭包地址及虚表。五份目标原件都在取号前从 18 个不同位置调用事件析构。按事件编号排列为 `3 4 22 29 34 35 50 51 52 53 54 55 59 60 62 64 70 71`。Linux 的 18 个返回地址逐项落在解出的分支上。
+
+〔逐位〕在析构入口复制临时对象的 72 字节，另行调用同一原件的 `GraphwarEvent::serialize`。五份原件逐事件比对输出，18 份全同。记录每次登记从入口至析构的写范围，序列化读取对象的字节都在已写范围内。再分别用 `0xa5`、`0x5a` 填充未写位置，两轮结果不变。下表只列编号 62。Windows 用 RVA。
+
+| 2.0.60 | 订阅 | 析构 | 析构返回到 | 序列化 |
+|---|---|---|---|---|
+| Linux | `0x3d38f0` | `0x3e6830` | `0x3d4c50` | `0x504500` |
+| Android | `0x486bc8` | `0x4936cc` | `0x48812c` | `0x46947c` |
+| Windows | `0x134960` | `0x13dc00` | `0x135d45` | `0x1a7c10` |
+| macOS x86_64 | `0x33040` | `0x27a90` | `0x3433e` | `0xd6e90` |
+| macOS arm64 | `0xede7c` | `0xe2bb8` | `0xef3e0` | `0x10ca60` |
+
+〔逐位〕`game_info_event` 在五份原件中均写前 66 字节。临时房名为空，状态 `Disconnected`，人数 0，地址 `127.0.0.1:8080`，四个模式依次为 `EveryUnit`、`NormalFunction`、`SequentialTurns`、`Timer1m`，未上锁。247 字节的 SHA-256 为 `7572bee978a53cf59657c82fda7534654c9735104d4680bd1519313442312e75`。对照的 `game_removed_event` 只写前 40 字节。两者均只为这次登记取判别值，不能用探针另行序列化的结果证明有相应报文发送。
+
+〔观测〕以 `b1aa6b29` 的玩家源码为对照，Rust 1.96.0 和 1.99.1 均从单个位置析构 72 次，18 份中仅编号 62 的三个字段为 `Connecting / NoAxis / Timer30s`。在每个匹配分支就地取判别值，由私有的 `get_event_discriminant` 完成匹配，显式构造这份房间信息后，两版优化库与本轮普通、录像玩家库均见 18 个返回位置、18 份相同输出。只改匹配而保留旧初值的对照仍被编号 62 拒绝。〔未知〕优化后未留下这些析构调用的另外 54 个分支的完整初值、辅助函数可见性、原作者是否使用宏或共用构造，均无法由这些结果唯一确定。见[跨平台辅助函数记录](../fixtures/cross_platform_helpers.tsv)。
+
+〔观测〕房主端的连接处理器先分别登记 6 项，再逐名转发 37 项。[五份原件的订阅表](../tools/connection_subscriptions.py)与本轮顺序一致。Linux 在 `0x450a3a` 起准备后 37 个字符串切片，栈上 `+0x138`、`+0x140` 两个字为 0 和 37，`+0x148` 起存放 37 对地址与长度，`0x450e50/54` 读取，`0x450e9d` 调用登记。新库也按 37 次调用分组读取 74 个字，栈偏移有差异。旧库走 37 次按编号反查名字。新库直接遍历名字数组，反查保留在研究区。回归检查实际登记后的订阅编号顺序。
+
+〔观测〕[事件泵对照](../tools/event_pump_pair.py)在新优化库中还见到队列借用计数通过指针自增从 −1 归零。检查每次出队后写回的地址、值和实际写指令，并与进入派发时的指令位置配对。四份玩家库分别与 Linux 原件对齐 6 组队列、8 组借用冲突的 2,504 步，另查空订阅表和两次环绕批量入队。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/connection_subscriptions.py --check
+"$P" -B re/tools/event_handler_oracle.py --check --history
+"$P" -B re/tools/subscription_prototypes.py --check --platforms --player "$PLAYER" --player "$VIDEO"
+"$P" -B re/tools/event_pump_pair.py --check --player "$PLAYER" --player "$VIDEO"
+cargo test --offline --test server_connection_truth server_object_graph_and_subscriptions -- --exact
+```
+
+使用未剥离的 Linux 优化库。重跑两版编译器对照时，各自取 `b1aa6b29` 独立归档，用 `RUSTFLAGS=-Csymbol-mangling-version=v0 cargo rustc --locked --offline --release -p gw2-rebuild --lib --no-default-features --features player-build` 构建。保存旧库，再替换本节的 `src/graphwar_event_handler.rs` 与 `src/graphwar_server_connection_handler.rs` 重建。将旧库传给 `subscription_prototypes.py --check --previous`，新库传给 `--player`。

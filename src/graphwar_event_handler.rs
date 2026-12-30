@@ -6,28 +6,31 @@ use std::mem::{discriminant, Discriminant};
 use std::rc::Rc;
 
 use crate::graphwar_effect_manager::EffectType;
-use crate::graphwar_event::{self as ge, Event, GraphwarEvent};
+#[cfg(not(feature = "player-build"))]
+use crate::graphwar_event::Event;
+use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_state_manager::GraphwarGameState as GameState;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_team_manager::GraphwarTeam;
 use crate::graphwar_turn_manager::TurnMode;
 
-// Prototype constructors resolve each subscription string to a `Discriminant<GraphwarEvent>`.
-// Placeholder field values are used strictly for discriminant lookup and never enter the queue.
+// Each prototype lives only long enough to read its discriminant.
 macro_rules! subscription_names {
     ($($name:literal => $tag:ident, $prototype:expr;)+) => {
         /// The 72 event names accepted by [`GraphwarEventHandler::subscribe_to_event`], ordered by discriminant.
+        #[cfg(not(feature = "player-build"))]
         pub const DISPATCH_NAME_TAGS: &[(&str, Event)] = &[
             $(($name, Event::$tag),)+
         ];
 
-        fn subscription_key(name: &str) -> Option<Discriminant<GraphwarEvent>> {
-            let prototype = match name {
-                $($name => $prototype,)+
-                _ => return None,
-            };
-            Some(discriminant(&prototype))
+        impl GraphwarEventHandler {
+            fn get_event_discriminant(name: &str) -> Discriminant<GraphwarEvent> {
+                match name {
+                    $($name => discriminant(&$prototype),)+
+                    _ => panic!(),
+                }
+            }
         }
     };
 }
@@ -222,7 +225,17 @@ subscription_names! {
         });
     "game_info_event" => GameInfo,
         GraphwarEvent::GameInfo(ge::GameInfoEvent {
-            game_info: ge::GameInfoPayload { address: "127.0.0.1:8080".parse().unwrap(), ..Default::default() },
+            game_info: ge::GameInfoPayload {
+                room_name: String::new(),
+                game_state: GameState::Disconnected,
+                current_player_count: 0,
+                address: "127.0.0.1:8080".parse().unwrap(),
+                axis_mode: AxisMode::EveryUnit,
+                function_mode: FunctionMode::NormalFunction,
+                turn_mode: TurnMode::SequentialTurns,
+                time_mode: TimeMode::Timer1m,
+                locked: false,
+            },
         });
     "game_removed_event" => GameRemoved,
         GraphwarEvent::GameRemoved(ge::GameRemovedEvent {
@@ -252,17 +265,8 @@ subscription_names! {
 }
 
 #[cfg(not(feature = "player-build"))]
-/// Number of event variants addressable by subscription name (`GameHeartbeat` and `VersionInfo` are unnamed).
-pub const NAMED_VARIANT_COUNT: usize = 72;
-
-impl Event {
-    /// Looks up the logical [`Event`] tag for a snake_case subscription name.
-    pub fn from_dispatch_name(name: &str) -> Option<Event> {
-        DISPATCH_NAME_TAGS
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, e)| *e)
-    }
+fn subscription_key(name: &str) -> Option<Discriminant<GraphwarEvent>> {
+    Event::from_dispatch_name(name).map(|_| GraphwarEventHandler::get_event_discriminant(name))
 }
 
 type Callback = Box<dyn FnMut(&GraphwarEvent)>;
@@ -276,27 +280,12 @@ pub struct GraphwarEventHandler {
     subscribers: HashMap<Discriminant<GraphwarEvent>, Subscribers>,
 }
 
-impl std::fmt::Debug for GraphwarEventHandler {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GraphwarEventHandler")
-            .field("subscribers", &self.subscribers())
-            .finish_non_exhaustive()
-    }
-}
-
 impl GraphwarEventHandler {
     pub fn new(queue: Rc<RefCell<GraphwarEventQueue>>) -> Self {
         Self {
             queue,
             subscribers: HashMap::new(),
         }
-    }
-
-    pub fn get_event_discriminant(name: &str) -> Discriminant<GraphwarEvent> {
-        let Some(key) = subscription_key(name) else {
-            panic!();
-        };
-        key
     }
 
     pub fn subscribe_to_event(&mut self, name: &str, callback: Callback) {
@@ -353,7 +342,10 @@ impl GraphwarEventHandler {
             after(&event, subscribed);
         }
     }
+}
 
+#[cfg(not(feature = "player-build"))]
+impl GraphwarEventHandler {
     /// Returns the number of registered callbacks for `name` (inspection helper).
     pub fn subscriber_count(&self, name: &str) -> usize {
         subscription_key(name)
@@ -361,7 +353,6 @@ impl GraphwarEventHandler {
             .map_or(0, Subscribers::len)
     }
 
-    #[cfg(not(feature = "player-build"))]
     /// Returns sorted subscription IDs for `name`; runtime dispatch iterates in hash-table order.
     pub fn subscriber_ids(&self, name: &str) -> Vec<u32> {
         let mut ids = subscription_key(name)
@@ -383,14 +374,6 @@ impl GraphwarEventHandler {
         out.sort_unstable_by_key(|(name, _)| *name);
         out
     }
-}
-
-/// Returns the snake_case subscription name corresponding to `event`, if one exists.
-pub fn dispatch_name(event: Event) -> Option<&'static str> {
-    DISPATCH_NAME_TAGS
-        .iter()
-        .find(|(_, e)| *e == event)
-        .map(|(name, _)| *name)
 }
 
 #[cfg(all(test, not(feature = "player-build")))]

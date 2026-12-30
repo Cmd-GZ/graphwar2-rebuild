@@ -5,15 +5,14 @@ mod server_io;
 
 use gw2_rebuild::_scaffold::re_meta::graphwar_module_container;
 use gw2_rebuild::_scaffold::{id_probe::IdProbe, rng::ChaCha12, server_scope::ServerScope};
-use gw2_rebuild::_scaffold::events::Event;
+use gw2_rebuild::_scaffold::events::{Event, dispatch_name};
 use gw2_rebuild::graphwar_ban_list::GraphwarBanList;
-use gw2_rebuild::graphwar_event_handler::dispatch_name;
 use gw2_rebuild::graphwar_event::{self as ge, GraphwarEvent};
 use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_server::{GameServerData, SERVER_MANAGER_NAMES, ROOM_INFO_UPDATE_EVENTS};
 use gw2_rebuild::graphwar_local_player_manager::GraphwarLocalPlayerManager;
 use gw2_rebuild::_scaffold::remote::ModuleContainerRemoteHost;
-use gw2_rebuild::graphwar_server_connection_handler::{ConnectionInfo, GraphwarServerConnectionHandler, SUBSCRIPTIONS};
+use gw2_rebuild::graphwar_server_connection_handler::{ConnectionInfo, GraphwarServerConnectionHandler};
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use serde_json::{Value, json};
 use server_io::Listener;
@@ -89,14 +88,26 @@ fn server_object_graph_and_subscriptions() {
         counts
     );
     assert_eq!(rows[2]["offsets"], json!([0, 104, 112]));
-    assert_eq!(
-        rows[2]["subs"].as_array().unwrap().len(),
-        SUBSCRIPTIONS.len()
-    );
-    for (&kind, sub) in SUBSCRIPTIONS
+    // The constructor assigns IDs across the entire bus, including the six
+    // dedicated subscriptions and the 37 forwarded events.
+    let expected: Vec<_> = rows
         .iter()
-        .zip(rows[2]["subs"].as_array().unwrap())
-    {
+        .flat_map(|r| r["subs"].as_array().unwrap())
+        .map(|sub| sub[1].as_str().unwrap())
+        .collect();
+    let mut by_id = Vec::new();
+    for &name in counts.keys() {
+        for id in server.event_handler.subscriber_ids(name) {
+            by_id.push((id, name));
+        }
+    }
+    by_id.sort_unstable();
+    assert!(by_id.windows(2).all(|pair| pair[0].0 < pair[1].0));
+    assert_eq!(by_id.iter().map(|&(_, name)| name).collect::<Vec<_>>(), expected);
+    let subscriptions = rows[2]["subs"].as_array().unwrap();
+    assert_eq!(subscriptions.len(), 43);
+    for sub in subscriptions {
+        let kind = Event::from_dispatch_name(sub[1].as_str().unwrap()).unwrap();
         assert_eq!(dispatch_name(kind).unwrap(), sub[1]);
         let target = match kind {
             Event::TickEvent => 0x45acd0,

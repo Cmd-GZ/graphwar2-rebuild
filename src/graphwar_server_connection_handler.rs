@@ -8,64 +8,14 @@ use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::rc::{Rc, Weak};
 
 use crate::graphwar_ban_list::GraphwarBanList;
-use crate::graphwar_event::{self as ge, ConnectionRemovedEvent, Event, GraphwarEvent};
-use crate::graphwar_event_handler::{GraphwarEventHandler, dispatch_name};
+use crate::graphwar_event::{self as ge, ConnectionRemovedEvent, GraphwarEvent};
+use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
-
-/// Ordered list of 43 events subscribed by [`GraphwarServerConnectionHandler`].
-///
-/// The first six use dedicated handlers or connection-targeted routing; the remaining 37 share
-/// [`GraphwarServerConnectionHandler::forward_event`].
-pub const SUBSCRIPTIONS: [Event; 43] = [
-    Event::TickEvent,
-    Event::ConnectionRemoved,
-    Event::BanConnectionRequest,
-    Event::ClearBansRequest,
-    Event::NewConnection,
-    Event::BotAdded,
-    Event::PlayerInfo,
-    Event::EntityRemoved,
-    Event::SoldierInfo,
-    Event::TargetInfo,
-    Event::TeamInfo,
-    Event::RemoveTeam,
-    Event::PosInfo,
-    Event::LifeInfo,
-    Event::LifeQueuedDeath,
-    Event::GameStateInfo,
-    Event::FunctionFire,
-    Event::FunctionInfo,
-    Event::FunctionActive,
-    Event::FunctionPoints,
-    Event::ClearObstacles,
-    Event::AddObstacle,
-    Event::DestroyObstacle,
-    Event::QueueDestroyObstacle,
-    Event::TurnInfo,
-    Event::EffectInfo,
-    Event::AxisModeInfo,
-    Event::FunctionModeInfo,
-    Event::TurnModeInfo,
-    Event::TimeModeInfo,
-    Event::EndOfTurnInfo,
-    Event::GameNameInfo,
-    Event::SkinGraphicsInfo,
-    Event::FaceGraphicsInfo,
-    Event::HatGraphicsInfo,
-    Event::EntityEffectInfo,
-    Event::TurnLimitInfo,
-    Event::TurnCountInfo,
-    Event::NameInfo,
-    Event::ColorInfo,
-    Event::RankInfo,
-    Event::LockInfo,
-    Event::ChatMessage,
-];
 
 /// Maximum number of server ticks allowed without receiving a frame before disconnecting a client.
 pub const CONNECTION_TIMEOUT: u32 = 600;
@@ -187,25 +137,66 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let tick = self.weak_self.clone();
         handler.subscribe_to_event(
-            dispatch_name(SUBSCRIPTIONS[0]).unwrap(),
+            "tick_event",
             Box::new(move |_| WeakCaller::call_0(tick.clone(), Self::tick)),
         );
         macro_rules! subscribe {
-            ($tag:expr, $method:ident) => {{
+            ($name:expr, $method:ident) => {{
                 let caller = self.weak_self.clone();
                 handler.subscribe_to_event(
-                    dispatch_name($tag).unwrap(),
+                    $name,
                     Box::new(move |event| WeakCaller::call(caller.clone(), Self::$method, event)),
                 );
             }};
         }
-        subscribe!(Event::ConnectionRemoved, handle_connection_removed_event);
-        subscribe!(Event::BanConnectionRequest, handle_ban_connection_request_event);
-        subscribe!(Event::ClearBansRequest, handle_clear_bans_request_event);
-        subscribe!(Event::NewConnection, forward_connection_specific_event);
-        subscribe!(Event::BotAdded, forward_connection_specific_event);
-        for &tag in &SUBSCRIPTIONS[6..] {
-            subscribe!(tag, forward_event);
+        subscribe!("connection_removed_event", handle_connection_removed_event);
+        subscribe!(
+            "ban_connection_request_event",
+            handle_ban_connection_request_event
+        );
+        subscribe!("clear_bans_request_event", handle_clear_bans_request_event);
+        subscribe!("new_connection_event", forward_connection_specific_event);
+        subscribe!("bot_added_event", forward_connection_specific_event);
+        for name in [
+            "player_info_event",
+            "entity_removed_event",
+            "soldier_info_event",
+            "target_info_event",
+            "team_info_event",
+            "remove_team_event",
+            "pos_info_event",
+            "life_info_event",
+            "life_queued_death_event",
+            "game_state_info_event",
+            "function_fire_event",
+            "function_info_event",
+            "function_active_event",
+            "function_points_event",
+            "clear_obstacles_event",
+            "add_obstacle_event",
+            "destroy_obstacle_event",
+            "queue_destroy_obstacle_event",
+            "turn_info_event",
+            "effect_info_event",
+            "axis_mode_info_event",
+            "function_mode_info_event",
+            "turn_mode_info_event",
+            "time_mode_info_event",
+            "end_of_turn_info_event",
+            "game_name_info_event",
+            "skin_graphics_info_event",
+            "face_graphics_info_event",
+            "hat_graphics_info_event",
+            "entity_effect_info_event",
+            "turn_limit_info_event",
+            "turn_count_info_event",
+            "name_info_event",
+            "color_info_event",
+            "rank_info_event",
+            "lock_info_event",
+            "chat_message_event",
+        ] {
+            subscribe!(name, forward_event);
         }
     }
 

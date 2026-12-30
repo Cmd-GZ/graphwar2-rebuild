@@ -2273,12 +2273,7 @@ impl KernelBus {
     }
 }
 
-/// 事件 → `0x3d38f0` 那张表里的派发名（没有名字的两条 = `GameHeartbeat` / `VersionInfo`）。
-///
-/// **T49**：函数体搬到 [`crate::graphwar_event_handler::dispatch_name`]（它属于
-/// `GraphwarEventHandler` 那张订阅表的反向索引，不是接线层的东西）；这里 `pub use`
-/// 再导出，老路径 `root_wiring::dispatch_name` 不变。
-pub use crate::graphwar_event_handler::dispatch_name;
+pub use crate::_scaffold::events::dispatch_name;
 
 thread_local! {
     /// 本线程那条事件通道（节点层 [`crate::entity_drawer`] 用它）。

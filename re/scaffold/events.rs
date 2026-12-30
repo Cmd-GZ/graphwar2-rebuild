@@ -55,9 +55,39 @@
 //! `graphwar_event` 定义载荷与逻辑编号，`graphwar_event_handler` 负责按订阅名查找。
 //! 本文件保留旧工具的公开路径和按编号排序的检查表。
 
+use crate::graphwar_event_handler::GraphwarEventHandler;
 pub use crate::graphwar_event::Event;
-pub use crate::graphwar_event_handler::{DISPATCH_NAME_TAGS, NAMED_VARIANT_COUNT};
+pub use crate::graphwar_event_handler::DISPATCH_NAME_TAGS;
 pub use crate::graphwar_game_info::{GameInfo, GAME_INFO_FIELD_COUNT};
+
+/// Number of event variants addressable by subscription name (`GameHeartbeat` and `VersionInfo` are unnamed).
+pub const NAMED_VARIANT_COUNT: usize = 72;
+
+impl Event {
+    /// Looks up the logical [`Event`] tag for a snake_case subscription name.
+    pub fn from_dispatch_name(name: &str) -> Option<Event> {
+        DISPATCH_NAME_TAGS
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, e)| *e)
+    }
+}
+
+/// Returns the snake_case subscription name corresponding to `event`, if one exists.
+pub fn dispatch_name(event: Event) -> Option<&'static str> {
+    DISPATCH_NAME_TAGS
+        .iter()
+        .find(|(_, e)| *e == event)
+        .map(|(name, _)| *name)
+}
+
+impl std::fmt::Debug for GraphwarEventHandler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GraphwarEventHandler")
+            .field("subscribers", &self.subscribers())
+            .finish_non_exhaustive()
+    }
+}
 
 /// `enum Event` 的**全部 74 个变体**，按判别值升序（2026-11-07 定死，`docs/07-protocol.md` §2）。
 ///

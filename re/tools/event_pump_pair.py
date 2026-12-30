@@ -63,6 +63,7 @@ def linux_sites(vm):
         keys=vm.rq(0x9BA778 + 8),
         ident=0x9C10C0,
         dispatch=(0x3D3841,),
+        pop_store={},
         event_slot=0x50,
         drop=(0x3D3893,),
         callback=0x3D372D,
@@ -105,22 +106,46 @@ def inline_delivery(body, callback, drops, trap):
         slots.add(disp)
     [offset] = slots
     check(offset > 0 and offset % 8 == 0, ("invalid event slot", offset))
-    releases = []
-    borrow = set()
-    for ins in body:
-        if ins.mnemonic != "mov":
-            continue
-        dst, src = ins.operands
-        if (dst.type != X86_OP_MEM or dst.size != 8 or dst.mem.index
-                or dst.mem.disp != 16 or src.type != X86_OP_IMM):
-            continue
-        if src.imm & MASK == MASK:
-            borrow.add(dst.mem.base)
-        elif src.imm == 0 and ins.address < trap.address:
-            releases.append((ins.address + ins.size, dst.mem.base))
+    releases = queue_releases(body, trap.address)
     check(len(releases) == len(drops) in (1, 2), ("delivery paths", releases))
-    check(len(borrow) == 1 and {reg for _, reg in releases} == borrow, "queue register")
-    return tuple(pc for pc, _ in releases), offset
+    return releases, offset
+
+
+def queue_releases(body, trap):
+    """Find release sites for a populated queue. Verify the stored address at runtime."""
+    borrow = {
+        i.operands[0].mem.base
+        for i in body if i.mnemonic == "mov"
+        and i.operands[0].type == X86_OP_MEM and i.operands[0].size == 8
+        and i.operands[0].mem.disp == 16 and not i.operands[0].mem.index
+        and i.operands[1].type == X86_OP_IMM and i.operands[1].imm & MASK == MASK
+    }
+    check(len(borrow) == 1, ("queue register", borrow))
+    releases = {}
+    aliases = set()
+    for ins in body:
+        if ins.address >= trap:
+            break
+        if ins.mnemonic == "lea":
+            dst, src = ins.operands
+            if (dst.size == 8 and src.mem.base in borrow and src.mem.disp == 16
+                    and not src.mem.index):
+                aliases.add(dst.reg)
+        if ins.mnemonic not in ("mov", "inc"):
+            continue
+        dst = ins.operands[0]
+        if dst.type != X86_OP_MEM or dst.size != 8 or dst.mem.index:
+            continue
+        if ins.mnemonic == "mov":
+            src = ins.operands[1]
+            if dst.mem.disp != 16 or src.type != X86_OP_IMM or src.imm != 0:
+                continue
+            check(dst.mem.base in borrow, "queue register")
+        elif dst.mem.disp or dst.mem.base not in aliases:
+            continue
+        releases[ins.address + ins.size] = ins.address
+    check(releases, "missing queue release")
+    return releases
 
 
 def inline_append(body):
@@ -238,7 +263,8 @@ def player_sites(vm, previous_handler):
                       for _, n in vm.symbols), "unexpected out-of-line dispatch")
         callback = site(pump_calls, "callback")
         drop_calls = [i for i, dest in pump_calls if dest in drops]
-        dispatch, event_slot = inline_delivery(body, callback, drop_calls, trap)
+        releases, event_slot = inline_delivery(body, callback, drop_calls, trap)
+        dispatch = tuple(releases)
     [keys] = [
         pc
         for pc, name in vm.symbols
@@ -266,6 +292,7 @@ def player_sites(vm, previous_handler):
         keys=keys,
         ident=vm.pick(method("::GraphwarIdMaker>::get_unique_id::CURRENT_ID")),
         dispatch=dispatch,
+        pop_store=releases if previous_handler is None else {},
         drop=tuple(i.address for i in drop_calls),
         event_slot=event_slot,
         callback=callback.address,
@@ -393,6 +420,7 @@ class Bus(Machine):
         self.leak = leak
         self.active = 0
         self.current = None
+        self.pop_store = None
         self.must_free = None
         self.emits = []
         self.ownership = []
@@ -461,10 +489,17 @@ class Bus(Machine):
             check(self.current is None and self.rq(self.queue + 16) == MASK)
             p = base + 72 * ((head - 1) % cap)
             self.current = self.rd(p, 72)
+            self.pop_store = None
+        if label == "queue" and self.current is not None and self.pop_store is None:
+            check(v == 0 and self.rq(a) == MASK, "release after pop")
+            self.pop_store = u.reg_read(IP)
         self.log.append((label, -1 if v == MASK else v))
 
     def dispatch(self, u):
-        self.deliveries.add(u.reg_read(IP))
+        pc = u.reg_read(IP)
+        if self.s.pop_store:
+            check(self.pop_store == self.s.pop_store[pc], "wrong release before delivery")
+        self.deliveries.add(pc)
         slot = self.s.event_slot
         p = u.reg_read(SP) + slot if slot is not None else u.reg_read(SI)
         check(self.current is not None and self.rd(p, 72) == self.current)
