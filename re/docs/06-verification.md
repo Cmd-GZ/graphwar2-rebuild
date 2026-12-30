@@ -4612,7 +4612,7 @@ unshare --user --map-root-user --net bash -ec '
 〔未知〕仅有这些行号无法区分内联、宏展开、共享调用和源码定义顺序。保留这 6 对以便核对原版调用者、符号和闭包父方法。未据此移动 Rust 方法。
 
 ```bash
-python3 re/tools/test_file_structure.py
+.reference/venv/bin/python -B re/tools/test_file_structure.py
 .reference/venv/bin/python re/tools/file_structure.py check --ours-so "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
 .reference/venv/bin/python re/tools/loc_xrefs.py func 0x4e6480 0x4efd70
 ```
@@ -4790,7 +4790,7 @@ unshare -Urn sh -ec 'ip link set lo up; .reference/venv/bin/python re/tools/lan_
 〔未知〕表中的 `-` 只说明扫描范围内没有解析到选定的转移指令。寄存器派发、内联与方法原始定义顺序仍不能凭此判定。保留现有源码排列和顺序统计。
 
 ```bash
-python3 re/tools/test_file_structure.py
+.reference/venv/bin/python -B re/tools/test_file_structure.py
 for t in button_callbacks drawer_callbacks player_showcase_oracle media_drop_sites method_boundaries; do
   .reference/venv/bin/python "re/tools/$t.py" --check || exit 1
 done
@@ -21384,3 +21384,41 @@ P=.reference/venv/bin/python
 ```
 
 `OLD` 和 `NEW` 是改动前后保留符号的 Linux x86_64 玩家库。两个选项均可重复，另传 Android arm64 只参加直接检查。五份原件缺一即不能完成检查。
+
+## 859. 分段解码能否保留跨指令的引用
+
+〔观测〕Linux 上 Capstone 5.0.7 开启细节时，即使 Python 逐条读取结果，一次解码整个可执行节也会占用大量内存。[源码定位器](../tools/loc_xrefs.py)现在每次最多解码 4,096 条指令，按每条最多 15 字节提供输入，从末条指令的下一字节继续。一次返回不足 4,096 条就结束该节，遇到无效字节也不跳过。寄存器记录仍在节内延续。另在[文件边界检查](../tools/file_structure.py)中先释放不再需要的索引和原始符号列表。
+
+〔观测〕用旧版和新版分进程扫描同一 Linux 2.0.60 原库，再交换顺序。每次均解出 1,521,067 条指令，23 个容器的条数和序列摘要逐项相同，含 5,301 个定位槽与 41,659 个分支目标。两轮旧版峰值分别为 3,417,796、3,418,536 KiB，新版为 306,764、306,788 KiB。峰值为本机进程的 `ru_maxrss`，只比较原库的定位扫描。
+
+〔观测〕另以 §858 的 335,224,096 字节开发库（SHA-256 前缀 `f70c86cd`）和原库运行整个文件边界检查。除输入路径外两次输出相同，开发库的 18,857 个定位槽中有 2,403 个被引用的项目槽，431 个函数锚点可对照，相邻顺序 359/361。两份台账分别 46,370 和 19,471 字符，逐字符一致。新版整个检查的峰值为 1,360,352 KiB，未测旧版整个检查的峰值。
+
+复算时在完整研究仓库中使用同一 Python 和同一开发库。前两段标准输出应完全相同，峰值单列到标准错误。微型对照覆盖 15 字节指令、无效字节、分段处的寄存器传递及调用后的失效。
+
+```bash
+P=.reference/venv/bin/python
+old=$(mktemp -d)
+git show 5fbd224c:re/tools/loc_xrefs.py > "$old/loc_xrefs.py"
+for dir in "$old" re/tools; do
+  "$P" -B - "$dir" <<'PY'
+import hashlib, resource, sys
+sys.path.insert(0, sys.argv[1])
+from loc_xrefs import LocXrefs
+ix = LocXrefs(".reference/game/libgraphwarrust.so", verbose=False)
+print(ix.n_insns)
+for name, v in sorted(vars(ix).items()):
+    if not isinstance(v, (dict, set, list, tuple)):
+        continue
+    h = hashlib.sha256()
+    for k in sorted(v) if isinstance(v, (dict, set)) else v:
+        h.update(repr((k, v[k]) if isinstance(v, dict) else k).encode() + b"\n")
+    print(name, len(v), h.hexdigest())
+print("peak KiB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, file=sys.stderr)
+PY
+done
+rm -- "$old/loc_xrefs.py"
+rmdir -- "$old"
+"$P" -B re/tools/test_loc_xrefs.py
+"$P" -B re/tools/test_file_structure.py
+"$P" -B re/tools/file_structure.py check --ours-so "$CARGO_TARGET_DIR/debug/libgw2_rebuild.so"
+```

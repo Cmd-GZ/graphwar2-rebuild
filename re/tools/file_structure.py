@@ -809,6 +809,7 @@ def our_symbols(so):
             continue
         addrs.append(a)
         syms.append(p[2])
+    del out  # Release the raw nm listing before building the demangled one.
     dem = demangle_all(syms)
     return {a: dem.get(s, s) for a, s in zip(addrs, syms)}
 
@@ -851,7 +852,8 @@ def cmd_control_b(so):
           % (ours_meta["artifact"], ours_meta["profile"], ours_meta["arch"],
              ours_meta["size"], ours_meta["symtab"], ours_meta["debuginfo"]))
     print("  sha256=%s" % ours_meta["sha256"])
-    per_func, _lf, _d, _sl = collect_anchors(ix)
+    per_func = collect_anchors(ix)[0]
+    del ix  # The development ELF and its full cross-reference index are no longer needed.
     syms = our_symbols(so)
     # Cargo can replace the library while LocXrefs is still scanning its old bytes.
     if sha256(so) != ours_meta["sha256"]:

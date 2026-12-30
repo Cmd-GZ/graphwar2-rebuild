@@ -365,6 +365,23 @@ def _writes_first(mnem, ops):
     return bool(ops)
 
 
+def _x86_instructions(md, blob, base, *, limit=4096):
+    """Bound Capstone's native allocation without cutting an instruction in two."""
+    if limit < 1:
+        raise ValueError("expected a positive instruction count")
+    offset = 0
+    while offset < len(blob):
+        # x86-64 instructions occupy at most 15 bytes. A short decode means
+        # EOF or an invalid instruction. Do not resume after invalid bytes.
+        window = blob[offset:offset + 15 * limit]
+        n = 0
+        for n, ins in enumerate(md.disasm(window, base + offset, count=limit), 1):
+            yield ins
+        if n < limit:
+            return
+        offset = ins.address + ins.size - base
+
+
 class LocXrefs:
     """一次扫描，得到：Location 表、代码→数据引用、函数边界、直接调用表。"""
 
@@ -442,8 +459,8 @@ class LocXrefs:
             self.loc_hit[slot + 8] = slot
             self.loc_hit[slot + 16] = slot
         self.by_file_line = collections.defaultdict(list)
-        for slot, (f, l, c) in self.locs.items():
-            self.by_file_line[(f, l)].append((slot, c))
+        for slot, (f, source_line, c) in self.locs.items():
+            self.by_file_line[(f, source_line)].append((slot, c))
 
     def _find_string_slots(self):
         """`.data.rel.ro` 里所有 `(&str, len)` 形态的槽 → 供 `class_probe` 的线索 A 用。"""
@@ -482,7 +499,7 @@ class LocXrefs:
             blob = self.data[s["offset"]:s["offset"] + s["size"]]
             self._insns[s["name"]] = (blob, s["addr"])
             val = {}                                    # reg -> 已知绝对地址（污点）
-            for ins in md.disasm(blob, s["addr"]):
+            for ins in _x86_instructions(md, blob, s["addr"]):
                 self.insn_at.add(ins.address)
                 end = ins.address + ins.size
                 mnem, ops = ins.mnemonic, ins.operands
@@ -694,9 +711,9 @@ def check_tsv(ix, path):
     """
     rows = [r for r in load_tsv(path) if r.get("join_kind") == "唯一锚"]
     per_func = collections.defaultdict(set)
-    for slot, (f, l, _c) in ix.locs.items():
+    for slot, (f, source_line, _c) in ix.locs.items():
         for fn in ix.funcs_of_loc(slot):
-            per_func[fn].add((f, l))
+            per_func[fn].add((f, source_line))
     ok, bad, missing = 0, [], []
     for r in rows:
         addr = int(r["x86_addr"], 0)
@@ -763,7 +780,7 @@ def cmd_stats(ix, args):
     n_sec = sum(1 for a, k in ix.start_source.items() if k == "section-start")
     print("函数起点  : %d = FDE %d + call-target %d + 段首 %d"
           % (len(ix.starts), n_fde, n_tgt, n_sec))
-    cov = sum(l for _a, l in ix.fde_ranges)
+    cov = sum(size for _a, size in ix.fde_ranges)
     print("FDE 覆盖  : %d B = %.2f%% of .text；起点全部是指令边界：%s"
           % (cov, 100.0 * cov / text["size"],
              all(s in ix.insn_at for s in ix.fde_starts)))
@@ -812,8 +829,8 @@ def cmd_loc(ix, args):
         if not hits:
             print("%s：本工具没找到这个 Location" % spec)
             continue
-        for slot, (f, l, c) in hits:
-            print("%s  slot=%s  %s:%d:%d" % (spec, fmt(slot), f, l, c))
+        for slot, (f, source_line, c) in hits:
+            print("%s  slot=%s  %s:%d:%d" % (spec, fmt(slot), f, source_line, c))
             for fn, recs in sorted(ix.func_hits_of_loc(slot).items()):
                 for insn, form, mnem, op, off in recs:
                     print("   ref %-10s %-2s +%-2d  %-7s %-40s func=%s%s"
@@ -868,8 +885,8 @@ def cmd_dump(ix, args):
             for insn, form, mnem, op in sorted(ix.refs[tgt]):
                 print("%s\t%s\t%s\t%s\t%s" % (fmt(tgt), fmt(insn), form, mnem, op))
     elif what == "locs":
-        for slot, (f, l, c) in sorted(ix.locs.items()):
-            print("%s\t%s:%d:%d\t%s" % (fmt(slot), f, l, c,
+        for slot, (f, source_line, c) in sorted(ix.locs.items()):
+            print("%s\t%s:%d:%d\t%s" % (fmt(slot), f, source_line, c,
                                         ",".join(fmt(x) for x in ix.funcs_of_loc(slot))
                                         or "-"))
     elif what == "funcs":
