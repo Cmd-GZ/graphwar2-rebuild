@@ -267,10 +267,10 @@ impl GraphwarObstacleManager {
 
     /// Executes and removes all obstacle destructions scheduled for `current_tick`.
     pub fn handle_tick_event(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = event else {
+        let GraphwarEvent::Tick(ge::TickEvent { current_tick }) = *event else {
             panic!();
         };
-        if let Some(circles) = self.pending_destroy.remove(current_tick) {
+        if let Some(circles) = self.pending_destroy.remove(&current_tick) {
             for (position, radius) in circles {
                 self.destroy_obstacle([position.x, position.y], radius);
             }

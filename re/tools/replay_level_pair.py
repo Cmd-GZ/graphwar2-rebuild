@@ -117,6 +117,23 @@ def choose(root):
     )
 
 
+def enter(c, path, due, row, shots, edits):
+    if due in shots or due in edits:
+        assert row["game"] == 2 and not c.writes
+        if due in shots:
+            submit(c, path, shots[due])
+            req = requests(shots[due])
+        else:
+            data = edits[due].encode("ascii")
+            ptr = c.alloc(len(data) + 1)
+            c.wr(ptr, data + b"\0")
+            pc = c.pick("::GraphwarGameClient>::update_function") if path else 0x516AD0
+            c.invoke(pc, c.client, ptr, len(data))
+            pump(c, path)
+            req = requests(edits[due])[:1]
+        assert events(c, path) == row["events"] + req and frames(c.writes[FD]) == req
+
+
 def room(path, inputs, held):
     words, shots, edits = inputs
     c, _ = open_client(path, 40)
@@ -152,26 +169,7 @@ def room(path, inputs, held):
         assert not any(c.bufs.values()) and not any(r.bufs.values())
         wire.append((up, sent, down))
         states.append(row["game"])
-        if t + 1 in shots or t + 1 in edits:
-            assert row["game"] == 2 and not c.writes
-            if t + 1 in shots:
-                submit(c, path, shots[t + 1])
-                req = requests(shots[t + 1])
-            else:
-                data = edits[t + 1].encode("ascii")
-                ptr = c.alloc(len(data) + 1)
-                c.wr(ptr, data + b"\0")
-                pc = (
-                    c.pick("::GraphwarGameClient>::update_function")
-                    if path
-                    else 0x516AD0
-                )
-                c.invoke(pc, c.client, ptr, len(data))
-                pump(c, path)
-                req = requests(edits[t + 1])[:1]
-            assert (
-                events(c, path) == row["events"] + req and frames(c.writes[FD]) == req
-            )
+        enter(c, path, t + 1, row, shots, edits)
         if c.saved:
             break
     [blob] = c.saved
@@ -214,7 +212,7 @@ def room(path, inputs, held):
     return blob, rp, wire, states
 
 
-def suffix(blob, mapping):
+def remap(rows, mapping, expected):
     ids = {**mapping, **{i: i - 95 + mapping[92] + 4 for i in (95, 96, 97)}}
     assert len(set(ids.values())) == len(ids) == 6
     used = []
@@ -224,12 +222,16 @@ def suffix(blob, mapping):
         used.append(n)
         return m[1] + str(ids[n]).encode()
 
+    rg = rb'("(?:soldier_id|owner_id|entity_id|effect_id|player_id)":)([0-9]+)(?=[},])'
+    fixed = [re.sub(rg, rename, row) for row in rows]
+    assert len(used) == expected and set(used) == ids.keys()
+    return fixed
+
+
+def suffix(blob, mapping):
     rows = gzip.decompress(blob).splitlines(keepends=True)
     assert len(rows) == 83 and "FunctionFire" in json.loads(rows[55])["event"]
-    rg = rb'("(?:soldier_id|owner_id|entity_id|effect_id|player_id)":)([0-9]+)(?=[},])'
-    fixed = [re.sub(rg, rename, row) for row in rows[54:]]
-    assert len(used) == 19 and set(used) == ids.keys()
-    return fixed
+    return remap(rows[54:], mapping, 19)
 
 
 def immediate_suffix(tape):
@@ -258,7 +260,9 @@ def compare(blob, other, frozen, mapping):
     same = suffix(blob, mapping)
     assert len(same) == 29 and sum(map(len, tape)) == 2736 and same == tape
     off = suffix(other, mapping)
-    assert off == immediate_suffix(tape), "immediate control differs beyond transport timing"
+    assert off == immediate_suffix(tape), (
+        "immediate control differs beyond transport timing"
+    )
     changed = [i for i, (a, b) in enumerate(zip(tape, off, strict=True)) if a != b]
     print(
         "same suffix", len(tape), "changed with immediate delivery", changed, flush=True
@@ -266,13 +270,17 @@ def compare(blob, other, frozen, mapping):
     assert changed == list(range(6, 13)) + list(range(22, 29))
 
 
-def play(path, packed, shooter, target, clocks, expected, seek):
+def play_pair(
+    path, packed, shooter, target, clocks, expected, seek, *, hole=None, observe=None
+):
     p = CampaignPlayback(path)
     p.shots, p.opening_clocks, p.clock_writes, p.decoded = 2, [], [], []
     for line in gzip.decompress(packed).splitlines():
         row = json.loads(line)
         life = row["event"].get("LifeInfo")
         label = ["life", life["entity_id"], life["alive"]] if life else ["other"]
+        if hole and "DestroyObstacle" in row["event"]:
+            label = hole(row["event"]["DestroyObstacle"])
         p.decoded.append((row["tick"], label))
     points = []
     m = p.m
@@ -284,7 +292,7 @@ def play(path, packed, shooter, target, clocks, expected, seek):
             assert m.rq(u.reg_read(x86.UC_X86_REG_RSP)) == 0x3E44D9
         vec = u.reg_read(x86.UC_X86_REG_RDX)
         n = m.rq(vec + 16)
-        assert n == 20001 and n <= m.rq(vec)
+        assert 0 < n <= m.rq(vec) and n * 16 == len(expected[len(points)])
         points.append(m.rd(m.rq(vec + 8), n * 16))
 
     pc = m.pick("::GraphwarFunctionManager>::set_function_points") if path else 0x456810
@@ -293,17 +301,23 @@ def play(path, packed, shooter, target, clocks, expected, seek):
     count, checkpoints, clips = clocks
     p.load_expected(Reader(path), packed, count, checkpoints, clips)
     p.observe()
-    p.step("frame", 0)
+
+    def step(op, delta):
+        p.step(op, delta)
+        if observe is not None:
+            observe(m, p.logs[-1]["clock"])
+
+    step("frame", 0)
     if seek:
         for _ in checkpoints[1:]:
-            p.step("next", 0)
-            p.step("frame", 0)
+            step("next", 0)
+            step("frame", 0)
     else:
         p.step("toggle", 0)
         for _ in range(checkpoints[0], checkpoints[-1]):
-            p.step("frame", T + 1)
-        p.step("frame", 0)
-    p.step("frame", 0)
+            step("frame", T + 1)
+        step("frame", 0)
+    step("frame", 0)
     final = p.logs[-1]
     assert len(points) == 2 and (expected == points)
     assert final["cursor"] == count - 1
@@ -315,12 +329,20 @@ def play(path, packed, shooter, target, clocks, expected, seek):
     )
     assert final["life"] == [(shooter, 1), (target, 0)]
     assert [i for row in p.logs for i, _, _ in row["events"]] == list(range(count))
-    assert len(p.logs) == (11 if seek else 1723)
+    return p.logs, p.applied
+
+
+def play(path, packed, shooter, target, clocks, expected, seek):
+    assert [len(p) for p in expected] == [20001 * 16] * 2
+    logs, applied = play_pair(path, packed, shooter, target, clocks, expected, seek)
+    count = clocks[0]
+    final = logs[-1]
+    assert len(logs) == (11 if seek else 1723)
     stamp = 1492 if seek else 2169
     assert final["death"] == {target: stamp}
-    assert p.applied == [(stamp, ["life", target, False])]
-    print("seek" if seek else "clock", count, len(p.logs), stamp, flush=True)
-    return p.logs
+    assert applied == [(stamp, ["life", target, False])]
+    print("seek" if seek else "clock", count, len(logs), stamp, flush=True)
+    return logs
 
 
 def trial(path, f, mapping, inputs):

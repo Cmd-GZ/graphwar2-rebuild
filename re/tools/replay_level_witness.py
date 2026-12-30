@@ -91,6 +91,10 @@ def choose(root):
 
 
 def placement(room, path, words):
+    return placement_sequence(room, path, lambda who, axis, index: words[who][axis])
+
+
+def placement_sequence(room, path, word):
     """Allow real RNG calls, then substitute their results at coordinate extraction."""
     base = room.pick("::GraphwarLevelGenerator>::place_entity") if path else 0x465A70
     end = min(a for a, _ in room.symbols if a > base) if path else 0x4661A0
@@ -115,7 +119,7 @@ def placement(room, path, words):
         else:
             axis, reg = sites[pc]
             used.append((order[-1], axis))
-            uc.reg_write(reg, words[order[-1]][axis])
+            uc.reg_write(reg, word(order[-1], axis, len(used) - 1))
 
     for address in [base, *sites]:
         room.uc.hook_add(UC_HOOK_CODE, draw, begin=address, end=address)
