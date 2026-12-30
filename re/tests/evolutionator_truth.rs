@@ -287,7 +287,7 @@ fn sorted_contacts_keep_the_original_first_hit_and_every_distance() {
                 }
             })
             .collect();
-        let actual: Vec<_> = GraphwarShotCalculator::remove_duplicate_hits(records)
+        let actual: Vec<_> = gw2_rebuild::_scaffold::shot_settle::remove_duplicate_hits(records)
             .into_iter()
             .map(|entry| event(entry, std::convert::identity))
             .collect();

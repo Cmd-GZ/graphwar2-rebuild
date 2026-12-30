@@ -12,8 +12,14 @@
 //! * 传入**除射手本人以外**的士兵（射手不会打死自己，这一点由调用方保证）。
 
 use crate::graphwar_path_calculator::Mode;
+use crate::graphwar_shot_calculator::{GraphwarShotCalculator, GraphwarShotResult};
 use crate::_scaffold::plane::is_occupied;
 use crate::_scaffold::sampler::shot_points;
+
+/// Run the production filter on the contact fixtures before the final shot assembly.
+pub fn remove_duplicate_hits(contacts: Vec<GraphwarShotResult>) -> Vec<GraphwarShotResult> {
+    GraphwarShotCalculator::remove_duplicate_hits(contacts)
+}
 
 /// 参与结算的士兵。
 #[derive(Debug, Clone, Copy, PartialEq)]

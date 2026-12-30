@@ -2,6 +2,7 @@
 
 import ctypes
 import hashlib
+from pathlib import Path
 import struct
 import subprocess
 
@@ -329,7 +330,7 @@ class Machine(MiniEmu):
     HEAP_SIZE = 0x2000000
     FILL = 0xAA
 
-    def __init__(self, path, *, reference=False):
+    def __init__(self, path, *, reference=False, label="Linux player"):
         if reference:
             image = LinuxElf(path)
             _require(hashlib.sha256(image.data).hexdigest() == SHA256, "unexpected Linux reference")
@@ -340,7 +341,7 @@ class Machine(MiniEmu):
         else:
             image, symbols = player_image(path)
         super().__init__(image, dispatch_all=False)
-        print("Linux reference" if reference else "Linux player", hashlib.sha256(image.data).hexdigest())
+        print("Linux reference" if reference else label, hashlib.sha256(image.data).hexdigest())
         self.symbols = symbols
         self.binary_file = path
         self.relative_slots = image.rel
@@ -517,3 +518,33 @@ class Machine(MiniEmu):
             reason = "guest timed out" if self.uc.query(UC_QUERY_TIMEOUT) else "guest did not return"
             raise AssertionError((reason, hex(pc), hex(ip), timeout_us))
         return self.uc.reg_read(AX)
+
+# Unstripped x86-64 releases built with rustc 1.80. Both use the older
+# allocator symbol names. Keep these images separate from the .60 oracle.
+LEGACY_LINUX = {
+    48: ("4861825474275283641", "a15e0cdb4780c029c604216369beeedee619278fa8e7118b2322835bf5568d52"),
+    50: ("4723880696326450501", "6eee7bb855d7fc46f6c9e9bb90bb233100b157e10b27c06c8fb9ba07e510db29"),
+}
+
+
+class ReleaseMachine(Machine):
+    """Run a named Linux reference or an explicitly supplied player build."""
+
+    def __init__(self, version, path=None):
+        ref = Path(__file__).resolve().parents[2] / ".reference"
+        self.legacy = version in LEGACY_LINUX
+        self.original = version is not None
+        _require(self.original == (path is None), "ambiguous or missing binary")
+        if self.legacy:
+            manifest, digest = LEGACY_LINUX[version]
+            binary = ref / "steam/history/3066841" / manifest / "libgraphwarrust.so"
+            _require(hashlib.sha256(binary.read_bytes()).hexdigest() == digest, ("wrong release", version))
+            super().__init__(binary, label=f"Linux 2.0.{version}")
+        elif version == 60:
+            super().__init__(ref / "game/libgraphwarrust.so", reference=True)
+        else:
+            _require(version is None, ("unsupported release", version))
+            super().__init__(path)
+
+    def sites(self, name):
+        return super().sites(name.removeprefix("__rustc::") if self.legacy else name)

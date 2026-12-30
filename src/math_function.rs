@@ -130,8 +130,13 @@ impl MathFunction {
         normalize(&mut text);
         let regex = Regex::new(TOKEN_PATTERN).unwrap();
         let fragments: Vec<_> = regex.find_iter(&text).map(|m| m.as_str()).collect();
-        let tokens: Vec<_> = fragments.into_iter().map(FunctionToken::new).collect();
-        let raw: Vec<_> = tokens.into_iter().flatten().collect();
+        let tokens: Vec<_> = fragments.iter().copied().map(FunctionToken::new).collect();
+        let mut raw = Vec::new();
+        for token in tokens {
+            if let Some(token) = token {
+                raw.push(token);
+            }
+        }
 
         let mut input = Vec::new();
         let Some(&first) = raw.first() else { return input };

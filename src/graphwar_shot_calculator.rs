@@ -231,7 +231,7 @@ impl FunctionResult {
 impl GraphwarShotCalculator {
     /// Sorts target contacts so hits precede misses ordered by point index, and retains only the earliest hit per target.
     #[must_use]
-    pub fn remove_duplicate_hits(mut contacts: Vec<GraphwarShotResult>) -> Vec<GraphwarShotResult> {
+    pub(crate) fn remove_duplicate_hits(mut contacts: Vec<GraphwarShotResult>) -> Vec<GraphwarShotResult> {
         use std::cmp::Ordering;
         use GraphwarShotResult::Hit;
 
@@ -243,7 +243,13 @@ impl GraphwarShotCalculator {
         });
         let mut seen = HashSet::new();
         contacts.retain(|event| match event {
-            Hit { target, .. } => seen.insert(*target),
+            Hit { target, .. } => {
+                if seen.contains(target) {
+                    return false;
+                }
+                seen.insert(*target);
+                true
+            }
             _ => true,
         });
         contacts
