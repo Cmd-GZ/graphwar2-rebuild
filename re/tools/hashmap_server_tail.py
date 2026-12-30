@@ -42,9 +42,18 @@ SEEN = "ShotCalculator::seen"
 CASES = {
     "early": {507: REMOVE},
     "early_eof": {507: None},
+    "early_both": {507: EMPTY + REMOVE},
+    "early_reverse": {507: REMOVE + EMPTY},
+    "early_split": {507: EMPTY, 508: REMOVE},
+    "early_gap": {507: EMPTY, 509: REMOVE},
     "boundary": {508: REMOVE},
+    "on_handoff": {508: EMPTY + REMOVE},
+    "on_handoff_reverse": {508: REMOVE + EMPTY},
+    "on_handoff_split": {508: EMPTY, 509: REMOVE},
+    "retry": {507: EMPTY, 508: EMPTY + REMOVE},
     "no_update": {509: REMOVE},
     "coalesced": {509: EMPTY + REMOVE},
+    "reverse": {509: REMOVE + EMPTY},
     "split": {509: EMPTY, 510: REMOVE},
     "split_eof": {509: EMPTY, 510: None},
 }
@@ -272,10 +281,27 @@ def run(path, order):
 
 def validate(name, outputs, ops, ordinal):
     """Check observed states and order, including paths with no solver call."""
-    wait = name not in ("early", "early_eof")
-    update = name in ("coalesced", "split", "split_eof")
+    end = max(CASES[name])
+    wait = end >= 508
+    # Check both internal delivery and actual output. Removing first may suppress
+    # a reply even when the queued update is applied and parsed in full.
+    apply_at = {
+        "on_handoff": 508,
+        "on_handoff_reverse": 508,
+        "on_handoff_split": 508,
+        "retry": 508,
+        "coalesced": 509,
+        "reverse": 509,
+        "split": 509,
+        "split_eof": 509,
+    }.get(name)
+    update = apply_at is not None
+    reversed_order = name in ("on_handoff_reverse", "reverse")
+    rejected = name in ("early_both", "early_reverse", "early_split", "early_gap", "retry")
     actors = (229, 232, 230, 231, 233, 234)
     expected = []
+    if rejected:
+        expected.append(("request", 0, 5, []))
     if update:
         expected.extend((key, 0, 2, [231]) for key in ("request", "set", "parse", *RX))
     for actor in actors:
@@ -307,9 +333,9 @@ def validate(name, outputs, ops, ordinal):
         (405, {"LifeInfo": dict(entity_id=230, alive=False)}),
     ]:
         check(msg in frames(wire[tick]), (name, tick, msg))
-    end = max(CASES[name])
     check(
-        [e["EntityRemoved"]["entity_id"] for e in events[end] if "EntityRemoved" in e] == list(actors)
+        [e["EntityRemoved"]["entity_id"] for e in events[end] if "EntityRemoved" in e]
+        == list(actors)
     )
     check(
         [
@@ -323,7 +349,6 @@ def validate(name, outputs, ops, ordinal):
         + ["EndingGame"]
     )
     check(events[end + 1][-1] == {"GameStateInfo": {"game_state": "EndingGame"}})
-    tail = b"".join(raw for tick, raw in wire.items() if tick >= 507)
     notice = b""
     if wait:
         notice = (
@@ -334,7 +359,27 @@ def validate(name, outputs, ops, ordinal):
         )
     echo = frame("FunctionInfo", owner_id=231, function="", corrected_function=None)
     check(echo == b"\x00I" + ECHO.encode())
-    check(tail == notice + (echo if update else b"") + REMOVE and wire[end].endswith(REMOVE))
+    for tick in range(507, end + 1):
+        prefix_bytes = notice if tick == 508 else b""
+        issue = tick == apply_at
+        closing = tick == end
+        expect = [{"Tick": {"current_tick": tick}}, *frames(prefix_bytes)]
+        if issue and not reversed_order:
+            expect.extend(frames(echo))
+            prefix_bytes += echo
+        if closing:
+            expect.extend(frames(REMOVE))
+            prefix_bytes += REMOVE
+        if issue and reversed_order:
+            expect.extend(frames(echo))
+        if closing:
+            expect.append({"EntityRemoved": {"entity_id": 229}})
+            check(events[tick][: len(expect)] == expect, (name, tick, expect))
+        else:
+            check(events[tick] == expect, (name, tick, expect))
+        check(wire[tick] == prefix_bytes, (name, tick, wire[tick]))
+        check(sum("FunctionInfo" in e for e in events[tick]) == int(issue), (name, tick))
+    check(not wire[end + 1])
 
 
 def trial(path, name):
@@ -349,11 +394,14 @@ def trial(path, name):
             return sha256("\n".join(tags[:n]).encode()).hexdigest()[:16]
 
         check(digest(146) == "815f9d5af2886a6d")
+        if t.ordinal == 147:
+            check(digest(147) == "c954bca27f921130")
         if t.ordinal == 150:
             [row] = [
                 r
                 for r in map(
-                    json.loads, (ROOT / "fixtures/hashmap_order_truth.jsonl").read_text().splitlines()
+                    json.loads,
+                    (ROOT / "fixtures/hashmap_order_truth.jsonl").read_text().splitlines(),
                 )
                 if r["scenario"] == "p3_bot_case1"
             ]
@@ -384,6 +432,18 @@ def negatives(results):
         ("split", outputs, ops[:10] + [("fire", 0, 2, [231])] + ops[11:], count),
         ("split", [(t, ev, b if t != 509 else b[:-1]) for t, ev, b in outputs], ops, count),
     ]
+    early = results["early_split"]
+    cases.append(("early_split", early[0], early[1][1:], early[2]))
+    for a, b in (("coalesced", "reverse"), ("on_handoff", "on_handoff_reverse")):
+        for left, right in ((a, b), (b, a)):
+            lhs, rhs = results[left], results[right]
+            check(lhs[1:] == rhs[1:])
+            # Swap just the event sequence or just the downlink for one step.
+            for column in (1, 2):
+                changed = []
+                for row, other in zip(lhs[0], rhs[0], strict=True):
+                    changed.append((*row[:column], other[column], *row[column + 1 :]))
+                cases.append((left, changed, *lhs[1:]))
     for inputs in cases:
         try:
             validate(*inputs)
