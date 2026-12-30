@@ -20270,3 +20270,50 @@ cp "$D"/target/release/deps/gw2_rebuild*.bc "$D/ir/"
 "$P" -B re/tools/backend_tail_stages.py --check --negative --units 16 --rustc "$RUSTC" \
   --player "$D/base.so" --traced "$D/traced.so" --log "$D/traced.log" --saved "$D/saved.so" --ir "$D/ir"
 ```
+
+## 826. 三条特效读取指令能否确定源码写法
+
+〔观测〕[构建脚本](../tools/effect_order_build.sh)从 `1cdfe7a1` 导出玩家源码，固定 `player-build`、无录像、默认 release 优化。每组使用新目录，Linux x86_64 用 rustc 1.96.0、1.99.1，Android ARM64 API 29 分别配 r27-beta2、r27c。只改 [EffectInfo 分支](../../src/graphwar_remote_event_handler.rs)。四组各做六种写法，最后换回原样重建。〔逐位〕组内首尾原样库相同，Android 的 12 份常规库也分别与只加编译阶段输出的库相同。换目录后 ELF 含不同的构建路径，不要求跨目录整库相同。
+
+[分阶段检查](../tools/effect_field_order.py)把偏移 `8 16 24 28 32` 依次记作 `1 2 3 4 5`，即 x、y、编号、起点、种类。下表为标签 44 在查询模块前的读取顺序，省略判别值。同条指令的两项按地址展开。Linux 原件为 `12345`，Android 原件为 `34125`，见 [§642](#642-下行特效的坐标与事件所有权)。
+
+| 分支写法 | Linux 两版 | Android 1.96 | Android 1.99 |
+|---|---|---|---|
+| `plain`，保留整个绑定并先解构坐标 | 12345 | 12534 | 12534 |
+| `order`，解构时先列编号和起点 | 34125 | 34125 | 34125 |
+| `plainpos`，在 `plain` 中先建坐标数组 | 34512 | 12534 | 34125 |
+| `orderpos`，在 `order` 中先建坐标数组 | 34512 | 34125 | 34125 |
+| `field`，整包绑定，在实参中读字段 | 31254 | 12534 | 12534 |
+| `locals`，整包绑定，先按 34125 依次取局部量 | 31254 | 12534 | 12534 |
+
+〔观测〕Android 两次内联前后各取一次 IR，四处次序都依次为 `12345、34125、12345、34125、31254、31254`。`locals` 此时已经不按源码列举顺序读取。两版 `field/locals` 均在机器指令调度时从 `31254` 变为 `12534`，`plain` 到寄存器分配后的调度才从 `12345` 变为 `12534`。1.99 的两种 `pos` 在选指后同为 `34512`，机器调度改为 `12345`，分配后调度再改为 `34125`。仅这两份库的三条加载指令与原件 `0x3e7df0` 起的 12 字节逐位相同。比较整段转储时只忽略 `.llvm.` 后的数字后缀，不能据此认定整函数的机器码相同。
+
+〔逐位〕[入站检查](../tools/effect_ingress.py)复跑五份原件和四组 `plain`。24 份实验库各发布 11 条 44、6 条 56，逐次核对表和入队字段。〔观测〕Linux 两组及 Android 1.99 各有 11 次独立 `add_effect`，Android 1.96 六库未见，不能给后者判定形参。24 份库在 56 均走独立 `add_event`，Android 原件没走。改对三条指令仍未对齐其余边界。互换同类源码、库或编译日志的 10 个清单反例均被拒。
+
+### 826.1. 到底读取了哪一份事件
+
+〔观测〕[三条入口](../tools/arm_effect_window.py)在本机模拟执行 Android 原件与 12 份实验库。回放 `process`、`inject_events` 都先克隆，普通 Tick 走订阅与流解码，接收数据由模拟器提供。原件三处实际调用点依次为 `0x3d9fec、0x3d8ee8、0x48b664`。相对分派入口栈顶，三处临时区和实参各在 `8/80、40/112、8/80`，每份 72 字节。回放中保存的那条事件与实参也不重叠。
+
+〔逐位〕每份映像共 20 次正常交付，另做 8 次替换。进入分派时，改旧来源或临时副本不影响所测字段，改实际传入的负载则表和队列都用新值。连续两帧共用栈位时仍各取自己的值。另在三条路径上分别于每条完整加载后替换同一实参，共 9 次。每次仅未读取的组改用新值。原件第一条后保留编号和起点，第二条后再保留坐标，第三条后保留全部字段。寄存器对和 128 位载入都只在整条指令后替换。强制管理器借用冲突另测一次，抵达 panic 时字段已读完，表与队列未变。没有运行异常展开。
+
+〔观测〕[§690 的检查](#690-android-两种特效怎样入队)复跑原件及当时的 18 份库，输出与留存记录逐字节一致。新 `plain` 的 1.96 使用 `w24` 读取种类，原 `--dispatch` 要求 `w25`。两角色交叉输入均被拒。〔未知〕模拟替换不是正常对局的可达路径证据。六种写法均未同时符合 Linux 与 Android 的原件次序，不能唯一推出坐标类型、源码顺序或发行参数。[C-40](CONFLICTS.md) 保留开放。
+
+```bash
+P=.reference/venv/bin/python
+D=$(mktemp -d)
+for k in linux96 linux99 arm96 arm99; do
+    bash re/tools/effect_order_build.sh "$k" "$D/$k" || exit 1
+done
+"$P" -B re/tools/effect_field_order.py --check --negative \
+  --linux96 "$D/linux96" --linux99 "$D/linux99" --arm96 "$D/arm96" --arm99 "$D/arm99"
+"$P" -B re/tools/effect_ingress.py --check --negative --player "$D/linux96/plain.so" \
+  --player "$D/linux99/plain.so" --player "$D/arm96/plain.so" --player "$D/arm99/plain.so"
+"$P" -B re/tools/arm_effect_boundaries.py --check --negative --late \
+  --dispatch-w24 "$D/arm96/plain.so" --effect "$D/arm99/plain.so"
+"$P" -B re/tools/arm_effect_window.py --check --negative --cutpoints \
+  --player "$D/arm96/plain.so" --player "$D/arm96/plainpos.so" --player "$D/arm99/plain.so" \
+  --player "$D/arm96/field.so" --player "$D/arm96/locals.so" \
+  --player "$D/arm99/field.so" --player "$D/arm99/locals.so" \
+  --id-first "$D/arm96/order.so" --id-first "$D/arm96/orderpos.so" \
+  --id-first "$D/arm99/order.so" --id-first "$D/arm99/orderpos.so" --id-first "$D/arm99/plainpos.so"
+```

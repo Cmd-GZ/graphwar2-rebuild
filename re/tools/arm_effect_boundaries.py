@@ -4,7 +4,8 @@
 Uses the existing ingress cases, queue observations and per-event states.
 An independent BL edge requires a matching symbol, PC and return address.
 No whole-program absence claim is made about other callers or anonymous code.
---dispatch checks 1.96.0 without separate effect setters. --effect and --both
+--dispatch (w25) and --dispatch-w24 check 1.96.0 without separate setters.
+--effect and --both
 check 1.99.1 with only add_effect or with both setters. --late replaces synthetic
 payloads in a fresh emulated client, after the registry read begins.
 """
@@ -45,6 +46,7 @@ SPLIT = {"original": "E", "dispatch": "", "effect": "E", "both": "EF"}
 LOADS = {
     "original": (0x29435276, 0x3CC08260, 0x39408277),
     "dispatch": (0x6D40A668, 0x39408279, 0x29435A74),
+    "dispatch-w24": (0x6D40A668, 0x39408278, 0x29435A74),
     "effect": (0x6D40A668, 0x39408277, 0x29435276),
     "both": (0x6D40A668, 0x39408277, 0x29435276),
 }
@@ -92,9 +94,10 @@ def verify_chain(seq, layout, tag):
 
 class Boundary(Trace):
     def __init__(self, path, layout):
-        self.layout = layout
+        self.load_role = layout
+        self.layout = "dispatch" if layout == "dispatch-w24" else layout
         self.path = Path(SO_ANDROID) if path is None else path
-        self.labels, self.bounds = symbols(self.path, layout)
+        self.labels, self.bounds = symbols(self.path, self.layout)
         self.observed, self.orders, self.fields = Counter(), {}, {}
         role = "original" if path is None else "player"
         super().__init__(Room(True, path, role), role)
@@ -164,7 +167,7 @@ class Boundary(Trace):
             lo, hi = self.bounds["R"]
             check(lo <= a and a + 12 <= hi, ("field loads outside dispatcher", obs))
             self.load_words = tuple(self.u32(a + i) for i in (0, 4, 8))
-            verify_loads(self.load_words, self.layout)
+            verify_loads(self.load_words, self.load_role)
             if self.layout == "original":
                 check((a, b, c, d, e) == (0x3E7DF0, 0x3E7DF0, 0x3E7DF4, 0x3E7DF4, 0x3E7DF8), "reference loads")
             else:
@@ -192,7 +195,7 @@ class Boundary(Trace):
                 bad = list(self.load_words)
                 bad[i] ^= 1
                 with test.assertRaisesRegex(AssertionError, "load words"):
-                    verify_loads(tuple(bad), self.layout)
+                    verify_loads(tuple(bad), self.load_role)
                 rejected += 1
         print("edge and load negatives", rejected)
 
@@ -238,22 +241,24 @@ def main():
     p.add_argument("--check", action="store_true", required=True)
     p.add_argument("--negative", action="store_true")
     p.add_argument("--late", action="store_true")
-    for label in ("dispatch", "effect", "both"):
+    labels = ("dispatch", "dispatch-w24", "effect", "both")
+    for label in labels:
         p.add_argument("--" + label, type=Path, action="append", default=[])
     args = p.parse_args()
     if not __debug__:
         p.error("run without -O")
-    groups = [args.dispatch, args.effect, args.both]
+    groups = [getattr(args, label.replace("-", "_")) for label in labels]
     machines = player_elf_machines(*groups)
     if any(m != 183 for m in machines.values()):
         p.error("expected Android ARM64")
     if not machines:
         p.error("supply at least one player")
     plan = [(None, "original")]
-    for group, label in zip(groups, ("dispatch", "effect", "both"), strict=True):
+    for group, label in zip(groups, labels, strict=True):
         for path in group:
-            check(rustc_196(path) == (label == "dispatch"), "build role")
-            version = "1.96.0" if label == "dispatch" else "1.99.1"
+            legacy = label in ("dispatch", "dispatch-w24")
+            check(rustc_196(path) == legacy, "build role")
+            version = "1.96.0" if legacy else "1.99.1"
             check("rustc version " + version + " " in subprocess.check_output(
                 ["readelf", "-p", ".comment", path], text=True
             ), "unexpected player compiler")

@@ -118,7 +118,7 @@ def inputs():
     ]
 
 
-def check_trace(log, tag, arch, role):
+def expected_trace(tag, arch, role):
     assert role in ("original", "previous", "player", "arm-no-lto", "arm-single")
     fields = FIELDS[tag]
     if tag == 44:
@@ -141,6 +141,11 @@ def check_trace(log, tag, arch, role):
     if role == "arm-no-lto":
         assert arch == "android"
         expected.append(0)
+    return expected
+
+
+def check_trace(log, tag, arch, role):
+    expected = expected_trace(tag, arch, role)
     assert log == expected, ("ingress", tag, arch, role, log, expected)
 
 
@@ -149,6 +154,9 @@ def check_bytes(expected, seen):
 
 
 class Trace(Client):
+    def verify_ingress(self, log, tag):
+        check_trace(log, tag, self.arch, self.role)
+
     def start(self):
         guest, g = self.guest, self.m
         guest.open()
@@ -450,7 +458,7 @@ class Trace(Client):
             assert self.calls == ({} if self.role == "arm-single" else {13: 1})
             return
         assert sorted(self.writes) == list(range(72))
-        check_trace(self.log, tag, self.arch, self.role)
+        self.verify_ingress(self.log, tag)
         if self.role == "arm-no-lto":
             assert self.pcs[-1] != self.pcs[0]
             assert all(sites[-1] == self.pcs[-1] for _, sites, _ in self.examples.values())
@@ -530,7 +538,7 @@ class Trace(Client):
             cases.append(ops[:j] + ["slot", "length"] + ops[j + 2:])
             for changed in cases:
                 with test.assertRaisesRegex(AssertionError, "ingress"):
-                    check_trace(changed, tag, self.arch, self.role)
+                    self.verify_ingress(changed, tag)
                 count += 1
             for offset in FIELDS[tag]:
                 copy = bytearray(raw)
