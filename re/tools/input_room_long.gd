@@ -99,6 +99,10 @@ func fits(text, corrected):
 	return JSON.stringify(info).to_utf8_buffer().size() <= 4096
 
 func start():
+	var pointer := OS.get_environment("GW2_INPUT_PROBE") == "pointer"
+	if pointer:
+		root.size = Vector2i(1920, 1080)
+		root.content_scale_size = root.size
 	scene = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	root.add_child(scene)
 	current_scene = scene
@@ -135,25 +139,28 @@ func start():
 	if state != "WaitingForFunctions" or remote_sid < 0 or local_sid < 0 or not edit.editable:
 		return stop_test("missing turn " + state)
 	# The two full-size samples use a three-digit owner. Never send them for a wider ID.
-	if str(local_sid).length() != 3:
+	if not pointer and str(local_sid).length() != 3:
 		return stop_test("expected a three-digit soldier ID")
 	button("toggle_view_functions").emit_signal("pressed")
 	await snap("initial")
-	for entry in JSON.parse_string(OS.get_environment("GW2_LONG_CASES")):
-		var text: String = entry[1]
-		if state != "WaitingForFunctions" or not fits(text, null):
-			return stop_test("unexpected turn or fixture size")
-		if entry[0] == "submitted":
-			if edit.text != text or not fits(text, text + offset.text.trim_suffix(" ")):
-				return stop_test("unexpected submission")
-			edit.emit_signal("text_submitted", edit.text)
-		else:
-			edit.text = ""
-			edit.insert_text_at_caret(text)
-			if edit.text != text:
-				return stop_test("unexpected editor text")
-			edit.emit_signal("text_changed", edit.text)
-		await snap(entry[0])
+	if pointer:
+		await load(get_script().resource_path.get_base_dir().path_join("input_pointer.gd")).new().run(self)
+	else:
+		for entry in JSON.parse_string(OS.get_environment("GW2_LONG_CASES")):
+			var text: String = entry[1]
+			if state != "WaitingForFunctions" or not fits(text, null):
+				return stop_test("unexpected turn or fixture size")
+			if entry[0] == "submitted":
+				if edit.text != text or not fits(text, text + offset.text.trim_suffix(" ")):
+					return stop_test("unexpected submission")
+				edit.emit_signal("text_submitted", edit.text)
+			else:
+				edit.text = ""
+				edit.insert_text_at_caret(text)
+				if edit.text != text:
+					return stop_test("unexpected editor text")
+				edit.emit_signal("text_changed", edit.text)
+			await snap(entry[0])
 
 	# The second participant releases the turn only after the post-submit edit.
 	if not fits(edit.text, edit.text + offset.text.trim_suffix(" ")):

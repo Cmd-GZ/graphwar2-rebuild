@@ -20735,3 +20735,35 @@ PYTHONPATH=re/tools "$P" -B -m unittest test_boundary_audit test_file_structure
 "$P" -B re/tools/method_boundaries.py --check
 PYTHONPATH=re/tools "$P" -B -c 'import boundary_audit as b; from collections import Counter; n,a=b.load_names(b.CM.load_funcstarts(b.CM.FUNCSTARTS)); print(len(n),len(a),Counter(x[1] for x in n.values()))'
 ```
+
+## 840. 发射按钮松开时鼠标在哪里
+
+### 840.1 从鼠标事件到两条发射请求
+
+〔观测〕[按钮实验](../tools/input_pointer.gd)在隔离回环中分别启动 Linux 2.0.60 原库与原包、§838 的开发库和两种玩家库。四者共用 Godot 4.7.2，主场景进入同时回合后用键盘输入 `x`。在 1920×1080 视口内，向 `FireButton` 中心投递鼠标事件，观察 `button_down`、`pressed`、`button_up` 及各自相对帧号。移出组在按下后立即移到按钮左边界外 4 像素，再等待指定帧数。初次用默认小视口时按钮在可见范围外，没有收到信号，该次无效。另试发行包的 4.7 可执行文件，没有得到脚本观测，未计为通过。
+
+〔逐位〕[固定房间](../tools/input_room_live.gd)只提供初始状态，记录客户端发来的原始 JSON。每侧 12 组操作的 44 条请求正文逐字节相同，三种信号的名称和相对帧号也逐条相同。下表 `U` 表示 `FunctionUpdateRequest(x)`，`V` 更新为 `x+1`，`F` 是仅带玩家 70 的 `FunctionFireRequest`。帧数按两次注入之间经过的 `process_frame` 计，不能换算为固定毫秒。每次都有按下和松开信号，只有在按钮内松开才收到 `pressed`。
+
+| 按下至松开 | 按钮内松开 | 移出后松开 |
+|---|---|---|
+| 同帧 | `U`，之后再试一次仍是 `U` | 无 |
+| 1 帧 | `UFUUF` | `UFUF` |
+| 2 帧 | `UFUFU` | `UFUF` |
+| 3 帧 | `UFUFU` | 未测 |
+| 8 帧 | `UFUFU` | `UFUF` |
+
+〔观测〕按钮短按文本为空，长按文本是 `fire`。结合 §19、§104 和 §260，按下标记只消费一次。函数管理器直接提交，普通管理器把同一命令送给根节点稍后处理。两次提交各自更新再发射，按钮内松开触发的空文本编辑还会更新一次。最后两组专门区分两次提交读取的内容。移出后在第一帧返回时设置文本并手动发 `text_changed`，第二帧松开，得到 `UFVVF`。再在按钮内按两帧，得到 `VFVFV`。改式这一步是人为插入的控制条件，未测真人输入速度。
+
+### 840.2 对手收到的通知和房主取用的公式
+
+〔观测〕[另一条路径](../tools/input_room_long.gd)由各自主场景创建房间，第二名参与者从回环加入。重放同一组鼠标操作，前两组均在同一帧松开，没有发射。第三组按下立即移出，隔一帧松开，对手收到两条 `FunctionInfo(x)`，中间只有一条本方士兵的 `FunctionFire`。继续按住或再次按下时仍有函数更新。12 组内对手共收到 27 条函数相关广播，只有这一次本方发射通知。最后对手提交 `x-x`，双方进入同步，结算取用的两式分别为 `x+1`、`x-x`。按各局的士兵编号、偏移和历史文字核对，未要求随机位置、编号或两条修正式的相对顺序跨局相同。
+
+〔观测〕另从原版固定房间截取 `UFVVF`，在新建的原版双人同时回合中单独重放。在第 2 条后插入对手的更新和提交，房主用 `x`。改到第 3 条后插入，房主用 `x+1`。两种出场顺序下都只调用一次计算入口 `0x3c2bc0`，士兵 71、74 各发一次通知，锁定后的剩余请求不再改变快照。[四条记录](../fixtures/input_pointer_room.jsonl)逐步保留输入、事件流和房间状态。[复原端回归](../tests/room_cycle_truth.rs)按实际出场顺序选对应原件。其他回合模式、真实网络时延和触摸输入未由本节覆盖。
+
+〔观测〕[复跑程序](../tools/input_pointer.py)使用 `--negative` 时，逐次改动松开帧、反转 `pressed` 是否出现，或移去单条报文。固定房间每侧拒绝 68 例，真实房间每侧拒绝 51 例。以下命令对每份已导入资源、已部署对应库的客户端目录各跑一次。
+
+```bash
+unshare -Urn bash -ec 'ip link set lo up
+  .reference/venv/bin/python -B re/tools/input_pointer.py --check --negative --client "$1"' _ "$CLIENT"
+cargo test --offline --test room_cycle_truth the_last_submission_before_or_after_an_edit_between_button_callbacks
+```

@@ -1,5 +1,5 @@
 extends SceneTree
-## Drive both main scenes with a loopback room and real LineEdit key events.
+## Drive both main scenes with a loopback room, LineEdit keys and FireButton pointer events.
 
 var scene
 var outside: Label
@@ -86,6 +86,9 @@ func key(k, u=0):
 		root.push_input(ev, true)
 
 func start():
+	if OS.get_environment("GW2_INPUT_PROBE") == "pointer":
+		root.size = Vector2i(1920, 1080)
+		root.content_scale_size = root.size
 	scene = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	var cache_test := OS.get_environment("GW2_INPUT_PROBE") in ["cache", "missing_label", "missing_fx"]
 	if cache_test:
@@ -149,7 +152,7 @@ func start():
 	]
 	if probe != "offset":
 		turn.insert(2, {"TeamInfo": {"entity_id":71,"team":"Team1"}})
-	if probe in ["edit", "long"]:
+	if probe in ["edit", "long", "pointer"]:
 		turn.append({"TurnInfo": {"player_id":73,"soldier_id":74}})
 	else:
 		var expr := "x" if probe == "offset" else "6"
@@ -161,6 +164,8 @@ func start():
 	match probe:
 		"cache", "missing_label", "missing_fx":
 			await run_probe()
+		"pointer":
+			await load(get_script().resource_path.get_base_dir().path_join("input_pointer.gd")).new().run(self)
 		"edit":
 			await edit_after_submit()
 		"long":

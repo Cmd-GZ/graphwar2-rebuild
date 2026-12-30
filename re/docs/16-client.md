@@ -752,7 +752,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 
 〔观测〕以下 11 个命令只跳过函数管理器的编辑逻辑。普通管理器仍收到它们。`ask_exit_play`、`exit_play`、`play_pause`、`save_clip`、`save_screenshot`、`toggle_view_functions`、`toggle_names`、`toggle_chat`、`toggle_mute`、`⏮︎`（含 U+FE0E）、`⏭`（无选择符）。普通的 `⏮` 和场景自带的 `save_summary` 都按原文插入。
 
-〔观测〕同一按钮收到两份订阅时，普通管理器先经 `0x3a5660` 把命令写入通道。若命令是 `fire`，函数管理器再经 `0x3a5620` 直接调用后端。根节点 `0x3a6d7d` 取出普通命令后经 `0x3b2266` 再次调后端。两次各从 `+0xe0` 复制当时的文本。回车走 `0x4f4250` → `0x3a55e0`，只转发 `fire` 并调用 `Control.grab_focus(false)`。复原端的输入更新和提交回调也直接借用后端。〔未知〕这两次后端调用在各类联机状态下是否都产生网络写入，不能据此判断服务端执行了两次。复跑见[函数键盘](06-verification.md#19-函数键盘输入框与后端回调)和[临时量](06-verification.md#260-键盘派发与光标编辑的临时量)。
+〔观测〕同一按钮收到两份订阅时，普通管理器先经 `0x3a5660` 把命令写入通道。若命令是 `fire`，函数管理器再经 `0x3a5620` 直接调用后端。根节点 `0x3a6d7d` 取出普通命令后经 `0x3b2266` 再次调后端。两次各从 `+0xe0` 复制当时的文本。回车走 `0x4f4250` → `0x3a55e0`，只转发 `fire` 并调用 `Control.grab_focus(false)`。复原端的输入更新和提交回调也直接借用后端。〔观测〕Linux 双人同时回合中，按下后立即移出、隔一帧松开时，固定房间收到两条发射请求。另在真实房间里，对手只收到一次该士兵的发射通知。见[鼠标与双人房间](06-verification.md#8401-从鼠标事件到两条发射请求)。〔未知〕其他联机状态下的写入次数仍需分别验证。复跑见[函数键盘](06-verification.md#19-函数键盘输入框与后端回调)和[临时量](06-verification.md#260-键盘派发与光标编辑的临时量)。
 
 〔观测〕物理按键从 `GraphwarFunctionInput.gui_input` 进入。注册闭包 `0x4f8dc0` 引用类名和方法名，`0x425c04` 经重定位槽 `0x9bb7c8` 调 `0x4fedc0`。ELF FDE 终点为 `0x4ff3d1`（不含），按下一条线性起点 `0x4fefd5` 截断会漏掉另一张跳转表和两字符插入。
 

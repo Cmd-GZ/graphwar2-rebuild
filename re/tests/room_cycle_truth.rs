@@ -433,6 +433,22 @@ fn original_key_events_back_through_the_room_until_the_next_turn() {
     }
 }
 
+/// The second player's submission precedes or follows the edit between the two fire requests.
+#[test]
+fn the_last_submission_before_or_after_an_edit_between_button_callbacks() {
+    let cases = include_str!("../fixtures/input_pointer_room.jsonl")
+        .lines()
+        .map(|row| serde_json::from_str::<Value>(row).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(cases.len(), 4);
+    for (pair, name) in cases.chunks_exact(2).zip(["pointer_2", "pointer_3"]) {
+        assert_eq!(pair[0]["name"], name);
+        assert_eq!(pair[1]["name"], name);
+        assert_ne!(pair[0]["initial"]["pending"], pair[1]["initial"]["pending"]);
+        run(&pair[0], pair);
+    }
+}
+
 /// Relay the rebuilt room's own three payloads. Only identity/team/mode setup
 /// and the player's requests are supplied by the fixture.
 #[test]

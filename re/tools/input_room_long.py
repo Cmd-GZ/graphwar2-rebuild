@@ -140,18 +140,18 @@ def read_trace(log, hosted):
     return rows, None
 
 
-def run(work, program, side, hosted):
+def launch(work, program, side, hosted, probe="long"):
     mode = "host" if hosted else "fixed"
-    cases = HOST_CASES if hosted else FIXED_CASES
     env = dict(
         isolated_home(work / f"{side}-{mode}"),
         USERNAME="Alpha",
         USER="Alpha",
         LOGNAME="Alpha",
         TMPDIR=str(work),
-        GW2_INPUT_PROBE="long",
-        GW2_LONG_CASES=json.dumps(cases, ensure_ascii=False),
+        GW2_INPUT_PROBE=probe,
     )
+    if probe == "long":
+        env["GW2_LONG_CASES"] = json.dumps(HOST_CASES if hosted else FIXED_CASES, ensure_ascii=False)
     cmd = [
         *program,
         "--headless",
@@ -172,7 +172,7 @@ def run(work, program, side, hosted):
             port = str(sock.getsockname()[1])
         env["GW2_LONG_PORT"] = port
         cmd.append("--server-port=" + port)
-    proc = subprocess.run(
+    return subprocess.run(
         cmd,
         cwd=work,
         env=env,
@@ -181,6 +181,11 @@ def run(work, program, side, hosted):
         encoding="utf-8",
         timeout=35,
     )
+
+
+def run(work, program, side, hosted):
+    mode = "host" if hosted else "fixed"
+    proc = launch(work, program, side, hosted)
     try:
         if proc.returncode:
             raise ValueError(f"Godot exit status {proc.returncode}")
