@@ -1,0 +1,50 @@
+{
+  "schedules": {
+    "counts": {
+      "comparisons": 5988,
+      "files": 226,
+      "first_ambiguous": 330,
+      "first_coupled": 139,
+      "first_loose": 1,
+      "first_max": 562549729822470823567520582940093817916137572913953,
+      "first_naive": 139,
+      "previous_ambiguous": 275,
+      "previous_coupled": 0,
+      "previous_loose": 1,
+      "previous_max": 268435456,
+      "previous_naive": 1,
+      "tied_windows": 2,
+      "windows": 499
+    },
+    "previous_if_split": [
+      {
+        "free": 30,
+        "groups": 29,
+        "slots": 31,
+        "split": 603979776,
+        "tied": 268435456
+      }
+    ],
+    "sha256": "7d12c58dab0b111ceda861aa95d749c87f3131c8f99b4ef1f9a9b4aa1387e83a"
+  },
+  "witnesses": {
+    "counts": {
+      "first": 330,
+      "first_L": 506,
+      "first_O": 181,
+      "first_max": 734,
+      "first_ticks": 125329,
+      "previous": 275,
+      "previous_L": 445,
+      "previous_O": 141,
+      "previous_max": 1,
+      "previous_ticks": 106609,
+      "rows": 1690,
+      "slots": 1189,
+      "ticks": 415377,
+      "trials": 1104,
+      "windows": 499
+    },
+    "sha256": "3e345de659a934533d891d9a728ba64f1fe32eed38d83a036f64e2dfa06003d8"
+  }
+}

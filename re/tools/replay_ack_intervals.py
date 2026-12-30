@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from itertools import groupby
 import json
+from math import comb
 from pathlib import Path
 
 import replay_confirmation_order as source
@@ -20,6 +21,29 @@ class Bounds:
     slots: tuple
     lo: tuple
     hi: tuple
+
+    def count(self):
+        """Count sorted schedules without iterating over ticks or their product."""
+        # A deadline group has a single arrival, even if it holds several entries.
+        edges = [
+            (lo, hi)
+            for i, (s, lo, hi) in enumerate(zip(self.slots, self.lo, self.hi, strict=True))
+            if not i or self.slots[i - 1].due != s.due
+        ]
+        ways = [1]
+        for end, (lower, _) in enumerate(edges, 1):
+            # Inclusion-exclusion over adjacent descents. Forcing the last
+            # k-1 edges to descend restricts all k values to the intersection
+            # (bounds are nondecreasing). Choose k values in descending order.
+            total = 0
+            for k in range(1, end + 1):
+                width = edges[end - k][1] - lower + 1
+                if width < k:
+                    break
+                term = ways[end - k] * comb(width, k)
+                total += term if k % 2 else -term
+            ways.append(total)
+        return ways[-1]
 
     @property
     def ambiguous(self):
@@ -56,20 +80,17 @@ def bounds(w, order, mode):
         raise ValueError("need a complete nonempty execution without removals")
     if order not in ORDERS or mode not in MODES:
         raise ValueError("unknown order or lower bound")
+    source.validate(w)
     slots = tuple(sorted(w.slots, key=lambda s: s.due))
     lo, hi = [], []
     for due, batch in groupby(slots, key=lambda s: s.due):
         group = list(batch)
-        if len({s.kind for s in group}) != 1:
-            raise ValueError("mixed deadline tie outside the observed corpus")
         # Prefix maximum enforces the single stream even across event kinds.
         low = lo[-1] if lo else w.start + 1
         if mode == "previous":
             low = max(low, due - 1)
         high = w.end
         for s in group:
-            if not s.times or s.times[0] != due or len(s.times) > 2:
-                return None
             if len(s.times) == 2:
                 low = max(low, s.times[1])
                 high = min(high, s.times[1])

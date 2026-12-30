@@ -38,15 +38,22 @@ def observations(w):
 
 def bound(w, obs, order, *, ties=True):
     """Minimum early receipts, or None if the stream is impossible in this order."""
+    return tally(w, obs, order, ties=ties)[0]
+
+
+def tally(w, obs, order, *, ties=True, previous=False):
+    """Minimum early count and number of all schedules, independent of Slot.times."""
     host, local, target = obs
     n = len(host)
     front, back = order.split("T")
     # State is how many of the server's confirmations have been consumed.
-    # Keep the smallest cost on a prefix. There is no assumption about the
-    # maximum earliness. Try consuming zero or more entries on *each* tick.
+    # Each history has exactly one predecessor prefix at the preceding tick.
+    # Count all paths, even if they do not attain the smallest cost.
     costs = {0: 0}
+    ways = {0: 1}
     for t in range(w.start + 1, w.end + 1):
         after = {}
+        counts = defaultdict(int)
         rows = target.get(t, ())
         due = local.get(t, ())
         before = [row for label in front for row in due if row[0] == label]
@@ -57,14 +64,17 @@ def bound(w, obs, order, *, ties=True):
             or list(rows[: len(before)]) != before
             or list(rows[len(before) + visible :]) != end
         ):
-            return None
+            return None, 0
         fragment = rows[len(before) : len(before) + visible]
         for i, cost in costs.items():
             used = 0
             if visible == 0:
                 after[i] = min(after.get(i, n + 1), cost)
+                counts[i] += ways[i]
             for j in range(i, n):
                 d, k, key = host[j]
+                if previous and t < d - 1:
+                    break
                 if d < t or (d == t and k in front):
                     if used >= visible or (k, key) != fragment[used]:
                         break
@@ -72,10 +82,11 @@ def bound(w, obs, order, *, ties=True):
                 cost += t < d
                 if used == visible and (not ties or j + 1 == n or host[j + 1][0] != d):
                     after[j + 1] = min(after.get(j + 1, n + 1), cost)
+                    counts[j + 1] += ways[i]
         if not after:
-            return None
-        costs = after
-    return costs.get(n)
+            return None, 0
+        costs, ways = after, counts
+    return costs.get(n), ways.get(n, 0)
 
 
 def uniform(w, obs, order):
