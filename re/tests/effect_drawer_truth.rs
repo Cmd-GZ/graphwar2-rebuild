@@ -55,6 +55,126 @@ fn missing_cached_clock_skips_the_obstacle_borrow() {
     assert_eq!(drawer.on_tick(), None);
 }
 
+#[test]
+fn overdue_sparks_consume_randomness_even_when_the_group_disappears() {
+    use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
+
+    for paused in [false, true] {
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+        let effects = client.get_module::<GraphwarEffectManager>();
+        let clock = client.get_module::<GraphwarTickHandler>();
+        effects
+            .borrow_mut()
+            .add_effect(31, [2.0, 5.0], EffectType::Spark, 100);
+        clock.borrow_mut().set_tick(145);
+        if paused != clock.borrow().is_paused() {
+            clock.borrow_mut().toggle_pause();
+        }
+        let mut drawer = EffectRuntime::default();
+        let mut pending = vec![31];
+        let mut words = 0;
+        let made = drawer.process(&mut pending, Some(&client), || {
+            words += 1;
+            0.5
+        });
+        assert_eq!((made, words), (1, 384));
+        assert!(pending.is_empty());
+        assert_eq!(drawer.groups.contains_key(&31), paused);
+        if paused {
+            assert_eq!(drawer.groups[&31].particles.len(), 96);
+            assert_eq!(
+                drawer.process(&mut pending, Some(&client), || unreachable!()),
+                0
+            );
+            assert!(drawer.groups.contains_key(&31));
+            clock.borrow_mut().toggle_pause();
+            assert_eq!(
+                drawer.process(&mut pending, Some(&client), || unreachable!()),
+                0
+            );
+            assert!(drawer.groups.is_empty());
+        }
+        assert_eq!(drawer.on_tick(), Some(0));
+
+        clock.borrow_mut().set_tick(146);
+        effects
+            .borrow_mut()
+            .add_effect(32, [2.0, 5.0], EffectType::Explosion, 146);
+        // Duplicate pending IDs replace a group in the map but both consume a draw sequence.
+        pending.extend([32, 32, 33]);
+        let made = drawer.process(&mut pending, Some(&client), || {
+            words += 1;
+            0.5
+        });
+        assert_eq!((made, words), (2, 384 + 2 * 160));
+        assert_eq!(pending, [33]);
+        assert_eq!(drawer.groups.len(), 1);
+        assert_eq!(drawer.groups[&32].particles.len(), 80);
+        assert_eq!(drawer.on_tick(), Some(1));
+    }
+}
+
+#[test]
+fn queued_ids_resolve_the_last_registration_and_keep_the_second_group() {
+    use EffectType::{Explosion, Spark};
+
+    for kind in [Explosion, Spark] {
+        let mut control = None;
+        for (id, first) in [(32, kind), (31, Spark), (31, Explosion)] {
+            let mut backend = GraphwarBackend::default();
+            let mut runtime = EffectRuntime::default();
+            let queue = Rc::new(RefCell::new(Vec::new()));
+            let received = queue.clone();
+            runtime.subscribe(
+                &mut backend,
+                move |e| received.borrow_mut().push(EffectRuntime::effect_id(e)),
+                |_| (),
+            );
+            backend.start_client_to_replay(vec![], |_| ());
+            let client = backend.client.as_mut().unwrap();
+            let clock = client.get_module::<GraphwarTickHandler>();
+            clock.borrow_mut().set_tick(145);
+            if (kind == Spark) != clock.borrow().is_paused() {
+                clock.borrow_mut().toggle_pause();
+            }
+            let mut remote = ModuleContainerRemoteHost::new(
+                client.event_queue.clone(),
+                Rc::downgrade(&client.modules),
+            );
+            for (effect_id, effect_type) in [(id, first), (31, kind)] {
+                let offset = f64::from(effect_type.code());
+                remote.dispatch_graphwar_event(GraphwarEvent::EffectInfo(EffectInfoEvent {
+                    effect_id,
+                    effect_type,
+                    start_tick: if effect_type == Spark { 100 } else { 145 },
+                    pos_x: offset - 2.5,
+                    pos_y: 4.0 - offset,
+                }));
+                client.event_handler.process_events();
+            }
+            let mut pending = queue.borrow_mut();
+            assert_eq!(*pending, [id, 31]);
+            let mut words = 0;
+            let built = runtime.process(&mut pending, Some(client), || {
+                words += 1;
+                f64::from(words) / 1024.0
+            });
+            assert_eq!(built, 2);
+            assert_eq!(words, if kind == Spark { 768 } else { 320 });
+            assert!(pending.is_empty());
+            let kept = &runtime.groups[&31];
+            if id == 32 {
+                assert_eq!(runtime.groups.len(), 2);
+                assert_ne!(kept.particles, runtime.groups[&32].particles);
+                control = Some(kept.clone());
+            } else {
+                assert_eq!(runtime.groups.len(), 1);
+                assert_eq!(control.as_ref(), Some(kept));
+            }
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Step {
     session: u32,

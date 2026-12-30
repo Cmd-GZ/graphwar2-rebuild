@@ -235,12 +235,7 @@ impl IControl for EffectDrawer {
         }));
         let tick = self.to_gd();
         backend.subscribe_to_event(SUBSCRIBED_EVENTS[1], Box::new(move |_| {
-            let mut handle = tick.clone();
-            let mut drawer = handle.bind_mut();
-            if drawer.on_tick().is_some() {
-                #[cfg(not(feature = "player-build"))]
-                drawer.diag_inc_actual_tick_steps();
-            }
+            tick.clone().bind_mut().on_tick();
         }));
     }
 
@@ -385,8 +380,13 @@ impl EffectDrawer {
         self.pending_effects.push(Self::effect_id(event));
     }
 
-    fn on_tick(&mut self) -> Option<usize> {
-        Self::step_cached_groups(&mut self.groups, &self.obstacles, &self.clock)
+    fn on_tick(&mut self) {
+        let (Some(obstacles), Some(clock)) = (&self.obstacles, &self.clock) else {
+            return;
+        };
+        Self::step_cached_groups(&mut self.groups, obstacles, clock);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_actual_tick_steps();
     }
 
     #[track_caller]
@@ -769,18 +769,15 @@ pub mod runtime {
         /// Steps active groups using the cached modules.
         pub(super) fn step_cached_groups(
             groups: &mut Groups,
-            obstacles: &Obstacles,
-            clock: &Clock,
-        ) -> Option<usize> {
-            let obstacles = obstacles.as_ref()?;
-            let clock = clock.as_ref()?;
+            obstacles: &RefCell<GraphwarObstacleManager>,
+            clock: &RefCell<GraphwarTickHandler>,
+        ) {
             let obstacles = obstacles.borrow();
             let clock = clock.borrow();
             let now = clock.current_tick();
             for group in groups.values_mut() {
                 Self::step_effect(group, &obstacles, now, TICK_DELTA_SECONDS);
             }
-            Some(groups.len())
         }
 
         /// Set the canvas transform before reading the clock, even with no particles.
@@ -825,13 +822,13 @@ pub mod runtime {
             pending: &mut Vec<u32>,
             client: Option<&GraphwarGameClient>,
             uniform: impl FnMut() -> f64,
-        ) -> usize {
+        ) {
             let Some(client) = client else {
                 groups.clear();
-                return 0;
+                return;
             };
             Self::refresh(obstacles, clock, client);
-            let built = {
+            {
                 let manager = client.get_module::<GraphwarEffectManager>();
                 let effects = manager.borrow();
                 let obstacles = client.get_module::<GraphwarObstacleManager>();
@@ -845,11 +842,10 @@ pub mod runtime {
                     &table,
                     time.current_tick(),
                     uniform,
-                )
-            };
+                );
+            }
             let clock = client.get_module::<GraphwarTickHandler>();
             Self::remove_expired_effects(groups, &clock.borrow());
-            built
         }
 
         /// Instantiates and fast-forwards pending effect IDs whose `start_tick <= now`.
@@ -860,8 +856,7 @@ pub mod runtime {
             obstacles: &GraphwarObstacleManager,
             now: u32,
             mut uniform: impl FnMut() -> f64,
-        ) -> usize {
-            let queued = pending.len();
+        ) {
             pending.retain(|&id| {
                 let Some(info) = manager.get_effect(id) else {
                     return true;
@@ -880,7 +875,6 @@ pub mod runtime {
                 groups.insert(id, group);
                 false
             });
-            queued - pending.len()
         }
 
         /// Removes expired particle groups whenever the match clock is not paused.

@@ -45,7 +45,12 @@ impl EffectRuntime {
     }
 
     pub fn on_tick(&mut self) -> Option<usize> {
-        EffectDrawer::step_cached_groups(&mut self.groups, &self.obstacles, &self.clock)
+        EffectDrawer::step_cached_groups(
+            &mut self.groups,
+            self.obstacles.as_deref()?,
+            self.clock.as_deref()?,
+        );
+        Some(self.groups.len())
     }
 
     pub fn draw_frame(
@@ -63,6 +68,8 @@ impl EffectRuntime {
         client: Option<&GraphwarGameClient>,
         uniform: impl FnMut() -> f64,
     ) -> usize {
+        // A group can be replaced or expire in the same frame.
+        let queued = pending.len();
         EffectDrawer::process_groups(
             &mut self.groups,
             &mut self.obstacles,
@@ -70,6 +77,7 @@ impl EffectRuntime {
             pending,
             client,
             uniform,
-        )
+        );
+        queued - pending.len()
     }
 }
