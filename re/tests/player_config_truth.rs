@@ -273,7 +273,7 @@ fn field_offsets_match_observed_linux_object() {
 #[test]
 fn root_init_and_backend_keep_the_same_profile() {
     use gw2_rebuild::graphwar_backend::GraphwarBackend;
-    use gw2_rebuild::graphwar_campaign_control::LEVEL_INFO;
+    use gw2_rebuild::graphwar_campaign_control::CAMPAIGN_LEVEL_COUNT;
     use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
     use crate::graphwar_root_node::{user_args_from, Args, RootControlState};
     use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
@@ -312,7 +312,9 @@ fn root_init_and_backend_keep_the_same_profile() {
         assert_eq!(backend.room_name, row["room"]);
         assert_eq!(backend.function_text, row["text"]);
         let levels = GraphwarLevelManager::new();
-        let found = LEVEL_INFO.iter().filter(|l| levels.get_level_data(l.key).is_some()).count();
+        let found = (0..CAMPAIGN_LEVEL_COUNT)
+            .filter(|i| levels.get_level_data(&format!("level_{i}")).is_some())
+            .count();
         assert_eq!(json!(found), row["levels"]);
         assert_eq!(json!(TextureCatalog::paths().loaded_count()), row["textures"]);
         let root = RootControlState::new();

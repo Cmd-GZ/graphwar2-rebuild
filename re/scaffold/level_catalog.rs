@@ -11,7 +11,7 @@ use {
     crate::graphwar_obstacle_manager::GraphwarObstacleManager,
     std::cell::RefCell,
 };
-use crate::graphwar_campaign_control::ObstacleMode;
+pub use super::campaign_model::ObstacleMode;
 use crate::graphwar_level_generator::Obstacle;
 use crate::graphwar_level_manager::{LEVEL_COUNT, MAX_LEVEL_INDEX};
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode};

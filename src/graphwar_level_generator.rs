@@ -5,7 +5,6 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use vector2d::Vector2D;
 
-pub use crate::graphwar_campaign_control::ObstacleMode;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 pub use crate::graphwar_level_manager::LEVEL_COUNT;
 use crate::graphwar_module_container::GraphwarModuleContainer;

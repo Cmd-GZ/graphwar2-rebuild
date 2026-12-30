@@ -104,7 +104,7 @@
 | `graphwar_backend.rs` | 6 | 12 | `src/graphwar_backend.rs` | 47 | 观测 |
 | `graphwar_ban_list.rs` | 0 | 0 | `src/graphwar_ban_list.rs` | 2 | 观测 |
 | `graphwar_button.rs` | 6 | 3 | `src/graphwar_button.rs` | 10 | 观测 |
-| `graphwar_campaign_control.rs` | 1 | 1 | `src/graphwar_campaign_control.rs` | 17 | 观测 |
+| `graphwar_campaign_control.rs` | 1 | 1 | `src/graphwar_campaign_control.rs` | 10 | 观测 |
 | `graphwar_client_connection_handler.rs` | 8 | 16 | `src/graphwar_client_connection_handler.rs` | 17 | 观测 |
 | `graphwar_color_manager.rs` | 4 | 6 | `src/graphwar_color_manager.rs` | 20 | 观测 |
 | `graphwar_computer_player_manager.rs` | 5 | 27 | `src/graphwar_computer_player_manager.rs` | 31 | 观测 |
@@ -128,7 +128,7 @@
 | `graphwar_lan_broadcaster_v6.rs` | 4 | 4 | `src/graphwar_lan_broadcaster_v6.rs` | 18 | 观测 |
 | `graphwar_lan_vbox.rs` | 11 | 19 | `src/graphwar_lan_vbox.rs` | 11 | 观测 |
 | `graphwar_level_generator.rs` | 4 | 26 | `src/graphwar_level_generator.rs` | 11 | 逐位 |
-| `graphwar_level_manager.rs` | 40 | 590 | `src/graphwar_level_manager.rs` | 24 | 观测 |
+| `graphwar_level_manager.rs` | 40 | 590 | `src/graphwar_level_manager.rs` | 28 | 观测 |
 | `graphwar_life_manager.rs` | 9 | 12 | `src/graphwar_life_manager.rs` | 17 | 逐位 |
 | `graphwar_lobby_control.rs` | 1 | 6 | `src/graphwar_lobby_control.rs` | 6 | 观测 |
 | `graphwar_local_player_manager.rs` | 3 | 15 | `src/graphwar_local_player_manager.rs` | 9 | 观测 |
@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、1545 条 `fn`） | `ef3f4a11472e1362b79e29c94b4f75a7494d1ff83777e6c63a3fd158b4c51d00` |
+| `src/` 树（83 个文件、1542 条 `fn`） | `285bd65c96e75421052c99d0953a49adf074a940257f32e5ba742485bc72eb9a` |
 

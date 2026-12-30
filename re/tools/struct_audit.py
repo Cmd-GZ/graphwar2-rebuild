@@ -51,7 +51,6 @@ import argparse
 import json
 import os
 import re
-import struct
 import sys
 
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
@@ -686,7 +685,6 @@ def _lea_rip_targets(ins):
 
 def _jump_table(p, ins):
     """识别 `movsxd rX, dword ptr [rY + rX*4]` + `add rX, rY` + `jmp rX`，返回 (base, [case_va])。"""
-    idx = {x.address: i for i, x in enumerate(ins)}
     for i, x in enumerate(ins):
         if x.mnemonic != "movsxd" or "dword ptr" not in x.op_str or "*4" not in x.op_str:
             continue
@@ -841,7 +839,6 @@ def mono_kind(p, addr):
                 "evidence": "阈值 0x2710 + 0x5f5e0fff；符号检查 %s" % ("有" if signed else "无"),
                 "func": f}
     # --- bool ---
-    ro = p.elf.sec(".rodata")
     heads = []
     for x, tgt, reg in leas:
         s = _str_at(p, tgt, 8)
@@ -929,12 +926,6 @@ def cmd_enums(p, args):
     枚举名不在这类实现里（serde 的 `serialize_unit_variant` 只拿变体名），
     所以用**变体集合**做指纹去和我方 enum 对表；能指到的调用点用 `mono` 反查。
     """
-    seen = {}
-    for f in p.ix.func_starts if hasattr(p.ix, "func_starts") else []:
-        pass
-    # 退一步：从已知单态地址出发（args.addr），或扫全部函数里带跳表的
-    for f in sorted(p.ix.func_of_cache.keys() if hasattr(p.ix, "func_of_cache") else []):
-        pass
     for a in args.addr:
         va = int(a, 16)
         k = mono_kind(p, va)
@@ -951,7 +942,6 @@ def cmd_structs(p, args):
       * 窗口大小下限 = max(位移 + 访问宽度)；这是 **E4 下界**（上界要调用方夹逼，本轮不做）；
       * 函数归属用 `fixtures/function_coverage.tsv` 的 527 行（vaddr → 原版模块 + 我方文件）。
     """
-    import csv
     cov = os.path.join(REPO, "fixtures", "function_coverage.tsv")
     mod = {}
     if os.path.exists(cov):
@@ -1208,7 +1198,7 @@ def cmd_tsv2(p, args):
         hit = [c for c in cand if c[0].startswith(ours_path)] or cand[:1]
         oline = hit[0][0] if hit else "-"
         ovars = hit[0][1] if hit else []
-        others = ["%s（%d 变体）" % (l, len(v)) for l, v in cand if not l.startswith(ours_path)]
+        others = ["%s（%d 变体）" % (loc, len(v)) for loc, v in cand if not loc.startswith(ours_path)]
         dup = ("；⚠️ 我方另有重复定义：%s" % "、".join(others)) if others else ""
         judge = "match" if (bvars and len(bvars) == len(ovars) and
                             [(v, d) for v, d in ovars] == [(n, d) for d, n in bvars]) else "mismatch"
@@ -1361,6 +1351,11 @@ def cmd_tsv2(p, args):
         if nf and inside and nf * 2 <= len(inside) and judge == "unknown":
             # 我方字段数远少于窗口偏移数 ⇒ 窗口几乎不可能是我方这个结构体（多字段/多对象混采）
             note += "；⚠️ 我方只 %d 个字段而窗口有 %d 个偏移 ⇒ 窗口大概率不是该结构体" % (nf, len(inside))
+        if name == "LevelManager" and anchor == 0x499740:
+            src_tag = "推断 E7/E8（旧窗口）"
+            note = ("此窗口是选关分派。level_0 在 0x499ba9 读 r13+0xf0 时，r13+24 指向游戏状态管理器。"
+                    "0xf8 不能作为预览表尺寸下界。0x4ad380 构造器的 48 字节返回值另见 "
+                    "tools/level_preview_sites.py 和 docs/06-verification.md §56、§850。")
         if name == "GraphwarLanVBox" and anchor == 0x4f8e80:
             note = ("实测 0x4f8e80 以 +0/+16 构造通道两端，+32 复制 Base，+56 构造表，+104 清来源开关。"
                     "旧锚 0x4dec00 构造方法注册参数，原先 0x92..0x98 的区间不属于列表。"
@@ -1521,7 +1516,6 @@ def cmd_tsv4(p, args):
     # ---- ① 枚举收敛（两处）----
     for name, want_one in (("AxisMode", 1), ("TimeMode", 1)):
         defs = enum_defs(name)
-        win, _ = _struct_window(p, 0x3CB560 if name == "AxisMode" else 0x3CBCE0), None
         ok = (len(defs) == want_one)
         rows.append([
             "① 枚举收敛 `%s`" % name,
@@ -1882,7 +1876,7 @@ def _ours_offsets(fields):
 
 def cmd_bounds(p, args):
     """E8 上界夹逼（判据：fixtures/struct_audit_plan3.txt §1.2，一字未改）。"""
-    rc = 0
+    # This command reports both bounded and unbounded cases.
     for a in args.addr:
         va = int(a, 0)
         w = _struct_window(p, va)
@@ -1898,7 +1892,6 @@ def cmd_bounds(p, args):
             callers = sorted({p.ix.func_of(s) for s in p.ix.calls.get(va, [])} - {None})
             print("   ⇒ 无合格夹逼（直接调用者 %d 个：%s）" % (
                 len(callers), ", ".join(fmt(c) for c in callers[:6]) or "无"))
-            rc = 1
         else:
             inside = [o for o in offs if o < u]
             print("   ⇒ U=0x%x；[0,U) 内偏移 %s" % (u, ",".join(fmt(o) for o in inside)))
@@ -1909,37 +1902,49 @@ def main(argv):
     ap.add_argument("--so", default=SO_DEFAULT)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("serde"); s.add_argument("--json", action="store_true")
+    s = sub.add_parser("serde")
+    s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_serde)
 
-    s = sub.add_parser("fields"); s.add_argument("name")
-    s.add_argument("--offsets", action="store_true"); s.add_argument("--dis", action="store_true")
+    s = sub.add_parser("fields")
+    s.add_argument("name")
+    s.add_argument("--offsets", action="store_true")
+    s.add_argument("--dis", action="store_true")
     s.set_defaults(fn=cmd_fields)
 
-    s = sub.add_parser("tables"); s.set_defaults(fn=cmd_tables)
+    s = sub.add_parser("tables")
+    s.set_defaults(fn=cmd_tables)
 
-    s = sub.add_parser("tsv"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("tsv")
+    s.add_argument("--check", action="store_true")
     s.set_defaults(fn=cmd_tsv)
 
-    s = sub.add_parser("rust"); s.add_argument("path", nargs="*")
+    s = sub.add_parser("rust")
+    s.add_argument("path", nargs="*")
     s.set_defaults(fn=cmd_rust)
 
-    s = sub.add_parser("check"); s.add_argument("--plan")
+    s = sub.add_parser("check")
+    s.add_argument("--plan")
     s.set_defaults(fn=cmd_check)
 
-    s = sub.add_parser("mono"); s.add_argument("addr", nargs="+")
+    s = sub.add_parser("mono")
+    s.add_argument("addr", nargs="+")
     s.set_defaults(fn=cmd_mono)
 
-    s = sub.add_parser("layout"); s.add_argument("addr", nargs="+")
+    s = sub.add_parser("layout")
+    s.add_argument("addr", nargs="+")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_layout)
 
-    s = sub.add_parser("enums"); s.add_argument("addr", nargs="+")
+    s = sub.add_parser("enums")
+    s.add_argument("addr", nargs="+")
     s.set_defaults(fn=cmd_enums)
 
-    s = sub.add_parser("tsv2"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("tsv2")
+    s.add_argument("--check", action="store_true")
     s.set_defaults(fn=cmd_tsv2)
-    s = sub.add_parser("tsv4"); s.add_argument("--check", action="store_true")
+    s = sub.add_parser("tsv4")
+    s.add_argument("--check", action="store_true")
     s.set_defaults(fn=cmd_tsv4)
 
     s = sub.add_parser("bounds")

@@ -16,7 +16,7 @@
 - **元数据表**　〔观测〕`GraphwarLevelManager::new`（Linux `0x4ad380..0x4af54a`）连续调用 `0x442aa0` 插入 21 项。键为 `level_<n>`，值包含标题、描述、可选回合上限和模式字。`get_level_data`（`0x4a51c0`）在预览时按键查表。双端返回指针和字段比对见[安卓源码组归属与关卡预览表](06-verification.md#56-安卓源码组归属与关卡预览表)。
 - **开场配置与命令分派**：`0x499740` 接收按钮的 `level_<n>` 命令键（7 字节键 `level_0..9` 在 `0x49976d`..`0x49983e`，8 字节键 `level_10..20` 在 `0x499865`..`0x49992d`），内联了 8 关（0/10/1/11/2/12/3/13），其余 13 关为独立开场函数〔逐位〕。〔观测〕服务端调用后未见读取布尔结果。满房第 5 关可先派发事件却不开局。判定时核对实际的 `start_game` 调用，见[关卡分派结果](06-verification.md#789-用实际开局判断关卡分派结果)。〔推断〕玩家版各关和外层均返回 `()`。研究版的布尔值只用于标记是否开局。建人失败前的事件与取号仍会保留，见[分派末端](06-verification.md#797-关卡分派末端和建人结果)。
 - **生成驱动**：每关开场调用 `0x466d20` 并传入两个闭包（fat pointer：data + `.data.rel.ro` vtable），分别对应障碍生成预设（闭包 A）与布局接受谓词（闭包 B）〔观测〕。
-- **代码落点**：`src/graphwar_campaign_control.rs::LEVEL_INFO`（以及 `src/graphwar_level_manager.rs` 中与内核逐字段对齐的 21 关配置；旧仿制 `client/src/app/campaign.gd` 已于 Wave 3 Batch 3A 退役删除）。
+- **源码位置**　〔观测〕`src/graphwar_level_manager.rs` 的 `GraphwarLevelManager::new` 逐项建立预览表，`setup_level_0` 至 `setup_level_20` 分别配置实际对局。进度存取和按钮可见性在 `src/graphwar_campaign_control.rs`。`re/scaffold/campaign_level_diagnostics.rs` 的 `LEVEL_INFO` 合并预览和开局参数，供研究与自检使用。见[预览表的构造和查询](06-verification.md#850-战役预览表的构造和查询)。
 
 ---
 
@@ -104,7 +104,7 @@
   - `axis`：`3 = EveryUnit`、`2 = EveryFive`、`1 = OnlyMain`、`0 = NoAxis`（21/21 与运行时 `AxisModeInfo` 一一对应）〔逐位 + 观测〕；
   - `byte3`：21 关恒为 `0x05`，运行时 `TimeModeInfo` 21/21 为 `TimerInf`〔观测〕。
 - **Bot 难度值**：即 `bot_added_event` 载荷中的代数上限 `level`（`3/25/50/100/250`）。其分档与皮肤映射见 [`13-ai.md`](13-ai.md) §1（第 12 关 `level_11` 的 `50` 落入 `26..=100` 区间，对应 `bot_3`、普通模式种群 200、`limit = 15`，最多跑 50 代）〔观测〕。
-- **弹窗回合上限（`LevelData +0x30..+0x38`，`Option<u32>`）与 `level_10` 原版差异**：`JoinLevelPopUp` 预览框的 `TimeModeButton` 读取 `LevelData +0x30..+0x38`：为 `Some(n)` 时清空按钮图标并设置文本为 `n`（`TurnLimitText.gd`），为 `None` 时显示 `texture_loader.time[mode]` 并清空文本。**原版二进制特异点**：`level_10` 在构造预览表时（Linux `0x4ae240` / Win `0x18007de29`）中 `LevelData.turn_limit = Some(4)`，而实际开局回合上限为 `Some(6)`；`GraphwarLevelManager::new` 通过 `CampaignLevel::popup_turn_limit()` 取预览上限，客户端读取查表所得的 `LevelData.turn_limit`〔逐位〕。
+- **弹窗回合上限（`LevelData +0x30..+0x38`，`Option<u32>`）与 `level_10` 原版差异**：`JoinLevelPopUp` 预览框的 `TimeModeButton` 读取 `LevelData +0x30..+0x38`：为 `Some(n)` 时清空按钮图标并设置文本为 `n`（`TurnLimitText.gd`），为 `None` 时显示 `texture_loader.time[mode]` 并清空文本。**原版二进制特异点**：`level_10` 在构造预览表时（Linux `0x4ae240` / Win `0x18007de29`）中 `LevelData.turn_limit = Some(4)`，而实际开局回合上限为 `Some(6)`〔逐位〕。玩家版直接写入该项的预览上限，客户端查表读取 `LevelData.turn_limit`。研究侧用 `CampaignLevel::popup_turn_limit()` 单独核对这个例外。
 - **单发全清关卡（C-04 已关闭）**：三平台 21/21 指令确认仅 `Level 6/8/10/13/17` 经 `RcInner + 0x135`（即 `gsm + 0x11d`）写入 `1`（Linux `0x4a16c4`/`0x4a37cf`/`0x49a1b4`/`0x49c2e0`/`0x4a9875`，构造清零 `0x522d44`），详见 [`15-target-life.md`](15-target-life.md) §4 与 [`CONFLICTS.md`](CONFLICTS.md) C-04〔逐位〕。
 - **障碍公式**：散布式先取 `n = max(trunc(normal() * 7.0 + 15.0), min_count)`，再按 `r = max(normal() * 1.6 + 2.6, 0.8)` 生成；中心单障碍在 `(0, 0)` 生成 1 颗半径 `u * 5.0 + 3.0` 的圆〔逐位〕。详情见 [`11-levelgen.md`](11-levelgen.md)。
 

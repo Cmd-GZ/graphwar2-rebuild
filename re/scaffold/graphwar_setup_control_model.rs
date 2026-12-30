@@ -1,4 +1,5 @@
-use crate::graphwar_campaign_control::LEVEL_INFO;
+#[cfg(not(feature = "player-build"))]
+use crate::_scaffold::campaign_model::LEVEL_INFO;
 use crate::graphwar_root_node::Screen;
 
 // The player-facing integration tests also include the view model below.

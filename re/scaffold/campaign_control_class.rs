@@ -1,22 +1,8 @@
-//! **不是原版的东西**：把**已经是复原实现**的战役关卡表接给 GDScript。
+//! Development bridge for comparing campaign previews and match parameters.
 //!
-//! # 为什么会有这一份（T67 / `docs/06-verification.md` (6-118) / `docs/06-verification.md` (6-90) C 档第 10 段）
-//!
-//! `client/src/app/campaign.gd`（改前 157 行）里有一张 **21 条全参数表** `const LEVELS`：
-//! 标题 / 描述 / 四分模式字节 / 士兵数 / 靶子数 / Bot 皮肤号 / 回合上限 / 障碍模式 / `min_count`。
-//! 那是 `src/graphwar_campaign_control.rs::LEVEL_INFO`（合并预览表与开局参数）
-//! 的**第二份拷贝**：改内核不改 `.gd`，界面就显示旧数据（两份只靠一条 `cargo test` 拉着）。
-//!
-//! 本类只做**取值出口**：谁要关卡数据就经过 Rust，`.gd` 里不再有第二份表。
-//!
-//! # 原版里没有这个类
-//!
-//! `GwCampaignControl` 是历史诊断接口。客户端根节点直接持有
-//! `GraphwarLevelManager`，预览走 `get_level_data`。
-//! 下方静态查询还提供开局参数。`0x4ad380` 只构造预览表，
-//! 对局开局参数来自 `0x499740` 及其各关分派。
-//!
-//! # 数据来源（每个字段的档位见 `graphwar_campaign_control.rs` 的 `LEVEL_INFO` 文档）
+//! The player looks up previews in GraphwarLevelManager and dispatches each
+//! match separately. Only this diagnostic view joins the two data sets.
+//! See campaign_level_diagnostics.rs and re/docs/10-campaign.md.
 //!
 //! | 字段 | 内核取值 | 档位 |
 //! |---|---|---|
@@ -29,10 +15,6 @@
 //! | `turn_limit` | `turn_limit_info`(tag 57) 载荷的 `N`；`None` ⇒ 本类给 **0**（= 无上限） | 逐位 + 运行时 |
 //! | `obstacles` | `enum ObstacleMode` 的判别值（`None=0` / `Center=1` / `Scatter=2`） | 观测 |
 //! | `obstacle_min` | 散布式的个数下界 `min_count` | 逐位 |
-//!
-//! ⚠️ 两处**客户端不该有**的东西留在 `.gd`（台账 C06/C08）：
-//! * `level_seed()` —— 原版种子由运行时 ChaCha 抽（`docs/102` §1），**自造**的确定性值；
-//! * `layout_buttons()` —— 原版**视图**算法，真值在 `recovered-src/CampaingLevelsButtons.gd`。
 //!
 //! # 接口
 //!
@@ -47,8 +29,8 @@
 use godot::classes::RefCounted;
 use godot::prelude::*;
 
+use crate::_scaffold::campaign_model::{level_info, CampaignLevel, ObstacleMode, LEVEL_INFO};
 use crate::graphwar_campaign_control as cc;
-use crate::_scaffold::campaign_model::level_info;
 
 /// 21 关参数表的**只读取值口**（scaffold；原版没有这个类）。
 #[derive(GodotClass)]
@@ -64,10 +46,9 @@ impl IRefCounted for GwCampaignControl {
     }
 }
 
-/// 确定性客户端回退种子（非原版：原版由服务端运行时 ChaCha 生成；供尚未切入 Wave 4
-/// 嵌入服务端的本地 `play_screen.gd` 与 `selftest.gd` 可复现生成障碍）。
+/// Stable seed for tests of the retired campaign view.
 fn deterministic_level_seed(index: i64) -> i64 {
-    let clamped = index.clamp(0, (cc::LEVEL_INFO.len() as i64) - 1) as u64;
+    let clamped = index.clamp(0, (LEVEL_INFO.len() as i64) - 1) as u64;
     (0x9E37_79B9u64.wrapping_mul(clamped + 1) & 0xFFFF_FFFF) as i64
 }
 
@@ -76,7 +57,7 @@ fn deterministic_level_seed(index: i64) -> i64 {
 /// 键名与改前 `campaign.gd` 的 `LEVELS` 行**逐字一致**（调用方零改动）：
 /// `index / key / seed / title / description / axis / function / turn / time / soldiers /
 ///  targets / bot_tier / turn_limit / popup_turn_limit / obstacles / obstacle_min`。
-fn level_dict(l: &cc::CampaignLevel) -> VarDictionary {
+fn level_dict(l: &CampaignLevel) -> VarDictionary {
     let mut d = VarDictionary::new();
     d.set("index", l.index as i64);
     d.set("key", &GString::from(l.key));
@@ -107,20 +88,20 @@ fn level_dict(l: &cc::CampaignLevel) -> VarDictionary {
 /// 与改前 `campaign.gd` 的 `enum Obstacles { NONE, CENTER, SCATTER }` 编码相同
 /// （0/1/2）—— 所以本行是"把编码钉到 Rust 的判别值上"，**不改变** `.gd` 的语义。
 /// `match` 是穷尽式的：内核将来加第 4 种模式时这里**编译不过**，不会静默漂移。
-fn obstacle_code(m: cc::ObstacleMode) -> i64 {
+fn obstacle_code(m: ObstacleMode) -> i64 {
     match m {
-        cc::ObstacleMode::None => 0,
-        cc::ObstacleMode::Center => 1,
-        cc::ObstacleMode::Scatter => 2,
+        ObstacleMode::None => 0,
+        ObstacleMode::Center => 1,
+        ObstacleMode::Scatter => 2,
     }
 }
 
 /// 判别值 → 名字（`obstacle_modes()` 的顺序依据；同样穷尽）。
-fn obstacle_name(m: cc::ObstacleMode) -> &'static str {
+fn obstacle_name(m: ObstacleMode) -> &'static str {
     match m {
-        cc::ObstacleMode::None => "None",
-        cc::ObstacleMode::Center => "Center",
-        cc::ObstacleMode::Scatter => "Scatter",
+        ObstacleMode::None => "None",
+        ObstacleMode::Center => "Center",
+        ObstacleMode::Scatter => "Scatter",
     }
 }
 
@@ -132,7 +113,7 @@ impl GwCampaignControl {
     /// 内核真的加了 22 关时 `.gd` 不会跟着变。
     #[func]
     fn level_count() -> i64 {
-        cc::LEVEL_INFO.len() as i64
+        LEVEL_INFO.len() as i64
     }
 
     /// 第 `index` 关（0 基，`0..=20`）。越界返回 `{}`。
@@ -150,7 +131,7 @@ impl GwCampaignControl {
     /// 第 `index` 关（自动夹取到 `0..=20`，供退役 `client/src/app/campaign.gd` 后的过渡调用方使用）。
     #[func]
     fn clamped_level(index: i64) -> VarDictionary {
-        let clamped = index.clamp(0, (cc::LEVEL_INFO.len() as i64) - 1) as usize;
+        let clamped = index.clamp(0, (LEVEL_INFO.len() as i64) - 1) as usize;
         match level_info(clamped) {
             Some(l) => level_dict(l),
             None => VarDictionary::new(),
@@ -167,7 +148,7 @@ impl GwCampaignControl {
     #[func]
     fn levels() -> VarArray {
         let mut out = VarArray::new();
-        for l in cc::LEVEL_INFO.iter() {
+        for l in LEVEL_INFO.iter() {
             out.push(&level_dict(l));
         }
         out
@@ -191,25 +172,21 @@ impl GwCampaignControl {
     fn obstacle_modes() -> PackedStringArray {
         let mut out = PackedStringArray::new();
         for m in [
-            cc::ObstacleMode::None,
-            cc::ObstacleMode::Center,
-            cc::ObstacleMode::Scatter,
+            ObstacleMode::None,
+            ObstacleMode::Center,
+            ObstacleMode::Scatter,
         ] {
             out.push(&GString::from(obstacle_name(m)));
         }
         out
     }
 
-    /// 出处自检：函数地址、关数、密码学级证据串、每关的 `description` 字节长度。
-    ///
-    /// 只给**自检/文档复核**用（界面不读）。`description` 长度是内核的**逐位**自校验
-    /// （`CampaignLevel::description_len()` 必须等于原版 `mov qword [rsp+0x38], <len>`
-    /// 的立即数，21/21）。
+    /// Report the preview constructor and lengths from the diagnostic table.
     #[func]
     fn provenance() -> VarDictionary {
         let mut d = VarDictionary::new();
-        d.set("level_count", cc::LEVEL_INFO.len() as i64);
-        d.set("kernel_const", &GString::from("graphwar_campaign_control::LEVEL_INFO"));
+        d.set("level_count", LEVEL_INFO.len() as i64);
+        d.set("kernel_const", &GString::from("_scaffold::campaign_model::LEVEL_INFO"));
         d.set(
             "kernel_func",
             &GString::from("graphwar_level_manager::GraphwarLevelManager::new"),
@@ -221,12 +198,12 @@ impl GwCampaignControl {
         d.set(
             "evidence",
             &GString::from(
-                "预览标题、描述和模式字 = 双端构造与查询 21 项，见 tools/level_manager_oracle.py。\
+                "预览标题、描述和模式字 = 21 项构造与查询，见 re/tools/level_preview_sites.py。\
                  士兵/靶子/回合上限 = 立即数 + 385 份 replay 运行时；bot_tier = SkinGraphicsInfo bot_N",
             ),
         );
         let mut lens = VarArray::new();
-        for l in cc::LEVEL_INFO.iter() {
+        for l in LEVEL_INFO.iter() {
             lens.push(l.description_len() as i64);
         }
         d.set("description_lens", &lens);

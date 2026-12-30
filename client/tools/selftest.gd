@@ -5426,20 +5426,20 @@ func _lobby_row_players(list: VBoxContainer, index: int) -> Label:
 ## 搬走的规则如果被搬错（枚举值错、判据写反、屏名拼错），这里会红。所以这批断言的作用
 ## 是"钉住搬运结果"而不是"再抄一遍实现"。
 func _test_controller_migration() -> void:
-	# --- ① 战役表：客户端不再有第二份（数据在 `graphwar_campaign_control::LEVEL_INFO`）---
+	# --- ① 战役汇总表供自检使用，玩家版预览走 GraphwarLevelManager---
 	_expect(GwCampaignControl.level_count() == 21,
-		"战役：内核 21 关（实际 %d）" % GwCampaignControl.level_count())
+		"战役：诊断表 21 关（实际 %d）" % GwCampaignControl.level_count())
 	var lv0 := GwCampaignControl.clamped_level(0)
 	_expect(int(lv0.get("index", -1)) == 0 and String(lv0.get("title", "")) == "Level 0",
-		"战役：第 0 关来自内核（title='%s'）" % String(lv0.get("title", "")))
-	# 内核用 Option 表示"没有对手 / 没有回合上限"，出口约定 -1 / 0（改前 `.gd` 的同一约定）。
+		"战役：第 0 关来自诊断表（title='%s'）" % String(lv0.get("title", "")))
+	# 诊断表用 Option 表示"没有对手 / 没有回合上限"，出口约定 -1 / 0（改前 `.gd` 的同一约定）。
 	_expect(int(lv0.get("bot_tier", -99)) == -1 and int(lv0.get("turn_limit", -99)) == 0,
 		"战役：无对手 = bot_tier -1、无回合上限 = turn_limit 0（实际 %d / %d）"
 			% [int(lv0.get("bot_tier", -99)), int(lv0.get("turn_limit", -99))])
 	# `ObstacleMode` 的名字表来自 Rust（判别值 = 下标）；level_0 = None。
 	var modes := GwCampaignControl.obstacle_modes()
 	_expect(modes.size() == 3 and String(modes[int(lv0.get("obstacles", -1))]) == "None",
-		"战役：障碍模式名表来自内核（%s）" % str(modes))
+		"战役：障碍模式名表来自诊断接口（%s）" % str(modes))
 	# `level_<n>` 解析在 Rust（原版 `rsplit('_')` + 严格 parse）：非数字后缀 = 失败 ⇒ -1。
 	_expect(GwCampaignControl.parse_level_key("level_7") == 7
 		and GwCampaignControl.parse_level_key("level_x") == -1,

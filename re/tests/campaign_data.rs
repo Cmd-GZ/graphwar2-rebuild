@@ -1,30 +1,19 @@
-//! 战役 21 关参数表 + `campaign.save` 存档语义的验收。
-//!
-//! 覆盖 `dispatch/04-campaign-data.md` 的三件事：
-//! 1. `src/graphwar_campaign_control.rs` 的 [`LEVEL_INFO`] 与
-//!    `docs/archive/118-campaign-data.md` **§7.1** 的 21 行逐字段相等；
-//! 2. 存档语义（§3.1 + 附录 A）：`level_<n>`、0 基、无尾换行、只增不减、启动不创建；
-//! 3. `client/src/app/campaign.gd` **不再有第二份表**（T67 搬回 Rust：`.gd` 只调
-//!    `GwCampaignControl`，那个类逐字段读 `LEVEL_INFO`）；本文件盯住"表没被抄回来"。
-//!
-//! ⚠️ 按 `AGENTS.md` §0 第 2 条：本文件的断言是**回归保护**，不是复原证据。
-//! 复原证据是 `docs/archive/118-campaign-data.md` §7.1 里逐格标注的 `S`/`C`/`R`
-//! （立即数地址 / 闭包记录地址 / 385 份回放），以及 §4.2/§4.3 的 21 条立即数。
-//!
-//! 为什么测试里的表格是**再抄一遍**而不是从代码生成：这样"代码对文档"这一步才有
-//! 内容。文档对二进制那一步由 `tools/campaign_params.py` + §7.1 的 `R` 列负责
-//! （见 `docs/10-campaign.md` §12.7 的同一做法）。
+//! Check the live campaign preview against the diagnostic table and documented match settings.
+//! The preview uses four turns for level_10 and the match uses six.
+//! These tests also cover save data and the retirement of the GDScript controllers.
+//! Original binary and replay evidence is indexed in the campaign and verification chapters.
 
 #[path = "support/campaign_model.rs"]
-mod cc;
+mod campaign_model;
+use campaign_model as cc;
 use cc::GraphwarCampaignControl as Campaign;
-use gw2_rebuild::graphwar_level_generator as lg;
+use gw2_rebuild::graphwar_level_manager::GraphwarLevelManager;
 
 #[cfg(not(feature = "player-build"))]
 use gw2_rebuild::_scaffold::level_catalog as lm;
 #[cfg(feature = "player-build")]
 use gw2_rebuild::{
-    graphwar_campaign_control, graphwar_level_generator, graphwar_level_manager,
+    graphwar_level_generator, graphwar_level_manager,
     graphwar_mode_manager, graphwar_turn_manager,
 };
 #[cfg(feature = "player-build")]
@@ -597,9 +586,9 @@ fn table_matches_level_manager_copy() {
             "level_{i}：level_generator 的 min_count"
         );
         match (params.mode, a.obstacles) {
-            (lg::ObstacleMode::None, cc::ObstacleMode::None) => {}
-            (lg::ObstacleMode::Center, cc::ObstacleMode::Center) => {}
-            (lg::ObstacleMode::Scatter, cc::ObstacleMode::Scatter) => {}
+            (lm::ObstacleMode::None, cc::ObstacleMode::None) => {}
+            (lm::ObstacleMode::Center, cc::ObstacleMode::Center) => {}
+            (lm::ObstacleMode::Scatter, cc::ObstacleMode::Scatter) => {}
             (x, y) => panic!("level_{i}：level_generator 的障碍模式不一致 {x:?} vs {y:?}"),
         }
     }
@@ -837,26 +826,30 @@ fn campaign_progress_resets_to_zero_on_a_bad_file() {
 }
 
 // ===========================================================================
-// 5. 客户端 `client/src/app/campaign.gd`：**表已经搬回 Rust**（不再有第二份）
+// 5. Check the player lookup independently of the development Godot bridge.
 // ===========================================================================
-//
-// 历史：这条位置原来是 `client_campaign_table_matches_the_kernel_table`，它把
-// `campaign.gd` 里那份 `const LEVELS`（21 条）逐字段、逐字节地与内核 `LEVEL_INFO` 比对。
-// 那说明**同一张表存在两份**：改内核不改 `.gd`，界面就显示旧数据；只靠一条测试拉着。
-//
-// T67（`docs/06-verification.md` (6-118) / 台账 `fixtures/controller_migration3_ledger.tsv` C02/C04/C05/C07）
-// 把表搬走了：`campaign.gd` 现在只调 `GwCampaignControl`（`src/_scaffold/campaign_control_class.rs`），
-// 而那个类**没有自己的数据** —— 它逐字段读 `graphwar_campaign_control::LEVEL_INFO`。
-// ⇒ "客户端表 == 内核表"这件事从"两条拷贝互相钉住"变成"**只有一份**，结构上不可能漂移"。
-//
-// 因此本条断言改成盯住**搬走这件事本身**（防止有人再把表抄回来）：
-//   ① 数据不在 `.gd` 里了：没有 `const LEVELS`，21 条描述的原文一条都不出现；
-//   ② 数据从 Rust 来：`.gd` 里出现了 `GwCampaignControl.level(` / `.level_count()`；
-//   ③ 关卡数不再写死：`.gd` 里没有 `21` 这个字面量的 `LEVEL_COUNT`。
-// 逐字段的正确性由本文件 §1/§2/§3（内核 vs 文档 §7.1）与客户端 headless 自检
-// （`client/tools/selftest.gd` 对 `GwCampaign.level(i)` 的读数断言）负责。
-//
-// ⚠️ 按 `AGENTS.md` §0 第 2 条：这些断言是**回归保护**，不是复原证据。
+
+#[test]
+fn all_previews_match_the_campaign_with_one_turn_limit_exception() {
+    let manager = GraphwarLevelManager::new();
+    for level in &cc::LEVEL_INFO {
+        let preview = manager.get_level_data(level.key).unwrap();
+        assert_eq!(preview.title, level.title, "{}", level.key);
+        assert_eq!(preview.description, level.description, "{}", level.key);
+        assert_eq!(preview.modes, level.modes, "{}", level.key);
+        let expected = if level.key == "level_10" {
+            assert_eq!(level.turn_limit, Some(6));
+            Some(4)
+        } else {
+            level.turn_limit
+        };
+        assert_eq!(preview.turn_limit, expected, "{}", level.key);
+        assert_eq!(preview.turn_limit, level.popup_turn_limit());
+    }
+    for key in ["level_21", "level_01", "Level 0", "level_10\0", ""] {
+        assert!(manager.get_level_data(key).is_none());
+    }
+}
 
 #[test]
 fn client_campaign_table_is_gone_and_reads_the_kernel() {
@@ -883,7 +876,7 @@ fn client_campaign_table_is_gone_and_reads_the_kernel() {
 }
 
 // ===========================================================================
-// 4. `campaign.save` 那一簇：**两份拷贝互相钉住**（2026-11-26 新增）
+// 6. `campaign.save` 那一簇：**两份拷贝互相钉住**（2026-11-26 新增）
 // ===========================================================================
 //
 // 对照控制器的存档逻辑与离线关卡目录保留的独立实现。

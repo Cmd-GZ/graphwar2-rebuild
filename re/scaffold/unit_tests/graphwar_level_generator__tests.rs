@@ -2,7 +2,7 @@
     use crate::_scaffold::{
         level_catalog::{
             generate, generate_center, obstacles_from_seed, params_for_level, seed_key,
-            LEVEL_OBSTACLE_PARAMS,
+            ObstacleMode, LEVEL_OBSTACLE_PARAMS,
         },
         rng::{normal, ChaCha12},
     };

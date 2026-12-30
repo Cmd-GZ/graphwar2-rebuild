@@ -11,7 +11,6 @@ use vector2d::Vector2D;
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::server_scope::level_stream;
 
-use crate::graphwar_campaign_control::LEVEL_INFO;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
@@ -1711,6 +1710,34 @@ impl GraphwarLevelManager {
 #[path = "../re/scaffold/unit_tests/graphwar_level_manager.rs"]
 pub(crate) mod tests;
 
+/// Packed 4-byte mode configuration word (`function`, `turn`, `axis`, `time` in little-endian order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LevelModes {
+    pub mode_word: u32,
+}
+
+impl LevelModes {
+    /// `FunctionMode` byte: `0` = normal `f(x)`, `1` = differential equation (`level_16..=20`).
+    pub fn function(self) -> u8 {
+        (self.mode_word & 0xff) as u8
+    }
+
+    /// `TurnMode` byte: `0` = `SequentialTurns`, `1` = `SimultaneousTurns` (`level_11` and `level_14`).
+    pub fn turn(self) -> u8 {
+        ((self.mode_word >> 8) & 0xff) as u8
+    }
+
+    /// `AxisMode` byte: `3` = `EveryUnit`, `2` = `EveryFive`, `1` = `OnlyMain`, `0` = `NoAxis`.
+    pub fn axis(self) -> u8 {
+        ((self.mode_word >> 16) & 0xff) as u8
+    }
+
+    /// `TimeMode` byte (`5` = `TimerInf` across all 21 campaign levels).
+    pub fn time(self) -> u8 {
+        ((self.mode_word >> 24) & 0xff) as u8
+    }
+}
+
 /// Byte size of [`LevelData`] in 64-bit builds.
 pub const LEVEL_DATA_SIZE: usize = 64;
 
@@ -1721,24 +1748,202 @@ pub struct LevelData {
     pub title: String,
     pub description: String,
     pub turn_limit: Option<u32>,
-    pub modes: crate::graphwar_campaign_control::LevelModes,
+    pub modes: LevelModes,
 }
 
 impl GraphwarLevelManager {
-    /// Populates the 21-entry level preview map from [`crate::graphwar_campaign_control::LEVEL_INFO`].
+    /// Build the preview entries. Level 10 shows four turns but starts with six.
     pub fn new() -> Self {
         let mut levels = std::collections::HashMap::new();
-        for level in &LEVEL_INFO {
-            levels.insert(
-                level.key.to_owned(),
-                LevelData {
-                    title: level.title.to_owned(),
-                    description: level.description.to_owned(),
-                    turn_limit: level.popup_turn_limit(),
-                    modes: level.modes,
-                },
-            );
-        }
+        levels.insert(
+            "level_0".to_owned(),
+            LevelData {
+                title: "Level 0".to_owned(),
+                description: "Write a function of x to hit the target.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_1".to_owned(),
+            LevelData {
+                title: "Level 1".to_owned(),
+                description: "A constant is always added to your function. You can see it on the bottom right corner of the screen. It makes sure the function is shot by your soldier.".to_owned(),
+                turn_limit: Some(5),
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_2".to_owned(),
+            LevelData {
+                title: "Level 2".to_owned(),
+                description: "There are obstacles in the cartesian plane that don't let your function go through. Try to make a function that goes around them.".to_owned(),
+                turn_limit: Some(5),
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_3".to_owned(),
+            LevelData {
+                title: "Level 3".to_owned(),
+                description: "You now have multiple soldiers in your team. At each turn you will shoot from a different one.".to_owned(),
+                turn_limit: Some(10),
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_4".to_owned(),
+            LevelData {
+                title: "Level 4".to_owned(),
+                description: "Try going around a plane with more obstacles.".to_owned(),
+                turn_limit: Some(10),
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_5".to_owned(),
+            LevelData {
+                title: "Level 5".to_owned(),
+                description: "Play against an opponent that shoots back.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_6".to_owned(),
+            LevelData {
+                title: "Level 6".to_owned(),
+                description: "You must hit these targets in a single shot to destroy them.".to_owned(),
+                turn_limit: Some(6),
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_7".to_owned(),
+            LevelData {
+                title: "Level 7".to_owned(),
+                description: "Destroy your target in your first try.".to_owned(),
+                turn_limit: Some(1),
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_8".to_owned(),
+            LevelData {
+                title: "Level 8".to_owned(),
+                description: "Hit all targets in a single shot to destroy them.".to_owned(),
+                turn_limit: Some(6),
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_9".to_owned(),
+            LevelData {
+                title: "Level 9".to_owned(),
+                description: "Play against a smarter opponent.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0503_0000 },
+            },
+        );
+        levels.insert(
+            "level_10".to_owned(),
+            LevelData {
+                title: "Level 10".to_owned(),
+                description: "Hit all targets in a single shot to destroy them. The finer grid lines are gone.".to_owned(),
+                turn_limit: Some(4),
+                modes: LevelModes { mode_word: 0x0502_0000 },
+            },
+        );
+        levels.insert(
+            "level_11".to_owned(),
+            LevelData {
+                title: "Level 11".to_owned(),
+                description: "Play against an opponent on a plane with fewer grid lines. You and the opponent are also firing simultaneously.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0502_0100 },
+            },
+        );
+        levels.insert(
+            "level_12".to_owned(),
+            LevelData {
+                title: "Level 12".to_owned(),
+                description: "Most grid lines are gone. Try hitting a target.".to_owned(),
+                turn_limit: Some(5),
+                modes: LevelModes { mode_word: 0x0501_0000 },
+            },
+        );
+        levels.insert(
+            "level_13".to_owned(),
+            LevelData {
+                title: "Level 13".to_owned(),
+                description: "Destroy two targets in a single shot.".to_owned(),
+                turn_limit: Some(5),
+                modes: LevelModes { mode_word: 0x0501_0000 },
+            },
+        );
+        levels.insert(
+            "level_14".to_owned(),
+            LevelData {
+                title: "Level 14".to_owned(),
+                description: "Play against an opponent with almost no grids.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0501_0100 },
+            },
+        );
+        levels.insert(
+            "level_15".to_owned(),
+            LevelData {
+                title: "Level 15".to_owned(),
+                description: "The main axes are gone. The opponent is smarter than ever.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0500_0000 },
+            },
+        );
+        levels.insert(
+            "level_16".to_owned(),
+            LevelData {
+                title: "Level 16".to_owned(),
+                description: "You are now writting a differential equation instead of a function. Write a differential equation in terms of x and y. Your shot will be the solution to the differential equation using the position of the soldier that shot it as the initial condition.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0503_0001 },
+            },
+        );
+        levels.insert(
+            "level_17".to_owned(),
+            LevelData {
+                title: "Level 17".to_owned(),
+                description: "You must hit both targets in a single shot with a differential equation to destroy them.".to_owned(),
+                turn_limit: Some(6),
+                modes: LevelModes { mode_word: 0x0503_0001 },
+            },
+        );
+        levels.insert(
+            "level_18".to_owned(),
+            LevelData {
+                title: "Level 18".to_owned(),
+                description: "Fight an opponent with differential equations.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0503_0001 },
+            },
+        );
+        levels.insert(
+            "level_19".to_owned(),
+            LevelData {
+                title: "Level 19".to_owned(),
+                description: "Fight an opponent with differential equations with less grid lines.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0501_0001 },
+            },
+        );
+        levels.insert(
+            "level_20".to_owned(),
+            LevelData {
+                title: "Level 20".to_owned(),
+                description: "Fight an opponent with differential equations and no grid lines.".to_owned(),
+                turn_limit: None,
+                modes: LevelModes { mode_word: 0x0500_0001 },
+            },
+        );
         Self { levels }
     }
 

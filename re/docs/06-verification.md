@@ -21076,3 +21076,47 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/effect_tip_cutoff.py --check
 "$P" -B re/tools/polygon_corners.py --check
 ```
+
+## 850. 战役预览表的构造和查询
+
+〔观测〕§56.2 核对了 Linux 和 Android 的查询结果。单查返回值还会放过两种源码差异。可以从汇总表循环建立 21 项，也可以直接借用传入的键查表。这里用[构造与查询对照](../tools/level_preview_sites.py)跟到实际调用点、分配和释放。沿用固定的一对哈希键 `(0x1234, 0x5678)`，在 Unicorn 中提供分配器和平台运行库接口。
+
+| 2.0.60 原件 | `GraphwarLevelManager::new` | 首条、末条插入指令 | `get_level_data` |
+|---|---|---|---|
+| Linux x86_64 | `0x4ad380` | `0x4ad4fc / 0x4aeffe` | `0x4a51c0` |
+| Windows x86_64 | `0x18007cf50` | `0x18007d0b6 / 0x18007ec16` | `0x1800757c0` |
+| Android arm64 | `0x404760` | `0x404890 / 0x405e38` | `0x3fc6d4` |
+| macOS x86_64 | `0x176ac0` | `0x176c67 / 0x1787bb` | `0x172570` |
+| macOS arm64 | `0x71e90` | `0x71fc4 / 0x73514` | `0x6d38c` |
+
+〔观测〕每份原件都有 21 个不同的插入点和 63 个直接申请字符串的调用点，按 `level_0` 至 `level_20` 执行。每项先后为键、标题、描述申请长度恰好的三个缓冲区，对齐为 1。只计构造器本身的字符串申请，不计表扩容。Linux 在 `0x442aa0` 插入，查表时非空键从 `0x4a5201` 申请临时副本，正常路径在 `0x4a534b` 释放。对 21 次命中和 6 次未命中检查输入末尾哨兵、分配返回指针、释放的指针、大小、对齐与副本内容。26 次非空查询各复制一次，空串不分配。六个未命中分别为空串、`level_`、`Level_0`、`level_00`、`level_21` 和带尾随 NUL 的 `level_0`。
+
+〔逐位〕插入时与整表建好后再次查得的三组字符串，在每个模拟实例内仍指向最初分配的缓冲区。跨库比较完整字符串字节、模式字、回合上限判别字及有效值。排除绝对地址、`None` 未用载荷、填充和桶次序。与 §56 的长度、CRC32 等记录也相符。`level_10` 仍然预览 4 回合，实际开局 6 回合。
+
+〔观测〕`struct_audit2.tsv` 旧键 `LevelManager` 从开局分派 `0x499740` 起算，按寄存器偏移扫描得到下界 `0xf8`。实跑 `level_0`，在决定该下界的 `0x499ba9` 读取 `[r13+0xf0]` 时，`r13+24` 恰好是服务端注册的游戏状态管理器，借用字为 −1，名称为 `Level 0`。该下界不能用于预览表。保留旧扫描和 `unknown` 判词，另据 §56.2 的返回值搬运与本节两侧哨兵核对 48 字节结果。
+
+### 850.1. 把预览表与对局设置分开
+
+〔观测〕以 §849 后的源码为对照。Linux x86_64 和 Android arm64 各用 Rust 1.96.0 与 1.99.1 编译，Android 分别用 NDK r27-beta2、r27c。四份旧库结果字段相同，插入和分配却各自复用 1 和 3 处调用点。逐次记录把编号与 10 比较的单字节读取，值是 0 至 20，相邻地址相差 88 字节。原件上没观察到这条读序列。`GraphwarLevelManager::new` 改为逐项建表，`LevelData` 与 `LevelModes` 同属关卡管理器。真实开局仍走各关 `setup_level_*`。合并预览和开局的 `CampaignLevel`、`LEVEL_INFO` 仅在研究区提供，独立检验全部 21 项。
+
+〔观测〕改动后的四份库各自恢复 21 和 63 个调用点。每套工具链切回旧源码再切回候选，两次产物分别与同配置的首次构建逐字节一致。另验本机常规和录像玩家库。将旧库当作 `--player` 会因插入点只有一处被拒绝。仅在隔离副本将查询改成 `self.levels.get(key)`，加 `#[inline(never)]` 保留被测入口。用 Rust 1.99.1 编译的 Linux 库和 Rust 1.96.0 编译的 Android 库 均在查询 `level_0` 时缺少临时分配，检查失败。若编译器直接内联掉被测入口，只能判缺入口，不能据此声称已观察到查询路径。
+
+〔观测〕按 §710 重跑五份原件和六份候选库，逐份核对 590 处源码位置，并把实际失败路径对应到各自关卡的 96 处布局位置。分段相对行距与列号结论不变。若从每关首次借用统一起算，`level_10` 的五处布局和全部 21 个 `start_game` 仍有行距差。Linux 普通与录像玩家库还各自通过 105 条预览弹窗轨迹、84 条纹理键不匹配轨迹及 6 条展开前轨迹的对照。
+
+〔推断〕逐项构造符合五份原件的调用结构。手写各项、宏展开等写法仍不能唯一区分。现有证据也不能证明 Rust 的具体类型别名或源码排版。未将模拟的分配接口计作系统堆实测。
+
+```bash
+P=.reference/venv/bin/python
+# O 为本节改动前的普通玩家库，L 和 A 为改动后的 Linux 和 Android 库。
+"$P" -B re/tools/level_preview_sites.py --check \
+  --loop "$OL96" "$OL99" "$OA96" "$OA99" \
+  --player "$L96" "$L99" "$A96" "$A99" "$PLAYER" "$VIDEO"
+"$P" -B re/tools/level_manager_oracle.py --check
+for lib in "$PLAYER" "$VIDEO"; do
+    "$P" -B re/tools/campaign_join.py --check --player "$lib"
+done
+"$P" -B re/tools/campaign_source_sites.py --check --execute-layout \
+  --player "$L96" --player "$L99" --player "$A96" --player "$A99" \
+  --player "$PLAYER" --player "$VIDEO"
+cargo test --locked --offline -p gw2-re --test campaign_data --test graphwar_level_manager
+```
