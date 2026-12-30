@@ -1,8 +1,38 @@
 //! Original token ABI, diagnostic formatting and single-token dispatch.
-use gw2_rebuild::{function_token::FunctionToken, math_function::MathFunction, _scaffold::token::Function};
+use gw2_rebuild::{function_token::FunctionToken, math_function::MathFunction};
 use serde::Deserialize;
 use std::mem::{align_of, size_of};
 use std::panic::catch_unwind;
+
+// Keep the fixture decoder usable when the library excludes the research helpers.
+fn fixture_token(tag: usize, payload: f64) -> FunctionToken {
+    use FunctionToken::*;
+    let token = [
+        VAR_X, VAR_Y, VAR_DY, ADD, SUBTRACT, UNARY_MINUS, MULTIPLY, DIVIDE, POW, SQRT,
+        LOG, LN, EXP, ABS, SIN, COS, TAN, CONST(payload), LEFT_BRACKET, RIGHT_BRACKET,
+    ][tag];
+    assert_eq!(tag_of(&token), tag);
+    #[cfg(not(feature = "player-build"))]
+    {
+        use gw2_rebuild::_scaffold::token::Function;
+        let from_parts = FunctionToken::from_parts(Function::ALL[tag], payload);
+        assert_eq!(from_parts.tag() as usize, tag);
+        if let CONST(value) = from_parts {
+            assert_eq!(value.to_bits(), payload.to_bits());
+        }
+        return from_parts;
+    }
+    #[cfg(feature = "player-build")]
+    token
+}
+
+fn tag_of(token: &FunctionToken) -> usize {
+    // SAFETY: repr(u64) guarantees an initialized discriminant at offset zero.
+    let tag = unsafe { std::ptr::from_ref(token).cast::<u64>().read() } as usize;
+    #[cfg(not(feature = "player-build"))]
+    assert_eq!(token.tag() as usize, tag);
+    tag
+}
 
 #[derive(Deserialize)]
 struct Case {
@@ -95,13 +125,11 @@ fn token_layout_and_diagnostics_follow_the_supplied_images() {
     for line in include_str!("../fixtures/function_token_truth.jsonl").lines() {
         let case: Case = serde_json::from_str(line).unwrap();
         let payload = double(&case.payload);
-        let token = FunctionToken::from_parts(Function::ALL[case.tag], payload);
+        let token = fixture_token(case.tag, payload);
         tags[case.tag] += 1;
         // repr(u64) defines the first eight bytes. Never read the unused payload of a unit variant.
         let ptr = std::ptr::addr_of!(token);
-        // SAFETY: token is a live, aligned repr(u64) enum with an initialized discriminant.
-        assert_eq!(unsafe { ptr.cast::<u64>().read() }, case.tag as u64);
-        assert_eq!(token.tag() as usize, case.tag);
+        assert_eq!(tag_of(&token), case.tag);
         if let FunctionToken::CONST(value) = &token {
             assert_eq!(std::ptr::addr_of!(*value) as usize - ptr as usize, 8);
             assert_eq!(value.to_bits(), payload.to_bits());
@@ -154,7 +182,7 @@ fn token_layout_and_diagnostics_follow_the_supplied_images() {
             (0x8000000000000000, 0x80000000000000aa),
         ] {
             for tag in [8, 10, 11, 12, 14, 15, 16] {
-                let token = FunctionToken::from_parts(Function::ALL[tag], 0.0);
+                let token = fixture_token(tag, 0.0);
                 // Keep literal inputs opaque to the compiler, including the exponent.
                 let (a, b) = std::hint::black_box((f64::from_bits(a), f64::from_bits(b)));
                 let reference = macos_import(tag, a, b).unwrap();
@@ -182,7 +210,6 @@ mod windows_function;
 /// A trailing constant fills that slot. No complete right operand remains for ADD.
 #[test]
 fn appending_an_offset_preserves_the_prefix_order() {
-    use gw2_rebuild::_scaffold::sampler::shifted_tokens;
     use gw2_rebuild::graphwar_shot_calculator::GraphwarShotCalculator;
     use FunctionToken::*;
     let tokens = [MULTIPLY, VAR_X];
@@ -190,7 +217,8 @@ fn appending_an_offset_preserves_the_prefix_order() {
     assert_eq!(f.tokens(), &tokens);
     f.add_offset(3.125);
     assert_eq!(f.tokens(), &[ADD, MULTIPLY, VAR_X, CONST(3.125)]);
-    assert_eq!(f.tokens(), shifted_tokens(&tokens, 3.125));
+    #[cfg(not(feature = "player-build"))]
+    assert_eq!(f.tokens(), gw2_rebuild::_scaffold::sampler::shifted_tokens(&tokens, 3.125));
     assert_eq!(f.to_string(), "((x*3.12)+)");
     assert_eq!(f.evaluate(2., 0., 0.), 6.25);
     f.remove_offset();
@@ -224,7 +252,7 @@ fn removing_offsets_follows_both_images_in_place() {
         let mut tokens = Vec::with_capacity(case.before.len() + 3);
         for (tag, payload) in case.before {
             let value = if tag == 17 { double(&payload) } else { 0. };
-            tokens.push(FunctionToken::from_parts(Function::ALL[tag], value));
+            tokens.push(fixture_token(tag, value));
         }
         let storage = (tokens.as_ptr(), tokens.capacity());
         let mut function = MathFunction::from_tokens(tokens);
@@ -234,7 +262,7 @@ fn removing_offsets_follows_both_images_in_place() {
         assert_eq!((after.as_ptr(), after.capacity()), storage);
         assert_eq!(after.len(), case.after.len(), "{line}");
         for (tok, (tag, payload)) in after.iter().zip(case.after) {
-            assert_eq!(tok.tag() as usize, tag, "{line}");
+            assert_eq!(tag_of(tok), tag, "{line}");
             if let FunctionToken::CONST(v) = tok {
                 assert_eq!(v.to_bits(), double(&payload).to_bits(), "{line}");
             }

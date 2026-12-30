@@ -149,6 +149,9 @@ fn run_trace(rows: &[Value]) -> Rc<RefCell<GraphwarEventQueue>> {
     let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
     let history =
         FunctionHistoryRecorder::new(&mut handler, Rc::clone(&queue), Rc::downgrade(&modules));
+    // The recorder holds one weak self-reference and the callback holds another.
+    assert_eq!(Rc::weak_count(&history), 2);
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(handler.subscribers(), [(SUBSCRIPTION_NAME, 1)]);
 
     let received = Rc::new(RefCell::new(Vec::new()));
@@ -270,6 +273,8 @@ fn run_trace(rows: &[Value]) -> Rc<RefCell<GraphwarEventQueue>> {
             "{context}"
         );
     }
+    drop(handler);
+    assert_eq!(Rc::weak_count(&history), 1);
     queue
 }
 
@@ -324,6 +329,53 @@ fn primary_and_staged_payloads_match_each_recorded_queue() {
 
 /// Both clients execute these mutations on a single real manager. The final
 /// replacement is the independent Android GraphwarFunctionData setter.
+#[test]
+fn manager_reparses_the_literal_correction_for_each_direction() {
+    use gw2_rebuild::graphwar_mode_manager::FunctionMode::NormalFunction;
+    use gw2_rebuild::graphwar_plane_pos_manager::PosDef;
+    use gw2_rebuild::graphwar_shot_calculator::GraphwarShotCalculator as Shot;
+
+    let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    let manager = client
+        .modules
+        .borrow()
+        .get_module::<GraphwarFunctionManager>()
+        .unwrap();
+    let mut fm = manager.borrow_mut();
+    let id = 71;
+    for input in [None, Some("")] {
+        fm.set_function(id, "x", input);
+        let stored = fm.data.lock().unwrap().get_corrected_function_text(id);
+        assert_eq!(stored.as_deref(), input);
+        assert!(fm.get_function(id).unwrap().tokens().is_empty());
+    }
+
+    // The negative offset becomes a unary minus in the second parse of "x-".
+    for (text, y, expected, value, count) in [
+        ("x-", -3.0, "x- - 5.000", 7.0, 1),
+        ("x-0", -3.0, "x-0 - 5.000", -3.0, 2400),
+        ("(x-", -3.0, "(x-) - 5.000", -3.0, 2400),
+        ("(x-)", -3.0, "(x-) - 5.000", -3.0, 2400),
+        ("x+", -3.0, "x+ - 5.000", -3.0, 2400),
+        ("x-", 7.0, "x- + 5.000", 7.0, 1067),
+    ] {
+        for (x, flip) in [(2.0, false), (-2.0, true)] {
+            let start = PosDef::from([x, y, 0.0]);
+            let corrected = Shot::calculate_corrected_function(text, &start, flip);
+            assert_eq!(corrected, expected);
+            fm.set_function(id, text, Some(&corrected));
+            assert_eq!(fm.get_function_text(id).as_deref(), Some(text));
+            let stored = fm.data.lock().unwrap().get_corrected_function_text(id);
+            assert_eq!(stored.as_deref(), Some(expected));
+            let parsed = fm.get_function(id).unwrap();
+            assert_eq!(parsed.evaluate(2.0, 0.0, 0.0), value);
+            let points = Shot::calculate_function(&parsed, flip, NormalFunction, x, y, 0.01);
+            assert_eq!(points.len(), count, "{corrected} flip={flip}");
+            assert_eq!((points[0].x, points[0].y), (x, y));
+        }
+    }
+}
+
 #[test]
 fn table_copies_and_fade_match_the_two_client_libraries() {
     use gw2_rebuild::math_function::MathFunction;

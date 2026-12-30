@@ -3,7 +3,8 @@
 #![cfg(all(target_os = "windows", target_arch = "x86_64"))]
 
 use gw2_rebuild::graphwar_shot_calculator::GraphwarShotCalculator;
-use gw2_rebuild::{math_function::MathFunction, _scaffold::token::Function, Token};
+use super::{fixture_token, tag_of};
+use gw2_rebuild::{math_function::MathFunction, Token};
 use std::fs;
 use std::mem;
 use std::ptr;
@@ -48,7 +49,7 @@ impl Header {
         assert_eq!(self.len, tokens.len());
         for (i, token) in tokens.iter().enumerate() {
             let p = self.data.cast::<u64>().add(2 * i);
-            assert_eq!(p.read(), token.tag() as u64);
+            assert_eq!(p.read(), tag_of(token) as u64);
             if let Token::CONST(value) = token {
                 assert_eq!(p.add(1).read(), value.to_bits(), "constant {i}");
             }
@@ -73,8 +74,8 @@ fn decode(encoded: &str) -> MathFunction {
     if encoded != "-" && !encoded.is_empty() {
         for t in encoded.split([',', ';']) {
             let (id, raw) = t.split_once(':').unwrap();
-            let tag = Function::ALL[id.parse::<usize>().unwrap()];
-            result.push(Token::from_parts(tag, bits(raw)));
+            let tag = id.parse::<usize>().unwrap();
+            result.push(fixture_token(tag, bits(raw)));
         }
     }
     MathFunction::from_tokens(result)
@@ -173,8 +174,8 @@ unsafe fn wrappers(base: *const u8) {
 
         let mut shifted = Header::empty();
         let mut candidate = function.clone();
-        if !candidate.is_empty() {
-            let n = candidate.len();
+        if !candidate.tokens().is_empty() {
+            let n = candidate.tokens().len();
             let data = alloc(n * 16, 8);
             assert!(!data.is_null());
             ptr::copy_nonoverlapping(input.data, data, n * 16);
@@ -416,10 +417,10 @@ fn original_windows_function_entries() {
     let precedes: unsafe extern "C" fn(*const Token, *const Token) -> u8 =
         unsafe { mem::transmute(base.add(0x4a330)) };
     let mut earlier = 0;
-    for i in Function::ALL {
-        for j in Function::ALL {
-            let a = Token::from_parts(i, -1.25);
-            let b = Token::from_parts(j, 4.0);
+    for i in 0..20 {
+        for j in 0..20 {
+            let a = fixture_token(i, -1.25);
+            let b = fixture_token(j, 4.0);
             let result = unsafe { precedes(&a, &b) };
             assert_eq!(result, u8::from(a.precedes(&b)), "{a:?} vs {b:?}");
             earlier += usize::from(result);

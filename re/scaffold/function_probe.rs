@@ -20,6 +20,13 @@ pub fn active_window_ticks(points_len: usize) -> u64 {
     n / REVEAL_POINTS_PER_TICK as u64
 }
 
+impl crate::math_function::MathFunction {
+    /// Parse a borrowed fixture with the same constructor used by live shots.
+    pub fn from_text(text: &str) -> Self {
+        Self::new(text.to_owned())
+    }
+}
+
 impl FunctionState {
     /// Size of [`FunctionState`] in bytes (`112`).
     pub const SIZE: usize = std::mem::size_of::<FunctionState>();

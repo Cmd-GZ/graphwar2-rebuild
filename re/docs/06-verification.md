@@ -20978,3 +20978,48 @@ for s in residuals positions observables partitions; do
 done
 "$P" -B re/tools/prefire_math.py --binary "$B" --libm231 .reference/steam/sniper-3.0.20261110.268881/x86_64-linux-gnu/libm-2.31.so
 ```
+
+## 848. 末尾减号和第二次解析
+
+〔观测〕[表达式与收发对照](../tools/trailing_operator.py)先在 Linux 2.0.60 直接调用 `MathFunction::new`、求值、打印和去偏移（`0x4ed670 / 0x4eb9d0 / 0x4ec160 / 0x4eb830`）。28 个输入各在去偏移前后比较一次，包含负幂、连乘、括号和缺操作数。`x-`、`x-0`、`(x-` 和 `(x-)` 单独解析的前缀相同，右叶都是零。普通模式下还要对原文拼出修正串，之后再解析一次。
+
+〔逐位〕固定步长 `0.01`，Linux `0x3c5c50 / 0x3c2530` 与 Android `0x3b79a8 / 0x3b5374` 在 37 发上逐项核对修正串、前缀标签、常数位型及全部 50,679 个点的双精度字节。两端共用宿主数学库。以 `(2, -3)` 为例，在 Linux 原版房间刻 100 提交，垂直偏移都是 −5。
+
+| 文字 | 修正文本 | 再代入 2 | 点数 | 爆炸起始刻 |
+|---|---|---:|---:|---:|
+| `x-` | `x- - 5.000` | 7 | 1 | 160 |
+| `x-0` | `x-0 - 5.000` | −3 | 2,400 | 240 |
+| `(x-` | `(x-) - 5.000` | −3 | 2,400 | 240 |
+| `x+` | `x+ - 5.000` | −3 | 2,400 | 240 |
+
+〔观测〕第一行的第二个减号是一元负号。Linux `0x3c2990` 和 Android `0x3b5618` 记录到第一段的 100 次中点求值。横坐标从 `2.005` 收到 `2`，第 45 次已等于 `2`。100 次纵坐标都至少为 7，未进入半步求值。`x-0` 和 `(x-` 各有 4,800 次中点、2,400 次半步求值。〔逐位〕上述三式还从 `(-2, -3)` 反向复核，逐次参数和中点返回值在两个原件中相同。改为向右从 `(2, 7)` 输入 `x-`，结果是 `x- + 5.000`，与 `x` 的 1,067 点一致。
+
+### 848.1 函数表中的空值和空串
+
+〔观测〕原件函数管理器连续 40 次替换同一行。Linux `0x455e30` 缺修正文和提供修正文时，解析调用分别返回 `0x455ede / 0x455f54`，调用槽 `0x9bacf8` 指向 `0x4ed670`。Android `0x488a9c` 的对应返回点为 `0x488b2c / 0x488b78`，解析入口 `0x446c4c`。`None` 和 `Some("")` 都得到空词元表，存储的选项仍然不同。非空修正文传入独立缓冲区，表内保留原文与修正文。玩家端两处直接构造，借字符串的 `from_text` 简写只供研究。〔未知〕两处构造的原始 Rust 语法。
+
+〔逐位〕Linux 原版房间另核完整点列、下行三条事件与爆炸排期。将下行交给原版接收及 gzip 录制路径，37 发中有 14 发的爆炸 `pos_y` 从 `402dfc28f5c29098` 变成 `402dfc28f5c29097`，与独立原件解码一致。将同一组报文交给 Linux 原版和玩家库的接收循环，逐发对照原文、修正文、全点列和累积历史。点列仍与房间相同。只比较了内存传输、受测字段及排期，未测界面输入和自伤。
+
+〔逐位〕普通、录像和另用 rustc 1.96.0、1.99.1 构建的 Linux 玩家库复核了 28 式、37 发和接收循环。两套独立构建分别复核修改前后。复跑时 `A` 放入这四份新库的路径。
+
+```bash
+P=.reference/venv/bin/python
+A=("$PLAYER" "$VIDEO" "$R96" "$R99")
+"$P" -B re/tools/trailing_operator.py --check --player "${A[@]}"
+"$P" -B re/tools/function_manager_oracle.py --check
+"$P" -B re/tools/function_data_oracle.py --check
+cargo test --offline --test function_manager_truth
+```
+
+### 848.2 玩家配置直接核对解析器
+
+〔观测〕`function_token_truth` 从枚举本身构造词元，直接读 `repr(u64)` 的标签。研究配置额外核对 `from_parts` 和 `tag`。`function_manager_truth` 在两种配置均验证队列、历史及订阅持有的弱引用数，研究配置另查订阅表和采样器。Linux 默认、GDExtension、普通玩家和录像玩家各执行 8 项回归。
+
+〔逐位〕另将默认与普通玩家两组测试编成 `x86_64-pc-windows-gnu`，用 Wine 11.23 分别加载原版 Windows x64 DLL。两组各运行上述 8 项并显式运行依赖原件的第 9 项。原件 `0x2ead0` 解析、`0x2f4f0` 求值，在 x87 `037f` 与 `027f` 下分别核对 7,106 条矩阵文本和 16,821 条冻结回放去重文本，每条取 7 组输入，词元与结果位型均吻合。每档另核 224 条轨迹的 13,511 个点。两档均与同进程原件比较，原件在此环境的部分单算符结果与历史归档不同。此项不计作原生 Windows 实测，也不扩大 C-12 的裁决范围。
+
+在已备妥 DLL、其动态依赖和冻结语料副本的 Windows 测试目录，或用上述目标加 `--no-run` 在 Linux 构建、将对应两个测试程序放到含 `fixtures/` 和 `.reference/` 的隔离目录用 Wine 运行。缺原件时单列未执行。默认配置另去掉 `--no-default-features --features player-build` 复跑。
+
+```bash
+cargo test --offline -p gw2-re --no-default-features --features player-build --test function_manager_truth --test function_token_truth
+cargo test --offline -p gw2-re --no-default-features --features player-build --test function_token_truth -- --ignored --exact windows_function::original_windows_function_entries --nocapture
+```

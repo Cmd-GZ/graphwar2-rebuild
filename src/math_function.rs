@@ -156,10 +156,6 @@ impl MathFunction {
         Self { tokens }
     }
 
-    pub fn from_text(text: &str) -> Self {
-        Self::new(text.to_owned())
-    }
-
     pub fn tokens(&self) -> &[Token] {
         &self.tokens
     }

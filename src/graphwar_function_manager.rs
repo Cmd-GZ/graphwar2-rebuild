@@ -191,7 +191,10 @@ impl GraphwarFunctionManager {
             GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.container).unwrap();
         let tick = clock.borrow().current_tick;
         let state = FunctionState {
-            function: MathFunction::from_text(corrected_function.unwrap_or("")),
+            function: match corrected_function {
+                Some(text) => MathFunction::new(text.to_owned()),
+                None => MathFunction::new(String::new()),
+            },
             function_text: Some(function.to_owned()),
             corrected_function_text: corrected_function.map(str::to_owned),
             points: None,
