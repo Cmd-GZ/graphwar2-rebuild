@@ -44,7 +44,7 @@ PLAYER_CLIENT_CTOR = (
 
 
 class PlayerRoom(Machine):
-    def __init__(self, path, seed, *, drain_opening=True):
+    def __init__(self, path, seed, *, drain_opening=True, first_subscription=1):
         super().__init__(path)
         self.seed = seed
         self.delivered = []
@@ -53,6 +53,11 @@ class PlayerRoom(Machine):
         addr = self.alloc(32)
         self.wr(addr, REPLAY_ENDPOINT)
         self.ident = self.pick("::GraphwarIdMaker>::get_unique_id::CURRENT_ID")
+        _require(self.u32(self.ident) == 1, "expected a new process")
+        _require(type(first_subscription) is int and 1 <= first_subscription <= 0xffffffff - 69,
+                 "first subscription")
+        if first_subscription != 1:
+            self.wr(self.ident, struct.pack("<I", first_subscription))
         self.invoke(
             self.pick(PLAYER_CLIENT_CTOR),
             self.client,
@@ -66,7 +71,7 @@ class PlayerRoom(Machine):
         self.modules = self.client + 64
         _require(self.rq(self.handler) == self.queue and self.rq(self.queue) == 24, "queue references")
         _require(self.rq(self.rq(self.modules) + 48) == 22, "client module count")
-        _require(self.u32(self.ident) == 70, "client subscription count")
+        _require(self.u32(self.ident) == first_subscription + 69, "client subscription count")
         self.qadd = self.pick("::GraphwarEventQueue>::add_event")
         self.pump = self.pick("::GraphwarEventHandler>::process_events")
         self.remote = self.pick("::GraphwarRemoteEventHandler>::handle_server_remote_event")
