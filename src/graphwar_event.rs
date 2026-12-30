@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 pub use crate::graphwar_color_manager::GraphwarColor;
 use crate::graphwar_effect_manager::EffectType;
 use crate::graphwar_game_info::GameInfo;
-pub use crate::graphwar_game_info::{GameInfo as GameInfoPayload, GAME_INFO_FIELD_COUNT};
 use crate::graphwar_game_state_manager::GraphwarGameState;
 use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
 use crate::graphwar_team_manager::GraphwarTeam;

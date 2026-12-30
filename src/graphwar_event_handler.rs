@@ -225,7 +225,7 @@ subscription_names! {
         });
     "game_info_event" => GameInfo,
         GraphwarEvent::GameInfo(ge::GameInfoEvent {
-            game_info: ge::GameInfoPayload {
+            game_info: crate::graphwar_game_info::GameInfo {
                 room_name: String::new(),
                 game_state: GameState::Disconnected,
                 current_player_count: 0,

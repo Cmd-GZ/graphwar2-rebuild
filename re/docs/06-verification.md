@@ -20800,3 +20800,59 @@ cargo test --offline --test server_connection_truth server_object_graph_and_subs
 ```
 
 使用未剥离的 Linux 优化库。重跑两版编译器对照时，各自取 `b1aa6b29` 独立归档，用 `RUSTFLAGS=-Csymbol-mangling-version=v0 cargo rustc --locked --offline --release -p gw2-rebuild --lib --no-default-features --features player-build` 构建。保存旧库，再替换本节的 `src/graphwar_event_handler.rs` 与 `src/graphwar_server_connection_handler.rs` 重建。将旧库传给 `subscription_prototypes.py --check --previous`，新库传给 `--player`。
+
+## 842. 房间摘要在三处入口的初值
+
+〔逐位〕[五份 2.0.60 原件的构造与序列化](../tools/game_info_initial.py)使用各自的 `GraphwarGameServer::new`，在启动线程或绑定端口前把共享摘要交给各自的 JSON 序列化器。请求端口和 `check_single_connection` 取 `(Some(4242), true)`、`(Some(0), false)`、`(None, false)`、`(Some(65535), true)`。20 次结果都与[房主构造记录](../fixtures/server_lifetime_truth.jsonl)的 `initial.info` 九字段按序逐字节相同。请求值和单连接检查开关另存，缓存端口为空，更新标志为假。
+
+| 入口 | 房名、状态、人数 | 地址 | 坐标轴、函数、回合、时限、锁 |
+|---|---|---|---|
+| 房主构造 | 空、Disconnected、0 | `[::]:0` | EveryUnit、NormalFunction、SequentialTurns、Timer1m、否 |
+| §841 订阅临时值 | 空、Disconnected、0 | `127.0.0.1:8080` | EveryUnit、NormalFunction、SequentialTurns、Timer1m、否 |
+| LAN 构造 | 无摘要 | — | — |
+| LAN 手工设置一例 | room、Setup、2 | `[::1]:35245` | OnlyMain、NormalFunction、SimultaneousTurns、Timer2m、是 |
+
+〔观测〕房主对象偏移 72、80 各有一条共享指针，两个分配的强弱计数初值都为 1。表内摘要偏移从第一个分配的首地址算起。LAN 构造用参数 5337，预填 `cc` 的 72 字节摘要槽只收到一次 8 字节写入。Linux、Android、Windows 写 `8000000000000000`，两份 macOS 写 `ffffffffffffffff`。初值为空的判据还包括调用 `set_room_info` 后读到指定九字段。只在此对照里手工传入 35245，未发广播。
+
+| 原件 | 房主构造 | 摘要偏移 | 序列化 | LAN 构造 | 空标记写入 | 设置 |
+|---|---|---:|---|---|---|---|
+| Linux | `0x44f560` | 24 | `0x5060d0` | `0x457480` | `0x45757a` | `0x4572c0` |
+| Android | `0x482cc4` | 24 | `0x46b210` | `0x3de064` | `0x3de130` | `0x3ddeb4` |
+| Windows RVA | `0x16fe90` | 24 | `0x1aaea0` | `0x190cb0` | `0x190da1` | `0x190ae0` |
+| macOS x86_64 | `0x32160` | 32 | `0xca800` | `0x50d70` | `0x50ea9` | `0x50bc0` |
+| macOS arm64 | `0x14a460` | 32 | `0x80924` | `0xf3954` | `0xf3a28` | `0xf37a4` |
+
+〔推断〕三个入口各自提供数据，玩家端在房主构造处列全字段，直接使用 `GameInfo` 类型。旧版的 `..GameInfo::default()` 已覆盖与房主不同的四项。测试用 `Connecting / 0.0.0.0:0 / NoAxis / Timer30s` 占位和字段清单归入[研究侧](../scaffold/events.rs)，移除 `GameInfoPayload` 别名。〔未知〕仅凭这些取值不能确定原作者是否另写了完全内联的构造函数或实现过 `Default`。
+
+〔逐位〕以上构造和 LAN 设置在变更前后各六份玩家库也通过。每版含两套工具链的 Linux 和 Android 各一份，另含 Linux 常规和录像构建。四组隔离编译各还原一次旧源码、重放一次修改，各自与第一次对应的整份 ELF 字节一致。此处只验证同一套输入能复现产物，跨版本仅比较所列字段和输出。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/game_info_initial.py --check --player "$PLAYER" --player "$VIDEO" --android "$ARM"
+"$P" -B re/tools/server_lifetime_oracle.py --check
+"$P" -B re/tools/lan_lifetime_oracle.py --check
+cargo test --offline --locked --test server_lifetime_truth room_summaries_before_start -- --exact
+```
+
+隔离编译同 §841，取 `14df8773` 的源码，依次替换本节 `src/` 下的 `graphwar_event.rs`、`graphwar_event_handler.rs`、`graphwar_game_info.rs`、`graphwar_game_server.rs` 后一起重编。Rust 1.96.0 配 r27-beta2，1.99.1 配 r27c。Android 另加 `--target aarch64-linux-android`，链接器及 C 编译器用对应 NDK 的 `aarch64-linux-android29-clang`。优化库须留符号。`--player` 和 `--android` 可重复指定。
+
+## 843. 订阅分支的载荷有几种可见值
+
+〔观测〕续 §841。[事件布局对照](../tools/event_platforms.py)先在 Linux 原件重跑名字登记与析构，取 72 个登记编号减去 18 个能在析构时取得内容的编号。对其余 54 个，分别用五份 2.0.60 原件测量线上可区分的值。这里的输入由探针提供，没有从这些分支的栈上取到初值。
+
+〔观测〕9 项没有序列化字段，依次为 `1 TickRequest`、`18 AxisModeChangeRequest`、`19 FunctionModeChangeRequest`、`20 TurnModeChangeRequest`、`21 TimeModeChangeRequest`、`31 GameStartRequest`、`38 FunctionsCalculated`、`39 ClearObstacles`、`73 ClearBansRequest`。`63 GameHeartbeat` 的载荷也没有字段，但没有订阅名，单独作对照。
+
+〔逐位〕这 10 项编码成 `{"事件名":{}}` 形式。每项分别传入空序列或只有未知键的对象，都还原成相同字节。裸变体名、载荷 `null` 和 `[null]` 均被拒绝。仅在编码期间记录事件 72 字节内的读取，只有这 10 项只读前 8 字节。尾部 64 字节分别填 `a5` 和 `5a` 后编码结果不变。macOS 双架构另逐项命中了带对应载荷名的 `deserialize_struct` 和 `serialize_newtype_variant`，每份原件共 20 个不同的入口。
+
+〔逐位〕余下 45 项各从[事件布局样本](../fixtures/event_layout_truth.jsonl)取原值和一个字段已变的合法值，两者均能逐字节往返。例如 `Tick.current_tick` 的 `3568538225` 和 `0` 均保留。
+
+〔推断〕在已观察的序列化模型内，前 9 项各只有一种数据值。〔未知〕不能排除跳过序列化的字段或零大小成员。45 项的订阅初值、是否真的构造了所有临时对象、原作者是否使用 `Default`，均不能由判别值和编码样本唯一还原。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/event_platforms.py --check --subscription-fields --history
+"$P" -B re/tools/enum_codec_oracle.py --check
+"$P" -B re/tools/event_layout_oracle.py --check
+```
+
+`--history` 另跑 macOS 2.0.53、54、57 双架构的事件布局与枚举对照。订阅分组和上述读区检测仅针对 2.0.60。

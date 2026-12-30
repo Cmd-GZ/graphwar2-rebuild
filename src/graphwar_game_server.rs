@@ -66,13 +66,19 @@ pub struct GraphwarGameServer {
 
 impl GraphwarGameServer {
     pub fn new(requested_port: Option<u16>, check_single_connection: bool) -> Self {
-        use crate::graphwar_mode_manager::{AxisMode, TimeMode};
+        use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+        use crate::graphwar_turn_manager::TurnMode;
+
         let info = GameInfo {
+            room_name: String::new(),
             game_state: GameState::Disconnected,
+            current_player_count: 0,
             address: (std::net::Ipv6Addr::UNSPECIFIED, 0).into(),
             axis_mode: AxisMode::EveryUnit,
+            function_mode: FunctionMode::NormalFunction,
+            turn_mode: TurnMode::SequentialTurns,
             time_mode: TimeMode::Timer1m,
-            ..GameInfo::default()
+            locked: false,
         };
         Self {
             to_server: None,

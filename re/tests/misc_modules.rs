@@ -698,7 +698,7 @@ mod config_campaign_tests {
         get_level_as_int, CampaignProgress, CAMPAIGN_LEVEL_COUNT,
     };
     use gw2_rebuild::graphwar_event::{Event, GameInfoEvent, GraphwarEvent};
-    use gw2_rebuild::graphwar_game_info::{GameInfo, GAME_INFO_FIELDS, GAME_INFO_FIELD_COUNT};
+    use gw2_rebuild::_scaffold::events::{GameInfo, GAME_INFO_FIELDS, GAME_INFO_FIELD_COUNT};
 
     // PlayerConfig 状态/保存验收已迁到 tests/player_config_truth.rs，
     // 真值由原版机器码产生；不再断言旧的解锁集合与自建文本协议。

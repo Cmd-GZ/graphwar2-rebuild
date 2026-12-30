@@ -719,7 +719,7 @@ mod tests {
     /// 这条测试把「字段集 + 键序 + serde 两方向」钉死：谁加/删/改名一个字段，这里立刻编不过或测红。
     #[test]
     fn game_info_has_one_definition_with_pinned_fields_and_key_order() {
-        use crate::graphwar_game_info::GAME_INFO_FIELDS;
+        use crate::_scaffold::events::GAME_INFO_FIELDS;
 
         let info = GameInfo {
             room_name: "Graphwar Game".into(),

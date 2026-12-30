@@ -13,7 +13,7 @@
         // 0x469334..0x469350 逐字拷 0x48 字节
         assert_eq!(EVENT_BYTES, 72);
         assert_eq!(core::mem::size_of::<GraphwarEvent>(), EVENT_BYTES);
-        assert_eq!(core::mem::size_of::<GameInfoPayload>(), EVENT_BYTES);
+        assert_eq!(core::mem::size_of::<GameInfo>(), EVENT_BYTES);
         assert_eq!(
             core::mem::size_of::<Option<GraphwarEvent>>(),
             EVENT_BYTES
@@ -25,7 +25,7 @@
 
     #[test]
     fn game_info_uses_the_entire_event() {
-        let info = GameInfoPayload::default();
+        let info = GameInfo::default();
         let event = GraphwarEvent::GameInfo(GameInfoEvent { game_info: info });
         let GraphwarEvent::GameInfo(ref payload) = event else {
             unreachable!()

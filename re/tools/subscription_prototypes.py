@@ -294,6 +294,17 @@ def other_references(names, payloads):
         verify_fields(mac, drops, mac.vm.args[0], names, payloads)
 
 
+def reference():
+    rows = event_tags.Decoder(event_tags.Image(REF_DIR / "game/libgraphwarrust.so")).decode()
+    names = sorted((r["disc"], r["name"]) for r in rows)
+    check([tag for tag, _ in names] == [t for t in range(74) if t not in (63, 65)])
+    check(len({name for _, name in names}) == 72)
+    sites = {r["disc"]: r["disc_at"] for r in rows}
+    original = registrations(None, False, names, sites)
+    check(original[62] == GAME_INFO, original[62])
+    return names, sites, original
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
@@ -305,13 +316,7 @@ def main():
     args = parser.parse_args()
     if not __debug__:
         parser.error("Machine-code oracles need assertions; run without -O")
-    rows = event_tags.Decoder(event_tags.Image(REF_DIR / "game/libgraphwarrust.so")).decode()
-    names = sorted((r["disc"], r["name"]) for r in rows)
-    check([tag for tag, _ in names] == [t for t in range(74) if t not in (63, 65)])
-    check(len({name for _, name in names}) == 72)
-    sites = {r["disc"]: r["disc_at"] for r in rows}
-    original = registrations(None, False, names, sites)
-    check(original[62] == GAME_INFO, original[62])
+    names, sites, original = reference()
     Forwarding(None).verify(False)
     if args.platforms:
         other_references(names, original)

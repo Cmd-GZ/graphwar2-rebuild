@@ -87,6 +87,51 @@ fn enter_room(client: &mut GraphwarGameClient) {
 }
 
 #[test]
+fn room_summaries_before_start() {
+    use gw2_rebuild::graphwar_game_state_manager::GraphwarGameState;
+    use gw2_rebuild::graphwar_lan_broadcaster_v6::GraphwarLanBroadcasterV6;
+    use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+
+    let mut initial = rows("constructor").next().unwrap()["initial"].take();
+    for (port, single) in [
+        (Some(4242), true),
+        (Some(0), false),
+        (None, false),
+        (Some(u16::MAX), true),
+    ] {
+        let server = Server::new(port, single);
+        initial["requested"] = json!(port);
+        initial["flag"] = json!(single);
+        compare(&server, &initial);
+    }
+
+    let mut lan = GraphwarLanBroadcasterV6::new(5337);
+    assert!(lan.room_info().is_none());
+    lan.set_room_info(
+        "room".into(),
+        GraphwarGameState::Setup,
+        2,
+        35245,
+        AxisMode::OnlyMain,
+        FunctionMode::NormalFunction,
+        TurnMode::SimultaneousTurns,
+        TimeMode::Timer2m,
+        true,
+    );
+    assert!(!lan.is_live());
+    assert_eq!(
+        json!(lan.room_info().unwrap()),
+        json!({
+            "room_name": "room", "game_state": "Setup", "current_player_count": 2,
+            "address": "[::1]:35245", "axis_mode": "OnlyMain",
+            "function_mode": "NormalFunction", "turn_mode": "SimultaneousTurns",
+            "time_mode": "Timer2m", "locked": true
+        })
+    );
+}
+
+#[test]
 fn backend_guards_and_unstarted_server() {
     let row = rows("constructor").next().unwrap();
     let mut backend = GraphwarBackend::default();

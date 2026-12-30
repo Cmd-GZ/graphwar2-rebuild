@@ -58,7 +58,40 @@
 use crate::graphwar_event_handler::GraphwarEventHandler;
 pub use crate::graphwar_event::Event;
 pub use crate::graphwar_event_handler::DISPATCH_NAME_TAGS;
-pub use crate::graphwar_game_info::{GameInfo, GAME_INFO_FIELD_COUNT};
+pub use crate::graphwar_game_info::GameInfo;
+
+/// Empty test payload, independent of the host and subscription constructors.
+impl Default for GameInfo {
+    fn default() -> Self {
+        Self {
+            room_name: String::new(),
+            game_state: crate::graphwar_game_state_manager::GraphwarGameState::Connecting,
+            current_player_count: 0,
+            address: std::net::SocketAddr::from(([0, 0, 0, 0], 0)),
+            axis_mode: crate::graphwar_mode_manager::AxisMode::NoAxis,
+            function_mode: crate::graphwar_mode_manager::FunctionMode::NormalFunction,
+            turn_mode: crate::graphwar_turn_manager::TurnMode::SequentialTurns,
+            time_mode: crate::graphwar_mode_manager::TimeMode::Timer30s,
+            locked: false,
+        }
+    }
+}
+
+/// Number of serialized fields in [`GameInfo`].
+pub const GAME_INFO_FIELD_COUNT: usize = 9;
+
+/// Serialized JSON field names of [`GameInfo`] in declaration order.
+pub const GAME_INFO_FIELDS: [&str; GAME_INFO_FIELD_COUNT] = [
+    "room_name",
+    "game_state",
+    "current_player_count",
+    "address",
+    "axis_mode",
+    "function_mode",
+    "turn_mode",
+    "time_mode",
+    "locked",
+];
 
 /// Number of event variants addressable by subscription name (`GameHeartbeat` and `VersionInfo` are unnamed).
 pub const NAMED_VARIANT_COUNT: usize = 72;
