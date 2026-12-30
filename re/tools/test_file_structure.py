@@ -212,6 +212,36 @@ class FileScopeTest(unittest.TestCase):
             self.assertEqual(sum(s["eadj_tot"] for s in stats), expected)
             self.assertEqual(sum(s["einv_tot"] for s in stats), expected)
 
+    def test_boundary_main_file_uses_project_lines_not_hit_counts(self):
+        from method_boundaries import project_lines
+
+        a, b = "src/a.rs", "src/b.rs"
+        hits = [(b, 2, 1), (b, 2, 2), (a, 8, 1), ("dep/src/a.rs", 7, 1)]
+        self.assertEqual(project_lines(hits, a), ({8}, 2, True))
+        with self.assertRaisesRegex(ValueError, "Expected main file"):
+            project_lines(hits, b)
+        hits.append((b, 4, 1))
+        self.assertEqual(project_lines(hits, b), ({2, 4}, 2, False))
+        with self.assertRaisesRegex(ValueError, "Expected main file"):
+            project_lines(hits, a)
+        with self.assertRaisesRegex(ValueError, "No project lines"):
+            project_lines([("dep/src/a.rs", 3, 1)], a)
+
+    def test_unresolved_rip_transfers_are_not_direct_call_evidence(self):
+        from collections import Counter
+        from method_boundaries import (X86_OP_MEM, X86_REG_RIP, check_slots, transfers)
+
+        arg = SimpleNamespace(type=X86_OP_MEM, mem=SimpleNamespace(base=X86_REG_RIP, disp=10))
+        for name in ("call", "jmp"):
+            ins = SimpleNamespace(mnemonic=name, operands=[arg], address=32, size=6)
+            slots = Counter()
+            self.assertEqual(list(transfers(False, [ins], {}, slots=slots)), [])
+            self.assertEqual(slots, {48: 1})
+            self.assertEqual(list(transfers(False, [ins], {48: 64})), [(32, name, 64, 48)])
+            for platform in ("windows", "mac_x86_64"):
+                with self.assertRaisesRegex(ValueError, platform):
+                    check_slots({"windows": Counter(), platform: slots}, {}, {})
+
     def test_full_projection_and_pinned_reader(self):
         from method_boundaries import full_order_rows
         full = self.sample(control(19, 20))

@@ -388,7 +388,9 @@ def sweep_references(E, locs):
     md = Cs(CS_ARCH_X86, CS_MODE_64)
     md.detail = True
     refs = {}
+    decoded_end = text["addr"]
     for ins in md.disasm(blob, text["addr"]):
+        decoded_end = ins.address + ins.size
         for op in ins.operands:
             if op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP:
                 tgt = (ins.address + ins.size + op.mem.disp) & 0xFFFFFFFFFFFFFFFF
@@ -398,6 +400,8 @@ def sweep_references(E, locs):
                 continue
             if tgt in locs:
                 refs.setdefault(tgt, []).append(ins.address)
+    if decoded_end != text["addr"] + text["size"]:
+        raise SystemExit(f"coverage_matrix: linear sweep stopped at {decoded_end:#x} before end of .text")
     return refs
 
 

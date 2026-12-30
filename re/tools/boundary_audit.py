@@ -17,9 +17,9 @@
    四个入口；`0x4ebbce` 那条 `lea`（→ `math_function.rs:184:24`）按 Ghidra 边界归 **`0x4ebb68`**，
    不归 `0x4eb9d0`。⇒ `addr_probe.py locs 0x4eb9d0`（FDE 口径）会报 `math_function.rs`，
    而本脚本（Ghidra 口径）里 `0x4eb9d0` **不在** 527 里 —— 两个都对，别当成矛盾。
-2. **反汇编按函数起点逐个重新同步**（range = `[funcstart_i, funcstart_{i+1})`），不是从
-   `.text` 头一路线扫。两者在本二进制上给出**完全相同**的 527 个函数与 86 个跨模块函数
-   （自校验里断言），但按函数重同步不会因为前面的数据块而失步，判据更稳。
+2. **按函数起点分别解码**。Ghidra 分段（`[funcstart_i, funcstart_{i+1})`）可能切开指令。
+   报告没解完的区间数和剩余字节，再与 `coverage_matrix` 连续扫描 `.text` 的结果逐槽、逐指令
+   对照。相同引用按同一组 Ghidra 起点归属。两种扫描一致不能证明起点本身都是源码函数边界。
 
 ## 名字从哪来
 
@@ -36,10 +36,9 @@
 ## 名字与 Location 的交叉核对
 
 名字里的模块路径（`graphwar_xxx::Type::method`）来自**符号表**，`loc_main_file` 来自
-**`panic::Location`** —— 两个独立来源。8 个函数两边不一致（内联/外联边界），
-在 `basis` 里标 `名字模块≠主文件(名字=…)`；这是**线索**不是判据（已知一例 `0x4500c0`：
-符号说 `graphwar_server_connection_handler::new`，Location 说 `graphwar_game_server.rs`，
-`re/docs/06-verification.md` (6-65) 已按 Location 结案）。
+**`panic::Location`**。两者不符时在 `basis` 里标 `名字模块≠主文件`，只能作跨文件线索。
+当前 `0x4500c0` 的外层身份是 `graphwar_game_server::game_server_thread`，旧有的
+`graphwar_server_connection_handler::new` 留在同址别名列，见 §137。
 
 ## 用法
 
@@ -102,70 +101,77 @@ def read_tsv(path):
     return rows
 
 
-def load_names():
-    """返回 ({addr: (name, name_src)}, {addr: [被降级的别名…]})。
+def name_rows(filename, required):
+    """Read the current name tables only. An older schema cannot identify outer rows."""
+    path = os.path.join(ROOT, "fixtures", filename)
+    require(os.path.isfile(path), f"boundary_audit: missing {filename}")
+    rows = read_tsv(path)
+    require(len(rows) > 1, f"boundary_audit: empty {filename}")
+    header = rows[0]
+    require(len(set(header)) == len(header) and set(required) <= set(header),
+            f"boundary_audit: missing or duplicated columns in {filename}")
+    for number, row in enumerate(rows[1:], 1):
+        require(len(row) == len(header), f"boundary_audit: wrong width in {filename} row {number}")
+        yield dict(zip(header, row))
 
-    优先级：name_to_addr_v2（三向真名）> hybrid_names（候选）。
 
-    **同址多名**（`re/docs/06-verification.md` (6-137)）：v2 夹具里 `role=outer` 才是该地址的源码级身份，
-    `role=inline-alias` 是**被内联掉**的同址别名 —— 旧实现（本函数 2026-11-27 之前）是
-    「文件序最后一行赢」，没有任何判据，实测挑错 7 处（`0x4500c0` 挑到 `...::new`，
-    真值是 `game_server_thread`；`0x499740` 挑到 `setup_level_13`，真值是 `setup_level` …）。
-    现在：**只认 outer**；同名地址出现 >1 条 outer 就 `SystemExit`（宁缺勿错，别静默挑一个）。
+def name_address(value):
+    require(re.fullmatch(r"0x[0-9a-fA-F]+", value), f"boundary_audit: invalid address {value!r}")
+    return int(value, 16)
+
+
+def hybrid_tier(row):
+    """The mode and confidence are a pair in hybrid_names, including for absent names."""
+    mode, conf = row["mode"], row["confidence"]
+    if mode == "none":
+        require(not conf and not row["name"], "boundary_audit: unexpected name or confidence in none row")
+        return None
+    require(row["name"], "boundary_audit: missing hybrid name")
+    if mode == "order" and conf == "order_tier=A":
+        return "顺序A"
+    if mode == "fp":
+        match = re.fullmatch(r"fp:(高置信同源|推断同源|歧义|未知):score=-?[0-9]+\.[0-9]{4}:margin=-?[0-9]+\.[0-9]{4}", conf)
+        if match:
+            return match[1].removesuffix("同源")
+    raise SystemExit(f"boundary_audit: unknown hybrid classification {mode!r} {conf!r}")
+
+
+def load_names(funcstarts):
+    """Only a resolved outer row identifies a function. Inline aliases are annotations.
+
+    See §137 for the shared game_server_thread and setup_level addresses.
+    A hybrid candidate never displaces the outer name.
     """
     names = {}
     aliases = {}
-    v2 = os.path.join(ROOT, "fixtures", "name_to_addr_v2.tsv")
-    if os.path.exists(v2):
-        rows = read_tsv(v2)
-        hdr = rows[0]
-        imod, ityp, imet, iadr = hdr.index("module"), hdr.index("type"), hdr.index("method"), hdr.index("x86_addr")
-        ijoin = hdr.index("join_kind")
-        irole = hdr.index("role") if "role" in hdr else None
-        ialias = hdr.index("inline_alias") if "inline_alias" in hdr else None
-        for r in rows[1:]:
-            try:
-                a = int(r[iadr], 16)
-            except ValueError:      # 「歧义」行没有地址
-                continue
-            if irole is not None and r[irole] != "outer":
-                continue            # inline-alias：不是身份，只进 alias 注记
-            mod = r[imod] + ".rs" if r[imod] and not r[imod].endswith(".rs") else r[imod]
-            name = "::".join(x for x in (mod, r[ityp], r[imet]) if x)
-            join = r[ijoin]
-            src = "v2唯一锚" if join == "唯一锚" else "v2跨版本"
-            if a in names:
-                raise SystemExit(
-                    "boundary_audit: name_to_addr_v2.tsv 里 0x%x 有 >1 条 role=outer"
-                    "（%s vs %s）—— 同址多名裁决失效，先修 tools/three_way_match.py" % (a, names[a][0], name))
-            names[a] = (name, src)
-            if ialias is not None and r[ialias]:
-                aliases[a] = r[ialias].split("; ")
+    sources = {"唯一锚": "v2唯一锚", "跨版本锚": "v2跨版本"}
+    required = ("module", "type", "method", "x86_addr", "join_kind", "role", "inline_alias")
+    for row in name_rows("name_to_addr_v2.tsv", required):
+        join = row["join_kind"]
+        if join in ("歧义", "未知"):
+            require(row["role"] == "—" and not row["x86_addr"] and not row["inline_alias"],
+                    "boundary_audit: unresolved v2 row carries an identity")
+            continue
+        require(join in sources and row["role"] == "outer" and row["module"] and row["method"],
+                f"boundary_audit: invalid v2 identity {join!r} / {row['role']!r}")
+        addr = name_address(row["x86_addr"])
+        require(addr not in names, f"boundary_audit: multiple outer rows for {addr:#x}")
+        module = row["module"].removesuffix(".rs") + ".rs"
+        name = "::".join(x for x in (module, row["type"], row["method"]) if x)
+        names[addr] = (name, sources[join])
+        if row["inline_alias"]:
+            aliases[addr] = row["inline_alias"].split("; ")
 
-    hyb = os.path.join(ROOT, "fixtures", "hybrid_names.tsv")
-    if os.path.exists(hyb):
-        rows = read_tsv(hyb)
-        hdr = rows[0]
-        iadr, iname, iconf = hdr.index("x86_addr"), hdr.index("name"), hdr.index("confidence")
-        for r in rows[1:]:
-            try:
-                a = int(r[iadr], 16)
-            except ValueError:
-                continue
-            if a in names or not r[iname]:
-                continue
-            conf = r[iconf]
-            if conf.startswith("order_tier"):
-                tier = "顺序" + conf.split("=", 1)[-1]
-            elif "高置信" in conf:
-                tier = "高置信"
-            elif "推断" in conf:
-                tier = "推断"
-            elif "歧义" in conf:
-                tier = "歧义"
-            else:
-                tier = "未知"
-            names[a] = (r[iname], "hyb:" + tier)
+    seen = set()
+    for row in name_rows("hybrid_names.tsv", ("x86_addr", "mode", "name", "confidence")):
+        addr = name_address(row["x86_addr"])
+        require(addr not in seen, f"boundary_audit: duplicate hybrid address {addr:#x}")
+        seen.add(addr)
+        tier = hybrid_tier(row)
+        if tier is not None and addr not in names:
+            names[addr] = (row["name"], "hyb:" + tier)
+    require(seen == set(funcstarts), "boundary_audit: hybrid addresses differ from the function starts")
+    require(names.keys() <= seen, "boundary_audit: v2 address outside the function starts")
     return names, aliases
 
 
@@ -183,13 +189,19 @@ def scan_votes(E, locs, funcstarts):
     end = base + size
     starts = [a for a in funcstarts if base <= a < end]
 
+    require(starts and starts[0] == base and all(a < b for a, b in zip(starts, starts[1:])),
+            "boundary_audit: .text starts must be unique and strictly increasing")
     md = Cs(CS_ARCH_X86, CS_MODE_64)
     md.detail = True
     votes = {}
+    refs = {}
+    gaps = skipped = 0
     for i, st in enumerate(starts):
         hi = starts[i + 1] if i + 1 < len(starts) else end
         off = st - base
+        decoded_end = st
         for ins in md.disasm(blob[off:off + (hi - st)], st):
+            decoded_end = ins.address + ins.size
             for op in ins.operands:
                 if op.type == X86_OP_MEM and op.mem.base == X86_REG_RIP:
                     tgt = (ins.address + ins.size + op.mem.disp) & 0xFFFFFFFFFFFFFFFF
@@ -200,9 +212,22 @@ def scan_votes(E, locs, funcstarts):
                 hit = locs.get(tgt)
                 if hit is None:
                     continue
+                refs.setdefault(tgt, []).append(ins.address)
                 module, line, _col = hit
                 votes.setdefault(st, {}).setdefault((module, line), 0)
                 votes[st][(module, line)] += 1
+        if decoded_end != hi:
+            gaps += 1
+            skipped += hi - decoded_end
+
+    # A Ghidra boundary can split an instruction. Compare sites, not just vote totals.
+    linear = CM.sweep_references(E, locs)
+    if refs != linear:
+        slot = next(p for p in sorted(refs.keys() | linear.keys()) if refs.get(p) != linear.get(p))
+        raise SystemExit(f"boundary_audit: different references to {slot:#x}, "
+                         f"segmented={refs.get(slot, [])}, linear={linear.get(slot, [])}")
+    print(f"Location references: {sum(map(len, refs.values()))} match, "
+          f"segmented scan left {gaps} partial ranges / {skipped} bytes")
     return votes
 
 
@@ -234,6 +259,9 @@ def build_rows(votes, names, aliases=None):
 
         rec = CM.M.get(main)
         ours = list(rec["ours"]) if rec else []
+        require(len(set(ours)) == len(ours), f"boundary_audit: duplicate module path for {main}")
+        require(all(os.path.isfile(os.path.join(REPO_ROOT, p)) for p in ours),
+                f"boundary_audit: missing module path for {main}")
         ours_file = "+".join(ours) if ours else "—"
         same_named = ("src/" + main) in ours
 
@@ -325,7 +353,7 @@ def build():
     locs = CM.resolve_locations(E, CM.find_literals(E))
     funcstarts = CM.load_funcstarts(CM.FUNCSTARTS)
     votes = scan_votes(E, locs, funcstarts)
-    names, aliases = load_names()
+    names, aliases = load_names(funcstarts)
     rows = build_rows(votes, names, aliases)
 
     # ---- 自校验 1：总数与跨模块数与 coverage_matrix 一致（同口径的硬证据） ----

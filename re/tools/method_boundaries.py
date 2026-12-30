@@ -3,7 +3,8 @@
 
 Linux bodies use .eh_frame and Location references. Sibling boundaries use
 Android symbol sizes, Windows .pdata and macOS LC_FUNCTION_STARTS. Only immediate
-transfers and x86-64 RIP-relative slots are counted. A dash is inconclusive
+transfers are listed. Check Linux RIP-relative slots and require that the
+Windows and Intel Mac samples still have none. A dash is inconclusive
 for inlining or indirect calls and no row determines declaration order.
 """
 import csv
@@ -21,7 +22,7 @@ from capstone.arm64 import ARM64_OP_IMM
 from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 
 from addr_probe import Ctx
-from file_structure import order_min_slots
+from file_structure import GAME_SRC, order_min_slots
 from linux_oracle import REPO_ROOT, ROOT, SHA256, fixture_mode
 from loc_xrefs import LocXrefs
 from macos_grid_check import references
@@ -67,11 +68,30 @@ def full_order_rows(lines):
     return records
 
 
+def project_lines(locations, path):
+    """Re-select the main source file from distinct lines, even for cross-file inlining."""
+    modules = defaultdict(set)
+    for file, line, _ in locations:
+        if GAME_SRC.fullmatch(file):
+            modules[file].add(line)
+    if not modules:
+        raise ValueError(f'No project lines for {path}')
+    ordered = sorted(modules, key=lambda module: (-len(modules[module]), module))
+    if ordered[0] != path:
+        raise ValueError(f'Expected main file {path}, got {ordered[0]}')
+    lines = frozenset(modules[path])
+    tied = len(ordered) > 1 and len(lines) == len(modules[ordered[1]])
+    return lines, len(ordered), tied
+
+
 def pairs(ix):
     """Reproduce the S/W sequence and verify each source-line range at the instruction level."""
     assert any(f == 'src/math_function.rs' for f, _, _ in ix.locs_of_func(0x4ed670))
     records = full_order_rows((FIX / 'file_structure.tsv').read_text(encoding='utf-8').splitlines())
     stats = Counter()
+    files = Counter()
+    selected = set()
+    ties = set()
     out = []
     for path, group in groupby(records, key=lambda r: r[0]):
         entries = []
@@ -79,7 +99,13 @@ def pairs(ix):
             if r[11] != '是' or r[13] not in ('S', 'W'):
                 continue
             va = int(r[12], 16)
-            lines = frozenset(n for file, n, _ in ix.locs_of_func(va) if file == path)
+            assert va not in selected, hex(va)
+            selected.add(va)
+            lines, modules, tied = project_lines(ix.locs_of_func(va), path)
+            files[modules] += 1
+            if tied:
+                ties.add(va)
+            assert min(lines) == int(r[1]), r
             assert (min(lines), max(lines), len(lines)) == (*map(int, r[9].split('..')), int(r[8])), r
             file, rebuilt = r[3].rsplit(':', 1)
             assert file == path and int(r[10]) == 1
@@ -98,6 +124,9 @@ def pairs(ix):
                 assert max(a.lines) >= min(b.lines) and a.lines.isdisjoint(b.lines), (a, b)
                 out.append((a, b, adjacent))
     expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=130, inverted=6)
+    assert files == {1: 122, 2: 33, 3: 19, 5: 1, 9: 1}, files
+    assert ties == {0x4bb6b0, 0x4bb0a0, 0x4b9e70}, ties
+    print(f'S/W entries by number of project files: {dict(sorted(files.items()))}, {len(ties)} ties')
     assert stats == expected, stats
     assert len(out) == 31 and sum(adj for _, _, adj in out) == 6
     return out
@@ -148,7 +177,7 @@ def decode(arm, raw, start):
     return code
 
 
-def transfers(arm, code, rel):
+def transfers(arm, code, rel, *, slots=None):
     for ins in code:
         if ins.mnemonic not in ('call', 'jmp', 'bl', 'b'):
             continue
@@ -157,8 +186,31 @@ def transfers(arm, code, rel):
             yield ins.address, ins.mnemonic, arg.imm, None
         elif not arm and arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP:
             addr = ins.address + ins.size + arg.mem.disp
+            if slots is not None:
+                slots[addr] += 1
             if addr in rel:
                 yield ins.address, ins.mnemonic, rel[addr], addr
+
+
+def check_slots(slots, rel, starts):
+    """Account for every RIP-relative call or jump in the 32 sampled bodies."""
+    for machine in ('windows', 'mac_x86_64'):
+        if slots[machine]:
+            raise ValueError(f'{machine}: unresolved RIP-relative transfers {slots[machine]}')
+    counts = slots['linux']
+    imports = {}
+    for line in subprocess.check_output(['readelf', '-Wr', LINUX], text=True).splitlines():
+        row = line.split()
+        if len(row) >= 5 and row[2] == 'R_X86_64_GLOB_DAT':
+            if (slot := int(row[0], 16)) in counts:
+                imports[slot] = row[4].split('@')[0]
+    assert imports == {0x9ba638: 'memcpy', 0x9ba980: 'close', 0x9baa10: 'bcmp'}, imports
+    assert counts.keys() - rel.keys() == imports.keys()
+    internal = [slot for slot in counts if slot in rel]
+    assert not set(starts['linux'].values()).intersection(rel[slot] for slot in internal)
+    resolved = sum(counts[slot] for slot in internal)
+    assert (len(counts), sum(counts.values()), resolved) == (140, 1433, 1413)
+    print(f'Linux RIP-relative sites: {resolved} relative, {sum(counts.values()) - resolved} imported')
 
 
 def mac_tables(image):
@@ -293,12 +345,15 @@ def render(rows):
     arm, win, apple = AndroidOracle(), WindowsMachine(), images()
     entries = {entry.va: entry for a, b, _ in rows for entry in (a, b)}
     starts, refs, calls = defaultdict(dict), defaultdict(dict), defaultdict(dict)
+    slots = defaultdict(Counter)
     for machine, entry, va, raw in bodies(entries.values(), ctx, arm, win, apple):
         a64 = machine in ('android', 'mac_arm64')
         code = decode(a64, raw, va)
         starts[machine][entry.va] = va
         refs[machine][va] = set(references(code, a64))
-        calls[machine][va] = list(transfers(a64, code, ctx.rel if machine == 'linux' else {}))
+        rel = ctx.rel if machine == 'linux' else {}
+        calls[machine][va] = list(transfers(a64, code, rel, slots=slots[machine]))
+    check_slots(slots, ctx.rel, starts)
 
     assert starts.keys() == PARTIAL.keys()
     showcase(ctx)

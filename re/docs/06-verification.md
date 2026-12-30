@@ -20714,3 +20714,24 @@ cargo doc --offline --locked --release --no-deps -p gw2-rebuild --lib --no-defau
 〔观测〕同一批 Linux 开发库（SHA-256 前缀 `4e102dcb36f044ce`）的完整自检首轮失败。24 个脚本通过，34 组 783 项断言通过，仍在第 34、36 行各报一次 `Invalid polygon data, triangulation failed.`。两次都在 `level_rules` 和 `fire_fx` 的组尾标记之间。另一次未插桩的完整检查通过，保留两次结果。
 
 〔观测〕用同一开发库、测试服务端和 Godot 按 §808 另跑[独立诊断](../tools/selftest_polygons.py)。一次普通诊断和六次 `--watch` 都完成 34 组 783 项，未报错。六次观察分别记下 71,374、68,163、63,432、63,665、71,634、67,272 次提交。〔未知〕首轮没有记录被拒顶点、粒子或调用者。组尾位置不能确定绘制来源，不能从 §814 的独立命中倒推这两次的原因。C-35 继续保留。
+
+## 839. 名字、定位引用和调用点各自能证明什么
+
+〔观测〕[文件归属检查](../tools/boundary_audit.py)从两份名字表取得 1,596 个地址的候选名。其中 310 个唯一锚、2 个跨版本锚取自 [v2](../fixtures/name_to_addr_v2.tsv)，另有 30 个地址带内联别名。别名只作注解。例如 `0x4500c0` 的外层是 `game_server_thread`。余下 1,284 个按[混合表](../fixtures/hybrid_names.tsv)分为顺序 A 6、高置信 119、推断 55、歧义 357、未知 747。包括后两档在内的候选名都不能直接证明外层身份。这组数字覆盖名字表，不能用来扩充 527 个有项目定位的起点。
+
+〔观测〕在 `b1aa6b29` 的读取器上单独删去 `role` 列，仍会返回 1,596 个候选名。删掉别名列会静默丢失全部别名。将指纹置信字段里的“推断同源”换成“非高置信”，原本的 `hyb:推断` 就变成 `hyb:高置信`。这些是人为构造的输入。在现有两表上，新旧读取器的名字、来源与别名字典完全相同。现按列校验外层角色、连接类别、候选模式和置信字段，逐址核对混合表与起点集合。缺列、异常等级和重复记录均由[反例](../tools/test_boundary_audit.py)检查。
+
+〔观测〕Linux 2.0.60 按 Ghidra 起点切开后单独解码，1,105 段没能读到段末，共剩 11,500 字节。另从 `.text` 起点连续解码到末尾，按每个项目 `panic::Location` 槽逐个比较引用指令地址。两路 2,562 处相同。仍按同一套 Ghidra 起点分组，[归属表](../fixtures/boundary_audit.tsv)仍有 441 项单文件相符、86 项跨文件，7 项的候选名字模块与主要定位文件不同。两路相符不能证明 Ghidra 每个切点均是指令或源码方法的开头，FDE 体内的定位照旧另查。
+
+〔观测〕[方法边界检查](../tools/method_boundaries.py)复核 §164 的 176 个 S/W 入口。按涉及的项目文件数分组，1、2、3、5、9 份文件各有 122、33、19、1、1 个入口。各文件分别去重行号，取行数最多的文件，与台账逐项核对。三处并列按路径排序，分别为 `0x4bb6b0`、`0x4bb0a0`、`0x4b9e70`。此规则只决定本表用哪份文件对照顺序，其他文件的定位仍保留。
+
+〔观测〕§164 的 31 对入口在五份映像中各复核 32 个函数体、31 处直接调用。另查 x86-64 的 RIP 相对间接调用与跳转，先以 Linux `0x3c30c1 → [0x9bac98] → 0x3c2530` 验证。Linux 样本 1,433 处共用 140 个槽，1,413 处按相对重定位解析，目的地均不在这 32 个起点内。余下 20 处是 `memcpy`、`close` 和 `bcmp` 的导入。Windows 与 Intel macOS 的受测函数体中这类指令为零。没有据此排除寄存器派发、中转函数或其他路径。
+
+```bash
+P=.reference/venv/bin/python
+PYTHONPATH=re/tools "$P" -B -m unittest test_boundary_audit test_file_structure
+"$P" -B re/tools/coverage_matrix.py --check
+"$P" -B re/tools/boundary_audit.py --check
+"$P" -B re/tools/method_boundaries.py --check
+PYTHONPATH=re/tools "$P" -B -c 'import boundary_audit as b; from collections import Counter; n,a=b.load_names(b.CM.load_funcstarts(b.CM.FUNCSTARTS)); print(len(n),len(a),Counter(x[1] for x in n.values()))'
+```
