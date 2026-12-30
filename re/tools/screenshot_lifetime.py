@@ -22,7 +22,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_RE
 from gdext_layout import linux_player_layout
 from linux_oracle import REF_DIR, emu
 from play_screen_process_oracle import Panel, events
-from player_machine import CX, DI, DX, IP, R8, R9, SI, SP, Machine, rustc_196
+from player_machine import CX, DI, DX, IP, R8, R9, SI, SP, Machine, player_elf_machines, rustc_196
 
 
 REFERENCE = REF_DIR / "game/libgraphwarrust.so"
@@ -162,9 +162,76 @@ def button_edges(machine, pc, width, none=-1):
     return (other, taken) if branch.mnemonic == "je" else (taken, other)
 
 
+def standalone_png(machine, frame, end):
+    """Recognize the 1.96 cdylib with a direct generic call and specialized holder."""
+    ty = "gw2_rebuild::graphwar_root_node"
+    button = machine.one(f"{ty}::process_button_pressed::<{ty}::GraphwarRootNode>")
+    holder = machine.pick("::MediaCaptureHost>::call_album_holder")
+    cs = Cs(CS_ARCH_X86, CS_MODE_64)
+    cs.detail = True
+
+    def calls(code, target):
+        return [
+            i for i, ins in enumerate(code)
+            if ins.mnemonic == "call" and ins.operands[0].type == X86_OP_IMM
+            and ins.operands[0].imm == target
+        ]
+
+    def moves(seq, *args):
+        equal([(ins.mnemonic, ins.op_str) for ins in seq], [("mov", op) for op in args], "PNG ABI")
+
+    # The frame reuses the receiver's string slot for the generic result.
+    code = list(cs.disasm(machine.rd(frame, end - frame), frame))
+    [i] = calls(code, button)
+    [recv] = calls(code, machine.pick("::mpmc::Receiver<alloc::string::String>>::try_recv"))
+    equal(recv, i - 9, "try_recv before dispatch")
+    moves(code[recv - 2 : recv], "rdi, r15", "rsi, r14")
+    moves(
+        code[i - 5 : i],
+        "r13, qword ptr [rsp + 8]",
+        "rcx, qword ptr [rsp + 0x10]",
+        "rdi, r15",
+        "rsi, qword ptr [rsp + 0x28]",
+        "rdx, r13",
+    )
+    moves(code[7:8], "qword ptr [rsp + 0x28], rdi")
+    moves(code[recv - 12 : recv - 11], "rax, qword ptr [rsp + 0x28]")
+    rx = code[recv - 11]
+    equal((rx.mnemonic, rx.op_str), ("lea", "r14, [rax + 0x90]"), "PNG receiver")
+    moves(code[recv - 10 : recv - 9], "r15, rsp")
+    jump = code[recv - 6]
+    equal((jump.mnemonic, jump.op_str), ("jmp", hex(code[recv - 2].address)), "PNG dispatch")
+    moves(code[recv + 1 : recv + 2], "r12, qword ptr [rsp]")
+
+    # Both platform branches pass the path directly after the holder name.
+    sites = calls(code, holder)
+    equal(len(sites), 2, "platform holder calls")
+    for index in sites:
+        moves(code[index - 3 : index], "rdi, rbx", "rcx, r15", "r8, r12")
+    returns = {code[k].address + code[k].size for k in sites}
+    end = min(pc for pc, _ in machine.symbols if pc > holder)
+    code = list(cs.disasm(machine.rd(holder, end - holder), holder))
+    moves(code[8:10], "qword ptr [rsp + 0x58], rcx", "qword ptr [rsp + 0x60], r8")
+    [i] = calls(code, machine.pick("::Object>::call_deferred::<&str>"))
+    load = code[i - 6]
+    equal((load.mnemonic, load.op_str.split(",")[0]), ("lea", "rdx"), "album method")
+    arg = load.operands[1]
+    assert arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP and not arg.mem.index
+    equal(
+        [(ins.mnemonic, ins.op_str) for ins in code[i - 5 : i - 3]],
+        [("lea", "rdi, [rsp + 0x18]"), ("lea", "rsi, [rsp + 0x68]")],
+        "deferred holder",
+    )
+    moves(code[i - 3 : i], "r8, rsp", "ecx, 0x16", "r9d, 1")
+    method = machine.rd(load.address + load.size + arg.mem.disp, 22).decode()
+    equal(method, "publish_image_to_album", "specialized method")
+    return button, method, returns
+
+
 class Probe:
     # Clip reuses hooks on an already initialized v0 player.
     legacy = False
+    generic = None  # Its extra result argument makes Probe.button callers incompatible.
 
     def __init__(self, path=None):
         self.original = path is None
@@ -210,7 +277,6 @@ class Probe:
                 n.endswith("::GraphwarRootNode::process_button_pressed") for _, n in m.symbols
             )
             root = "::GraphwarRootNode::" if self.legacy else "::GraphwarRootNode>::"
-            self.button = m.pick(root + "process_button_pressed")
             self.frame = m.pick(
                 "::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::process"
             )
@@ -221,6 +287,15 @@ class Probe:
             old = rustc_196(path)
             self.rx_none = 3 if old else -1
             self.ns_none = 1_000_000_000 if old else 0xFFFFFFFF
+            suffix = root + "process_button_pressed"
+            if old and not self.legacy and not any(name.endswith(suffix) for _, name in m.symbols):
+                equal(self.hi, self.root, "standalone PNG requires a non-video player")
+                self.generic, self.album_method, self.album_returns = standalone_png(
+                    m, self.frame, self.frame_end
+                )
+                self.command_out = m.alloc(24)
+            else:
+                self.button = m.pick(suffix)
             if self.legacy:
                 equal(self.hi, self.root, "legacy probe only covers non-video players")
                 hash_one = legacy_hash(m, path)
@@ -265,7 +340,7 @@ class Probe:
             self.stop_pcs.add(pc)
             print(
                 "button",
-                hex(self.button),
+                hex(self.generic or self.button),
                 "callback",
                 hex(self.callback),
                 "process",
@@ -450,6 +525,10 @@ class Probe:
                 return 0
 
             def holder(u):
+                if self.generic is not None:
+                    assert m.rq(u.reg_read(SP)) in self.album_returns
+                    self.record("publish", self.arg(u, SI, DX), self.album_method, self.arg(u, CX, R8))
+                    return
                 path = m.rd(u.reg_read(R9), m.rq(u.reg_read(SP) + 8)).decode()
                 self.record("publish", self.arg(u, SI, DX), self.arg(u, CX, R8), path)
 
@@ -620,7 +699,13 @@ class Probe:
             m.invoke(self.frame, self.root)
         elif op in ("ask", "yes"):
             self.permit = int(op == "yes")
-            m.invoke(self.button, self.root, self.command, len(COMMAND))
+            args = (self.root, self.command, len(COMMAND))
+            if self.generic is None:
+                m.invoke(self.button, *args)
+            else:
+                m.wr(self.command_out, b"\xa5" * 24)
+                m.invoke(self.generic, self.command_out, *args)
+                equal(m.rd(self.command_out, 1), b"\x1d", "SaveScreenshot tag")
         elif op in ("deny", "grant"):
             m.invoke(self.callback, self.root, self.token(PERMISSION), int(op == "grant"))
         else:
@@ -808,19 +893,21 @@ def run(probe, reference=None, previous=False, trace=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
-    parser.add_argument("--previous", type=Path, help="unstripped release player before the fixes")
-    parser.add_argument("--player", type=Path, help="unstripped release player to compare strictly")
+    parser.add_argument("--previous", type=Path, action="append", default=[], help="old release player")
+    parser.add_argument("--player", type=Path, action="append", default=[], help="strict release player")
     parser.add_argument(
         "--trace", action="store_true", help="print calls, root state and panel flags per step"
     )
     args = parser.parse_args()
     if not __debug__:
         parser.error("asserts required")
+    if any(arch != 62 for arch in player_elf_machines(args.previous, args.player).values()):
+        parser.error("requires Linux x86-64 players")
     reference = run(Probe(), trace=args.trace)
-    if args.previous:
-        run(Probe(args.previous), reference, previous=True, trace=args.trace)
-    if args.player:
-        run(Probe(args.player), reference, trace=args.trace)
+    for path in args.previous:
+        run(Probe(path), reference, previous=True, trace=args.trace)
+    for path in args.player:
+        run(Probe(path), reference, trace=args.trace)
 
 
 if __name__ == "__main__":
