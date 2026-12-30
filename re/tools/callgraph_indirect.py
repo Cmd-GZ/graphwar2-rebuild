@@ -73,7 +73,8 @@ OUT_TSV = os.path.join(FIXTURES, "callgraph_indirect.tsv")
 # 缓存版本：扫描口径/回溯规则一改就抬（吃旧缓存会让数字静默漂）
 #   v1 → v2：把 `lea reg,[fn]` 与 `mov reg,imm=fn` 分开计数（`naa` 的两种形态）；
 #            并把 thunk 折叠（`--collapse`）结果单列，不再覆盖原始边。
-CACHE_VERSION = "cgic-v2"
+#   v3：更新两份 PE 起点表，按串行解码对齐 x86 切点。
+CACHE_VERSION = "cgic-v3"
 
 # 回溯窗口：从 `call` 往回最多看这么多条指令（含跳转但不越过 call/jmp/ret 屏障）
 TRACE_WINDOW = 12
@@ -115,8 +116,7 @@ def cache_path(tag):
 # ===========================================================================
 # 1. 扫描：分片 + 进程池（任务书 §2「必须吃满 16 核」）
 #
-# 分片按**函数起点**切（不是按字节硬切）：`.text` 里的函数是连续的，所以
-# `[starts[i0], starts[i1])` 一定从一条指令边界开始，不会切出半条指令来。
+# 起点表给出归属边界。x86 变长指令可能跨过这个边界，先按串行解码结果校准切点。
 # ===========================================================================
 _CTX = {}          # fork 之后子进程直接继承（只读，不写回）
 
@@ -142,8 +142,32 @@ def _reg(insn_name):
     return _ALIAS.get(insn_name, insn_name)
 
 
+def _shard_specs(tag, n):
+    """各片只从归属切换处开始，跨界指令完整归入左片。"""
+    ctx = _CTX[tag]
+    starts = ctx["starts"]
+    cuts = [starts[i * len(starts) // n] for i in range(n)] + [ctx["tex_end"]]
+    if n > 1 and C.BUILDS[tag]["isa"] != "arm64":
+        from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+
+        # Same start, decoder and resynchronisation as the one-shard pass.
+        # A nominal function start can fall inside an instruction (Linux 0x598134).
+        cs = Cs(CS_ARCH_X86, CS_MODE_64)
+        lo, hi = cuts[0], cuts[-1]
+        code = ctx["obj"].read(lo, hi - lo)
+        k = 1
+        for addr, size, _, _ in C.disasm_all(cs, code, lo, hi, 1, lite=True):
+            while k < n and cuts[k] < addr + size:
+                if cuts[k] > addr:
+                    cuts[k] = addr + size
+                k += 1
+            if k == n:
+                break
+    return [(tag, lo, hi) for lo, hi in zip(cuts, cuts[1:]) if lo < hi]
+
+
 def _scan_x86_shard(spec):
-    """扫一段 `.text`（以函数起点为界）。返回**只依赖本段**的东西，合并留给父进程。
+    """扫一段 `.text`（按名义起点校准到指令边界）。返回**只依赖本段**的东西，合并留给父进程。
 
     返回 `dict(kind=Counter, sites=[...], stores=[...], naa=[...])`：
 
@@ -152,11 +176,9 @@ def _scan_x86_shard(spec):
     * `stores` —— `[(owner, slot, value)]`：代码往静态槽里写的**函数地址**（D 档）；
     * `naa`    —— `[(owner, site, target, how)]`：`how ∈ {"lea","imm","data"}`。
     """
-    tag, i, n = spec
+    tag, lo, hi = spec
     ctx = _CTX[tag]
     obj, U, rel, starts = ctx["obj"], ctx["U"], ctx["rel"], ctx["starts"]
-    lo = starts[(i * len(starts)) // n]
-    hi = starts[((i + 1) * len(starts)) // n] if i + 1 < n else ctx["tex_end"]
 
     from capstone import Cs, CS_ARCH_X86, CS_MODE_64
     from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP
@@ -169,7 +191,7 @@ def _scan_x86_shard(spec):
     if not code:
         return dict(kind=kind, sites=sites, stores=stores, naa=naa)
 
-    # 每函数一份寄存器状态；`owner` 一变就清（分片一定从函数边界开始）
+    # 每函数一份寄存器状态；`owner` 一变就清（各片之间不共享寄存器状态）
     regval = {}         # reg -> ("val", addr) | ("ptr", slot)
     when = {}           # reg -> 指令序号
     cur = None
@@ -330,11 +352,9 @@ def _scan_arm64_shard(spec):
     间接目标的落定靠 `obj.rel` 的 `R_AARCH64_RELATIVE`：`ldr xN,[pc,#lit]` 的槽
     存的就是函数地址（addend）；`adrp+add` 造出的地址同样可查。
     """
-    tag, i, n = spec
+    tag, lo, hi = spec
     ctx = _CTX[tag]
     obj, U, rel, starts = ctx["obj"], ctx["U"], ctx["rel"], ctx["starts"]
-    lo = starts[(i * len(starts)) // n]
-    hi = starts[((i + 1) * len(starts)) // n] if i + 1 < n else ctx["tex_end"]
 
     from capstone import Cs, CS_ARCH_ARM64
     from capstone.arm64 import ARM64_OP_IMM, ARM64_OP_MEM, ARM64_OP_REG
@@ -495,7 +515,8 @@ def scan_build(tag, jobs=1, verbose=True):
     fn = _scan_arm64_shard if cfg["isa"] == "arm64" else _scan_x86_shard
     nsh = max(1, int(jobs)) * 4 if jobs and jobs > 1 else 1
     nsh = min(nsh, len(starts))
-    specs = [(tag, i, nsh) for i in range(nsh)]
+    specs = _shard_specs(tag, nsh)
+    nsh = len(specs)
     if jobs and jobs > 1 and nsh > 1:
         ctx = multiprocessing.get_context("fork")
         with ctx.Pool(processes=min(jobs, nsh)) as pool:
@@ -528,7 +549,7 @@ def scan_build(tag, jobs=1, verbose=True):
                 unres[owner]["reg"] += 1
             else:
                 unres[owner]["none"] += 1
-    naa = collections.Counter()          # 目标 → 被取地址次数（真·取地址：lea/imm/数据槽）
+    naa = collections.Counter()          # 目标 → 取址候选次数（可能包括落在函数窗口内的数据）
     naa_all = collections.Counter()      # 同上，但**含 `jmp fn` 尾调用**（与 §37 的 1,472 对账用）
     naa_sites = collections.Counter()    # 函数 → 它取了多少次别人的地址
     for p in partials:
@@ -637,7 +658,8 @@ def attach(fp, st=None, collapse=False):
     """给 `fp.feats[*]` 挂上「直接边 ∪ 指针边」的派生字段（**不改既有字段**）。
 
     为什么要另开一组键而不是改 `callees`：§43/§44 的 72.7% / 76.4% / 78.2% 都是
-    在**直接边**口径上量的，改掉就再也复现不了。所以新旧并存，A/B 对照才是单一变量。
+    在**直接边**口径上量的，改掉就再也复现不了。直接列表保留重复，合并后的集合去重。
+    比较两列时，变化同时来自指针边和直接边去重。
     """
     st = st or load_state(fp.tag)
     ptr = st["ptr_col"] if collapse else st["ptr_out"]
@@ -673,7 +695,7 @@ def cmd_four(args):
     states = build(tags=args.tag, force=False, jobs=1, verbose=False)
     W = sys.stdout.write
     W("%-9s %-28s %8s %9s %9s %9s %9s %9s %9s\n"
-      % ("构建", "文件", "函数", "直接边", "指针边", "取地址", "未落定", "槽", "多目标槽"))
+      % ("构建", "文件", "函数", "直接点", "指针边", "取址候选", "未落定", "槽", "多目标槽"))
     for tag, st in states.items():
         fp = C.load_fp(tag, verbose=False)
         d = sum(len(f["callees"]) for f in fp.feats.values())
@@ -682,7 +704,7 @@ def cmd_four(args):
         W("%-9s %-28s %8d %9d %9d %9d %9d %9d %9d\n"
           % (tag, os.path.basename(st["path"]), st["nfunc"], d, p, len(st["naa"]), un,
              len(st["slots"]), st["multi"]))
-    W("\n调用点分类（每条 `call` 一条；`p_*` 是间接调用的三种形态）：\n")
+    W("\n调用点分类（`p_*` 为间接调用）：\n")
     W("%-9s %10s %9s %9s %9s %9s\n" % ("构建", "直接", "p_rip", "p_reg", "p_mem", "p_br"))
     for tag, st in states.items():
         k = st["kindsites"]
@@ -706,13 +728,12 @@ def cmd_graph(args):
     W = sys.stdout.write
     k = st["kindsites"]
     d = sum(len(f["callees"]) for f in fp.feats.values())
+    d_unique = sum(len(set(f["callees"])) for f in fp.feats.values())
     p_raw = sum(len(v) for v in st["ptr_out"].values())
     p_col = sum(len(v) for v in st["ptr_col"].values())
     W("构建 %s（%s，%d 函数）\n" % (tag, os.path.basename(st["path"]), st["nfunc"]))
-    W("边：直接 `call rel32` %d 条（去重后）；指针边 %d 条（去重）／%d 个落定调用点；"
-      "折叠 thunk 后 %d 条\n" % (d, p_raw, st["nres_sites"], p_col))
-    W("      §37 报的 52,577 是**调用点**数（同一函数反复调同一个槽会重复计），"
-      "去重后的边数是 %d\n" % p_raw)
+    W("已归属的直接调用 %d 个调用点／%d 对边；指针调用 %d 个落定调用点／%d 对边；"
+      "折叠 thunk 后 %d 对指针边\n" % (d, d_unique, st["nres_sites"], p_raw, p_col))
     W("调用点：直接 %d / `call *disp(%%rip)` %d / `call *%%reg` %d / `call *(%%reg)` %d"
       " / `br`(arm64) %d\n"
       % (k.get("d", 0), k.get("p_rip", 0), k.get("p_reg", 0), k.get("p_mem", 0),
@@ -720,7 +741,7 @@ def cmd_graph(args):
     un = collections.Counter()
     for c in st["unres"].values():
         un.update(c)
-    W("未落定的调用点 %d（%s）；其中 `slot-no-target` = 槽本身没有静态写者（运行时填表 / 外部导入）\n"
+    W("未落定的调用点 %d（%s）；`slot-no-target` 表示从这个槽未解析出函数目标\n"
       % (sum(un.values()), dict(un)))
     # 反向：指针边让多少「零直接调用者」的函数拿到调用者
     rev = collections.defaultdict(set)
@@ -728,22 +749,25 @@ def cmd_graph(args):
         for t in ts:
             rev[t].add(va)
     gained = [va for va in fp.universe if not fp.feats[va]["callers"] and rev.get(va)]
-    W("指针边让**原本零直接调用者**的函数获得调用者：%d（§37 的 2,045 同一口径）\n" % len(gained))
-    W("地址被**代码取**（`lea` / `mov imm` / 数据槽）：%d 个函数，%d 个调用点；"
+    W("指针边让原本零直接调用者的函数获得调用者：%d\n" % len(gained))
+    W("代码取址候选（可能含窗口内数据）：%d 个函数，%d 个位置；"
       "若把 `jmp fn`（尾调用）也算进来是 %d 个\n"
       % (len(st["naa"]), sum(st["naa_sites"].values()), len(st["naa_all"])))
     W("地址进了函数指针槽（多目标全保留）：%d 个函数\n" % len(st["slot_taken"]))
-    W("静态槽 %d 个：重定位写 %d / 代码写 %d；**多目标槽 %d 个**；thunk 折叠识别 %d 个\n"
-      % (len(st["slots"]), sum(1 for v in st["slot_src"].values() if "reloc" in v),
-         sum(1 for v in st["slot_src"].values() if "store" in v), st["multi"],
+    W("记录来源的槽 %d 个（重定位写 %d / 代码写 %d，来源可重叠），其中有函数目标 %d 个，多目标 %d 个，thunk %d 个\n"
+      % (len(st["slot_src"]), sum(1 for v in st["slot_src"].values() if "reloc" in v),
+         sum(1 for v in st["slot_src"].values() if "store" in v), len(st["slots"]), st["multi"],
          len(st["thunk_to"])))
-    if args.control:
+    if args.control and tag == "linux":
+        ok = True
         W("\n正对照（已知槽，`AGENTS.md`「间接调用」第 1 条）：\n")
         for slot, want in ((0x9bac98, 0x3c2530), (0x9bc020, 0x8abca0)):
             tg = st["slots"].get(slot)
             W("  槽 %#x → %s（应为 %#x）%s\n"
               % (slot, [hex(t) for t in tg] if tg else None, want,
                  "✔" if tg == (want,) else "✘"))
+            ok &= tg == (want,)
+        return 0 if ok else 1
     return 0
 
 
@@ -894,6 +918,14 @@ def wlabel_icg(w):
     return C.wlabel({k: v for k, v in w.items() if v}) or "(empty)"
 
 
+def report_weights(w):
+    """Show added terms without changing the historical grid's sorting key."""
+    base = C.wlabel(w)
+    fields = [base] if base else []
+    fields.extend("%s%.2g" % (k, w[k]) for k in ALL_KEYS if w.get(k))
+    return " ".join(fields) or "(empty)"
+
+
 def _icg_eval(job):
     label, w, which = job
     pair = _G["pair"]
@@ -938,8 +970,8 @@ def cmd_bench(args):
     base = dict(C.W_SAME)
     ref = dict(base, scal=0.5)          # 57 号 headline（§43 headline 配置）
 
-    # ---- (0) 自检：新键权重 0 时必须与发布口径**逐位相同**，否则 before/after 不是单一变量 ----
-    W("=== (0) 自检：score_same_icg（新键权重 0）与 C.score_same 逐位相同？ ===\n")
+    # ---- (0) 自检：新键权重为 0 时，绝对差须在容差内 ----
+    W("=== (0) 自检：score_same_icg（新键权重 0）与 C.score_same 相差不超过 1e-12？ ===\n")
     import random
     rnd = random.Random(70)
     cands = sorted(pair.dst.universe)
@@ -952,18 +984,22 @@ def cmd_bench(args):
             if abs(score_same_icg(pair.dst.feats[a], fps["win"].feats[b], w)
                    - C.score_same(pair.dst.feats[a], fps["win"].feats[b], w)) > 1e-12:
                 bad += 1
-    W("2,000 随机对 × 4 组权重：不一致 %d 处 %s\n"
+    W("2,000 随机对 × 4 组权重：绝对差超过 1e-12 共 %d 处 %s\n"
       % (bad, "✔" if bad == 0 else "✘ 下面所有数作废"))
 
-    # ---- (1) 单一变量 A/B：同一组权重，只换「图」----
+    if bad:
+        return 1
+
+    # Keep the historical configurations. Both include structural terms, and
+    # the union configuration also retains the original caller weight.
     six_b = dict(base, callee=0.5, caller=0.5, ncal=0.5, ncall=0.5, cbsig=0.25, rbsig=0.25)
     six_a = dict(base, callee_a=0.5, caller_a=0.5, ncal_a=0.5, ncall_a=0.5,
                  cbsig_a=0.25, rbsig_a=0.25)
     cfgs = [
         ("(0) BEFORE 基线（直接边，§43 (0)）", base),
         ("(1) BEFORE 基线+scal=0.5（§43 REF，锚点）", ref),
-        ("(2) BEFORE 只用 6 个特征（callee/caller/counts/bsig）", six_b),
-        ("(3) AFTER  同上，6 个全换成直接∪指针", six_a),
+        ("(2) BEFORE 结构项 + 直接调用六项", six_b),
+        ("(3) AFTER  结构项 + caller + 合并图六项", six_a),
         ("(4) AFTER  REF + callee_a=0.5", dict(ref, callee_a=0.5)),
         ("(5) AFTER  REF + ncal_a=0.5", dict(ref, ncal_a=0.5)),
         ("(6) AFTER  REF + callee_a=ncal_a=0.5", dict(ref, callee_a=0.5, ncal_a=0.5)),
@@ -1007,7 +1043,7 @@ def cmd_bench(args):
     W("%-44s %-8s %s\n" % ("权重（非 0 项）", "top-1", "top-5"))
     for r in gres[:8]:
         W("%-44s %5.1f%%   %5.1f%%\n"
-          % (r["label"], 100.0 * r["top1"] / r["n"], 100.0 * r["top5"] / r["n"]))
+          % (report_weights(r["w"]), 100.0 * r["top1"] / r["n"], 100.0 * r["top5"] / r["n"]))
     gbest = gres[0]["top1"]
     bucket = [r for r in gres if r["top1"] >= gbest - 1]
     # tiebreak（预注册）：新增特征（callee_a / ncal_a，不算 scal 这个 §43 已有的）非 0 的个数最少
@@ -1020,7 +1056,7 @@ def cmd_bench(args):
     hres, _ = _run(_icg_eval, args.jobs, [(pick["label"], pick["w"], "B")],
                    "预注册选中的留出半（只报一次）")
     hr = hres[0]
-    W("预注册选中：%s\n" % pick["label"])
+    W("预注册选中：%s\n" % report_weights(pick["w"]))
     W("  -> 调参半 %.1f%% / %.1f%%；**留出半 %.1f%% / %.1f%%**（%d/%d）\n"
       % (100.0 * pick["top1"] / pick["n"], 100.0 * pick["top5"] / pick["n"],
          100.0 * hr["top1"] / hr["n"], 100.0 * hr["top5"] / hr["n"], hr["top1"], hr["n"]))
@@ -1040,29 +1076,29 @@ def cmd_bench(args):
             fh.write("# 真值 %s；调参半 n=%d / 留出半 n=%d；窗口 %s；collapse=%s\n"
                      % (", ".join("%s=%d" % kv for kv in pair.prov.items()),
                         len(pair.A), len(pair.B), C.WIN_SAME, args.collapse))
-            fh.write("# 留出半**只报数**（AGENTS.md 合并纪律 A4）；预注册选择只在调参半上做\n")
+            fh.write("# 网格只在调参半上选择。留出半只报告结果。\n")
             fh.write("label\tweights\ttop1_tune\ttop5_tune\tn_tune\ttop1_hold\ttop5_hold\tn_hold\n")
             for label, _w in cfgs:
                 a, b = byA[label], byB[label]
                 fh.write("%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\n"
-                         % (label, wlabel_icg(_w), a["top1"], a["top5"], a["n"],
+                         % (label, report_weights(_w), a["top1"], a["top5"], a["n"],
                             b["top1"], b["top5"], b["n"]))
             fh.write("# --- 加性网格（预注册选择）：调参半 + 选中/并列桶的留出半 ---\n")
             for r in gres:
                 fh.write("GRID %s\t%s\t%d\t%d\t%d\t-\t-\t-\n"
-                         % (r["label"], wlabel_icg(r["w"]), r["top1"], r["top5"], r["n"]))
+                         % (report_weights(r["w"]), report_weights(r["w"]), r["top1"], r["top5"], r["n"]))
             fh.write("PICK %s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\n"
-                     % (pick["label"], wlabel_icg(pick["w"]), pick["top1"], pick["top5"],
+                     % (report_weights(pick["w"]), report_weights(pick["w"]), pick["top1"], pick["top5"],
                         pick["n"], hr["top1"], hr["top5"], hr["n"]))
             for r in sorted(bres, key=lambda r: r["label"]):
                 fh.write("TIE %s\t%s\t-\t-\t-\t%d\t%d\t%d\n"
-                         % (r["label"], wlabel_icg(r["w"]), r["top1"], r["top5"], r["n"]))
+                         % (report_weights(r["w"]), report_weights(r["w"]), r["top1"], r["top5"], r["n"]))
         W("落盘：%s\n" % args.out)
     return 0
 
 
 def cmd_emit(args):
-    """落文本夹具：四份构建的规模 + Linux 每函数三列 + 348 正对照。"""
+    """四份构建逐函数输出直接调用点、指针目标数与取址候选。"""
     states = build(tags=None, force=False, jobs=1, verbose=False)
     W = sys.stdout.write
     rows = []
@@ -1074,8 +1110,8 @@ def cmd_emit(args):
                          len(st["ptr_out"].get(va, ())), st["naa"].get(va, 0),
                          st["naa_sites"].get(va, 0)))
     with open(OUT_TSV, "w", encoding="utf-8") as fh:
-        fh.write("# 任务 70 · 每个函数的三个量（直接被调者 / 指针被调者 / 被取地址次数）\n")
-        fh.write("# 复算：$PY tools/callgraph_indirect.py build --jobs 16 && $PY tools/callgraph_indirect.py emit\n")
+        fh.write("# 任务 70 · 每函数直接调用点（保留重复）/ 指针被调者（去重）/ 取址候选（可能含窗口内数据）\n")
+        fh.write("# 复算：$PY re/tools/callgraph_indirect.py build --jobs 16 && $PY re/tools/callgraph_indirect.py emit\n")
         fh.write("# build\tva\tsize\tncal_direct\tncal_ptr\tnaa(被别人取地址)\tnaa_sites(它取别人)\n")
         for r in rows:
             fh.write("%s\t0x%x\t%d\t%d\t%d\t%d\t%d\n" % r)
@@ -1100,8 +1136,8 @@ def cmd_discrim(args):
     rnd = random.Random(70)
     spec = [("callee", "callee_sizes", "callee_sizes_a"),
             ("caller", "caller_sizes", "caller_sizes_a"),
-            ("ncal", "callees", "callees_a"),
-            ("ncall", "callers", "callers_a"),
+            ("ncal", "callees", "ncallee_a"),
+            ("ncall", "callers", "ncaller_a"),
             ("cbsig", "callee_bsig", "callee_bsig_a"),
             ("rbsig", "caller_bsig", "caller_bsig_a")]
     W = sys.stdout.write
@@ -1195,7 +1231,7 @@ def cmd_pairs(args):
     six_b = dict(base, callee=0.5, caller=0.5, ncal=0.5, ncall=0.5, cbsig=0.25, rbsig=0.25)
     six_a = dict(base, callee_a=0.5, caller_a=0.5, ncal_a=0.5, ncall_a=0.5,
                  cbsig_a=0.25, rbsig_a=0.25)
-    combos = [("6 特征 only：改前 → 改后", six_b, six_a),
+    combos = [("结构项 + 直接六项 → 结构项 + caller + 合并六项", six_b, six_a),
               ("基线 → REF(scal=.5)", base, dict(base, scal=0.5)),
               ("REF → REF+callee_a=.5", dict(base, scal=0.5), dict(base, scal=0.5, callee_a=0.5)),
               ("REF → REF+caller_a 替 caller", dict(base, scal=0.5),
@@ -1236,7 +1272,7 @@ def cmd_selftest(args):
     2. GOT 槽被调用：`call *0x9bc020(%rip)` 的调用点里必须包含 `EntityDrawer::draw`（`0x4b2890`）；
     3. 多目标槽的**保留逻辑**：人工给同一个槽两个写者 ⇒ 必须保留两个目标（本二进制里
        多目标槽是 0 个，所以只能用合成输入验这条代码路径 —— 这正是「0 要能自证不是 bug」）；
-    4. 分片不变性：同一段 `.text` 用 1 片与 7 片扫，边的集合必须**逐条相同**。
+    4. 分片不变性：同一段 `.text` 用 1 片与 64 片扫，边的集合必须**逐条相同**。
     """
     W = sys.stdout.write
     ok = True
@@ -1278,14 +1314,14 @@ def cmd_selftest(args):
           set(slots.get(0x9000, ())) == {0x200, 0x300}, "实测 %s" % (slots.get(0x9000),))
     check("它被记为多目标槽", 0x9000 in multi, "multi=%d" % len(multi))
 
-    W("=== (4) 分片不变性（同一段 .text，1 片 vs 7 片）===\n")
+    W("=== (4) 分片不变性（同一段 .text，1 片 vs 64 片）===\n")
     tag = "linux"
     obj, U2, rel = _open_build(tag)
     tex = obj.sec[".text"]
     _CTX[tag] = dict(obj=obj, U=U2, rel=rel, starts=sorted(U2),
                      tex_end=tex["addr"] + tex["size"])
-    one = _scan_x86_shard((tag, 0, 1))
-    many = [_scan_x86_shard((tag, i, 7)) for i in range(7)]
+    one = _scan_x86_shard(_shard_specs(tag, 1)[0])
+    many = [_scan_x86_shard(spec) for spec in _shard_specs(tag, 64)]
     agg = dict(kind=collections.Counter(), sites=[], stores=[], naa=[])
     for p in many:
         agg["kind"].update(p["kind"])

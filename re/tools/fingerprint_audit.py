@@ -5,7 +5,7 @@
 
 57 号（`docs/02` §43）发现 `consts` 的取值域写成了 `0x100 <= |imm| <= 0xFFFFFFFF`，
 于是 **<0x100 的关卡号 / 标志位 / 小计数整段看不见**；把这一段补成新特征 `scal` 之后，
-留出半 **72.7% → 78.2%（+5.5 点）**。⇒ **一个特征的取值域假设错了，就藏掉了 5.5 个点。**
+历史留出半从 BASE 的 72.7% 到 REF（scal=0.5）的 78.2%。预注册配置（scal=0.25）为 76.4%。
 
 其余 15 个特征**没人系统审过**。本工具把这件事做成机械的，三件事：
 
@@ -13,8 +13,8 @@
    `callee` 的**间接调用**与落不进 universe 的调用点、`stok` 的 2 字符 token、被
    `string_at` 的 `len>=4` 挡掉的短字符串），落到一份**只含计数与集合**的缓存。
 2. `audit`  —— 逐个特征打印「取值域 / 丢弃比例（正对照 vs 目标集合）/ 丢弃部分是否携带信息」。
-   "携带信息"用**两个互相独立的量**判，不靠权重：
-     ① **判别力**：真配对（Location 真值）与**同窗口随机候选**的该特征相似度中位，差得开 = 有信号；
+   用两个指标评估特征。
+     ① **判别力**：真配对（Location 真值）与**同窗口随机候选**的该特征相似度均值之差。随机候选也可能抽到真配对。
      ② **加回去 Δtop-1**：把丢弃段当成新特征加进打分（`sweep` 里那一组 `hole:*` 配置）。
 3. `sweep`  —— 16 特征**留一法 / 加入法** ＋ 权重网格 ＋ 2^4 子集枚举 ＋ 漏洞补丁组，
    **两半都报，权重只在调参半上选**（`AGENTS.md` 合并纪律 A4）。
@@ -25,7 +25,7 @@
 
 * 打分器 `score_audit()` 是 `CF.score_same()` 的**逐行复刻**，只在最后**追加**本任务的
   漏洞特征项；追加项的权重为 0 时 `add()` 直接返回 ⇒ **基线逐位不变**
-  （实测与 `CF.score_same` 的 top-1/top-5 完全相同：调参半 81.9%/91.6%、留出半 72.7%/88.5%）。
+  （5178f7ad 的 331 条历史样本上，调参半 81.9%/91.6%、留出半 72.7%/88.5%）。
 * 分半 / 真值 / 候选窗口全部复用 `callgraph_fingerprint.py` 的实现，不另起一套：
   `CF.Pair` / `CF.split_half_addrs` / `CF.Pool.window`。
 
@@ -62,7 +62,7 @@ import callgraph_fingerprint as CF              # noqa: E402
 import sym_match as SM                          # noqa: E402
 import three_way_match as T                     # noqa: E402
 
-AUDIT_VERSION = "auditv1"
+AUDIT_VERSION = "auditv2"
 
 # ===========================================================================
 # 1. 漏洞字段：每个特征**被扔掉的那一段**
@@ -81,7 +81,7 @@ AUDIT_SPEC = collections.OrderedDict([
     # key: (取值域/口径, 代码依据, 被排除的合法段)
     ("size", ("函数字节数 = end - va；打分用 sim_log(eps=0.4) 饱和",
               "FP.__init__ `fe['size']`；`sim_log`；`Pool.window` [0.70,1.40]",
-              "窗口外的候选**根本不参与排序**（真配对 3.0% 落在窗外）；比值超出 e^±0.4 ⇒ 相似度夹到 0")),
+              "窗口外的候选**根本不参与排序**；比值超出 e^±0.4 ⇒ 相似度夹到 0")),
     ("hist", ("原始助记符计数（Counter），cos 相似度", "`fe['hist']`；`cos_hist`",
               "无（但权重默认 0；`mn_id` 的 16 位哈希有 0~1 对碰撞）")),
     ("gram", ("助记符 id 序列的三元组集合（Jaccard）",
@@ -126,7 +126,7 @@ AUDIT_SPEC = collections.OrderedDict([
 # ===========================================================================
 # 2. 扫描：把**丢弃段**补出来（一次线性反汇编，x86-64）
 #
-# 与 `CF.scan_x86` 的过滤条件**逐条对齐**：本工具不重算 `scal` 本身（那在 v6 缓存里），
+# 与 `CF.scan_x86` 的过滤条件**逐条对齐**：本工具不重算 `scal` 本身（见主指纹缓存），
 # 只算「被同一个条件挡掉的那一段」，以及对每个条件计数（审计表要用比例）。
 # ===========================================================================
 _TOK2_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{1,}")
@@ -160,7 +160,7 @@ def _cstr_short(obj, va, limit=CF.MAX_STR, minlen=1, maxlen=3):
 
 
 def scan_x86_holes(obj, universe, verbose=True):
-    """扫一份 x86-64 构建，返回 {va: 漏洞字段 dict}（**与 v6 缓存同一套 universe**）。"""
+    """扫一份 x86-64 构建，返回 {va: 漏洞字段 dict}（**与主指纹缓存同一套 universe**）。"""
     from capstone import Cs, CS_ARCH_X86, CS_MODE_64
     from capstone.x86 import (X86_OP_IMM, X86_OP_MEM, X86_OP_REG,
                               X86_REG_RIP, X86_REG_RSP, X86_REG_RBP)
@@ -304,7 +304,8 @@ def scan_one(tag, force=False):
     if getattr(obj, "em", 62) != 62:
         T.die("%s 不是 x86-64（本工具只审同 ISA 那一半；跨 ISA 是 §35.6 的负结论）" % tag)
     feats = scan_x86_holes(obj, universe)
-    st = dict(tag=tag, feats=feats, nfunc=len(universe))
+    st = dict(tag=tag, feats=feats, nfunc=len(universe),
+              ends={va: item["end"] for va, item in universe.items()})
     with open(cp, "wb") as fh:
         pickle.dump(st, fh, protocol=4)
     return st
@@ -319,16 +320,17 @@ def cmd_scan(args):
 
 
 # ===========================================================================
-# 3. 把漏洞字段注入 v6 指纹（同 VA），并给出派生集合
+# 3. 把漏洞字段注入 主指纹（同起点和结束边界），并给出派生集合
 # ===========================================================================
 def inject(fps, tags):
     for tag in tags:
         st = scan_one(tag)
         fp = fps[tag]
         hf = st["feats"]
-        miss = sum(1 for va in fp.universe if va not in hf)
-        if miss:
-            T.die("%s：%d 个函数在漏洞扫描里找不到（universe 不一致，别混用）" % (tag, miss))
+        if (st.get("tag") != tag or st.get("nfunc") != len(fp.universe)
+                or hf.keys() != fp.universe.keys() or fp.feats.keys() != fp.universe.keys()
+                or st.get("ends") != {va: item["end"] for va, item in fp.universe.items()}):
+            T.die("%s 指纹与补扫缓存的起点或边界不一致，请重建两份缓存" % tag)
         for va in fp.universe:
             fe = fp.feats[va]
             h = hf[va]
@@ -481,7 +483,7 @@ def _run_jobs(fn, jobs, items, label):
     else:
         ctx = multiprocessing.get_context("fork")
         with ctx.Pool(processes=min(jobs, len(items))) as pool:
-            res = list(pool.imap_unordered(fn, items, chunksize=1))
+            res = pool.map(fn, items, chunksize=1)
     dt = time.time() - t0
     sys.stderr.write("[audit] %s：%d 项，jobs=%d，墙钟 %.1f s（%.2f s/项）\n"
                      % (label, len(items), min(jobs, max(1, len(items))), dt, dt / max(1, len(items))))
@@ -557,7 +559,7 @@ def mcnemar_exact(ha, hb):
 # 6. 配置表
 # ===========================================================================
 BASE = dict(CF.W_SAME)                       # 51 号基线（去泄漏重训后的默认）
-REF = dict(BASE, scal=0.5)                   # 57 号预注册选中值（留出半 78.2%）
+REF = dict(BASE, scal=0.5)                   # 历史对照取 scal=0.5，预注册配置取 0.25
 FIXED_2P4 = dict(gram=2.0, consts=0.25, shape=0.5, scal=0.5)
 
 
@@ -698,7 +700,7 @@ SIM_FEATURES = collections.OrderedDict([
 ])
 
 
-# 特征名 → v6 缓存里的字段名（`ncal`/`ncall` 没有字段，用 len()）
+# 特征名 → 主指纹缓存里的字段名（`ncal`/`ncall` 没有字段，用 len()）
 FIELD_OF = {
     "size": "size", "hist": "hist", "gram": "grams", "consts": "consts",
     "callee": "callee_sizes", "caller": "caller_sizes", "strs": "strs",
@@ -727,14 +729,16 @@ def cmd_audit(args):
     W = sys.stdout.write
     rng = random.Random(63)
 
-    # 真配对（331 个可测）与「同窗口随机候选」
+    # 对照样本由本次输入决定。用实际候选判断窗口召回。
     testable = pair.testable
     pairs = []
     for a in testable:
         pairs.append((a, pair.truth[a]))
     rand_pairs = []
+    keep = 0
     for a in testable:
         cands = pair.pool.window(lin.feats[a]["size"], CF.WIN_SAME)
+        keep += pair.truth[a] in cands
         if len(cands) > 1:
             for c in rng.sample(cands, min(8, len(cands))):
                 rand_pairs.append((a, c))
@@ -783,16 +787,14 @@ def cmd_audit(args):
                      round(ast - asr, 4), round(100 * nzt, 2), round(100 * nzr, 2)))
 
     # 窗口召回（size 的"丢弃段"）
-    ratios = [(win.feats[pair.truth[a]]["size"] + 1.0) / (lin.feats[a]["size"] + 1.0)
-              for a in testable]
-    keep = sum(1 for r in ratios if CF.WIN_SAME[0] <= r <= CF.WIN_SAME[1])
+    outside = len(testable) - keep
     W("\n-- size 的区间截断（候选窗口 [%.2f,%.2f]，`Pool.window`）--\n" % CF.WIN_SAME)
-    W("   真配对 size 比落在窗外的 %d/%d = %.1f%%（**这些样本 top-1 必错**）\n"
-      % (len(ratios) - keep, len(ratios), 100.0 * (len(ratios) - keep) / len(ratios)))
+    W("   实际候选窗未包含另一端的 %d/%d = %.1f%%（**这些样本 top-1 必错**）\n"
+      % (outside, len(testable), 100.0 * outside / len(testable)))
 
     # 丢弃量（IMM / 调用 / 字符串）——正对照 vs 目标
     W("\n== (B) 每个阈值**实际扔掉了多少**（只统计 Linux 一侧的指令/串）==\n\n")
-    W("%-34s %-14s %-14s %s\n" % ("阈值（代码里的那一行）", "正对照(348)", "目标(12736)", "评价"))
+    W("%-34s %-14s %-14s %s\n" % ("阈值（代码里的那一行）", f"正对照({len(named)})", f"目标({len(tgt)})", "评价"))
     def tot(addrs, field):
         return sum(lin.feats[a]["hole_cnt"][field] for a in addrs)
     def per(addrs, field):
@@ -824,8 +826,8 @@ def cmd_audit(args):
          100.0 * tot(tgt, "icalls") / (tot(tgt, "call_direct") or 1)))
 
     # 判定：丢弃段有没有携带信息
-    W("\n== (C) 每个「洞」的判定（判别力 = 真配对 sim 中位 − 同窗口随机 sim 中位）==\n\n")
-    W("%-16s %-10s %-12s %-12s %s\n" % ("洞", "空集率 正/目", "真配对 sim", "随机 sim", "判"))
+    W("\n== (C) 每个「洞」的判定（判别力 = 真配对 sim 均值 − 同窗口随机 sim 均值）==\n\n")
+    W("%-16s %-10s %-12s %-12s %s\n" % ("洞", "空集率 正/目", "真配对均值", "随机均值", "判"))
     verdicts = []
     for r in rows:
         if not r[0].startswith("hole:"):
@@ -861,8 +863,8 @@ def cmd_audit(args):
             fh.write("counter\tpos_total\ttgt_total\n")
             for lab, f, _ in lines:
                 fh.write("%s\t%d\t%d\n" % (lab, tot(named, f), tot(tgt, f)))
-            fh.write("# 窗口召回：真配对落在 [%.2f,%.2f] 内 %d/%d\n"
-                     % (CF.WIN_SAME[0], CF.WIN_SAME[1], keep, len(ratios)))
+            fh.write("# 窗口召回：按 Pool.window [%.2f,%.2f] 实际入选 %d/%d\n"
+                     % (CF.WIN_SAME[0], CF.WIN_SAME[1], keep, len(testable)))
         W("\n落盘：%s\n" % args.out)
     return rows
 
@@ -921,7 +923,8 @@ def cmd_boot(args):
     base = table.get("BASE")
     if base is None:
         base = res[0]
-    W("\n-- 与基线（51 号 72.7%%）的**配对**比较（同一批留出样本）--\n")
+    W("\n-- 与 %s（%.2f%%）的配对比较（同一批留出样本）--\n"
+      % (base["label"], 100 * base["b1"] / base["bn"]))
     W("%-46s %-10s %-22s %-22s %s\n"
       % ("配置", "Δtop-1", "配对 bootstrap 95% CI", "McNemar b/c", "p"))
     for r in res:
@@ -935,8 +938,9 @@ def cmd_boot(args):
              "  **显著**" if p < 0.05 else "  不显著"))
     if args.out:
         with open(args.out, "w", encoding="utf-8") as fh:
-            fh.write("# 任务 63 · 78.18%% 的 bootstrap 95%% 置信区间（B=%d，百分位法）\n" % args.B)
-            fh.write("# 留出半 n=%d（按 Linux 地址 sha1 奇偶分半，留出半不参与选择）\n" % len(pair.B))
+            fh.write("# 任务 63 · bootstrap 95%% 置信区间（B=%d，seed=%d，百分位法）\n"
+                     % (args.B, args.seed))
+            fh.write("# 留出半 n=%d（按 Linux 地址十六进制文本的 sha1 首字节奇偶分半，留出半不参与选择）\n" % len(pair.B))
             fh.write("label\tweights\tpoint\tn\tboot_lo\tboot_hi\twilson_lo\twilson_hi\t"
                      "delta_vs_base\tdlo\tdhi\tmcnemar_b\tmcnemar_c\tp\n")
             for r in res:

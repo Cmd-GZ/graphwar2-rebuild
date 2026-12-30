@@ -6,9 +6,9 @@
 Linux 目标 `.so` 有 13,263 个函数（= Ghidra 起点表口径）：
 
     527 个引用了 `src/*.rs` 的 `Location` ⇒ 已由 §37/§39/§40 定名或估名（348 + 179）
-    12,736 个**一个 `src/` Location 都不引用** ⇒ 三份符号表里都没有它们，名字要不回来了
+    12,736 个没有被此扫描器归入行号表。跨端符号、相邻片段和独立调用点仍可提供线索。
 
-本节不猜名字，只给这 12,736 个函数**结构身份**：
+这里给这 12,736 个起点提供两项结构信息：
 
     (a) 跨构建同源候选（这个 Linux 函数 ≈ Windows / Android 的哪个函数）
     (b) 结构角色（尺寸 / 指令构成 / 常量 / 被调者 / 调用者 / 引用字符串）
@@ -22,17 +22,17 @@ Linux 目标 `.so` 有 13,263 个函数（= Ghidra 起点表口径）：
 2. **正对照的分半与阈值必须先在调参半定，再在留出半报数**（`AGENTS.md` 合并纪律 A4）。
    真值 = `Location` 双向唯一锚定的「Linux 地址 ↔ Windows/Android 地址」对，
    它由编译期常量给出，**完全独立**于本工具的打分。
-3. **候选池 = 另一份构建的**整个函数宇宙**（Windows 51,985 / Android 12,609），
+3. **候选池 = 另一份构建的**整个函数宇宙**（Windows 55,282 / Android 12,609），
    不是"有名函数池"**。12,736 个的对应体大多本身也没名字，池子只放有名的就是作弊。
 
-## 四份构建的宇宙口径（与既有夹具/工具同一套，不是这里另起的）
+## 四份构建的扫描口径（cfgfp-v7，任务 51–72 的旧快照见 docs/02 §6）
 
 | 构建 | 口径 | 个数 |
 |---|---|---|
 | Linux 2026-08-28 | Ghidra 起点表 `funcstarts_ghidra_va.pkl`（与 `name_to_addr.tsv` 同口径） | 13,263 |
 | Android 2.0.60 | `.symtab` 的 FUNC 符号 | 12,609 |
-| Windows 2.0.60 | `.pdata` 的 `RUNTIME_FUNCTION` + 未被覆盖的 COFF FUNC 符号 | 51,985 |
-| Windows early2026 | 同上 | 43,096 |
+| Windows 2.0.60 | `.pdata` 的 `RUNTIME_FUNCTION` + 未被覆盖的 COFF FUNC 符号 | 55,282 |
+| Windows 2.0.50 | 同上 | 47,785 |
 
 ## 指纹字段（每份构建一份，缓存在 `.agent-work`，**不入库**）
 
@@ -161,7 +161,8 @@ OUT_TSV = os.path.join(FIXTURES, "callgraph_fingerprint.tsv")
 #            `shape`（操作数形状，机器码级三元组）/ `scal`（全部 IMM 立即数，含 <0x100）/
 #            `wconst`（宽常量 + f32/f64 位型的规范化数值）/ `stok`（真字符串内容的语义 token）。
 #            v5 的缓存**没有**这四个键，加载会直接报错，不会静默降级。
-CACHE_VERSION = "cfgfp-v6"
+#   v7：Windows 按记录在 .pdata 以外的每个 COFF FUNC 起点切分。
+CACHE_VERSION = "cfgfp-v7"
 
 STR_SECTIONS = (".rodata", ".data.rel.ro", ".data.rel.ro.local", ".rdata", ".rdata$r")
 MAX_STR = 96
@@ -386,7 +387,7 @@ def stable_hash(items, n=16):
 # ===========================================================================
 # 2. 扫描：一次线性反汇编，产出全部指纹（两份 ISA 各一个实现）
 # ===========================================================================
-def disasm_all(cs, code, base, end, align=4):
+def disasm_all(cs, code, base, end, align=4, *, lite=False):
     """容错线性反汇编：解码失败就跳过 `align` 字节重来。
 
     **为什么必须有这个**：capstone 的 `cs.disasm` 在遇到第一个解不出的字时就结束生成器，
@@ -394,14 +395,19 @@ def disasm_all(cs, code, base, end, align=4):
     （= 51.6% 的字节），**后半个 `.text` 全部函数是零指令** —— 这不是"没有函数"，
     是扫描器自己停了。改成跳洞之后覆盖率见 `build` 打印的 `漏洞` 列。
     """
+    decode = cs.disasm_lite if lite else cs.disasm
     addr = base
     holes = 0
     while addr < end:
         got = False
-        for insn in cs.disasm(code[addr - base:], addr):
+        # Capstone allocates instruction detail for the entire request.
+        # 16 bytes cover the longest x86 instruction and leave every batch complete.
+        offset = addr - base
+        limit = 4096
+        for insn in decode(code[offset:offset + 16 * limit], addr, limit):
             got = True
             yield insn
-            addr = insn.address + insn.size
+            addr = insn[0] + insn[1] if lite else insn.address + insn.size
         if not got:
             holes += 1
             addr += align
@@ -1341,7 +1347,7 @@ def cmd_verify(args):
 
 
 def target_addrs(fps):
-    """没有 `src/*.rs` Location 的 Linux 函数（= 名字要不回来的那批）。"""
+    """按 loc_keys 判定的 Linux 行号表外起点。"""
     lin = fps["linux"]
     out = [va for va in sorted(lin.universe) if not loc_keys(lin, va)]
     return out
@@ -2581,23 +2587,13 @@ def apply_gates(rows):
 
 
 PREAMBLE = (
-    "# 由 tools/callgraph_fingerprint.py runall/run + merge 生成，不要手改（重跑会覆盖）。\n"
-    "# 目标：Linux 2.0.60 里**不引用任何 src/*.rs panic::Location** 的函数"
-    "（三份符号表都没有它们，名字要不回来的那批）。\n"
-    "# 匹配**只**用结构：size / 指令三元组 gram / 常量 / 调用者；不读名字、不读地址、不读 Location 键。\n"
-    "# ⚠ 去泄漏重训（docs/02 §35.3.1、§35.3）：发布版的 strs 特征其实就是 Location 的 file 字段"
-    "（正对照 348/348 带自己的 src/*.rs 串，目标集合 0/12736 带）⇒ 已**默认关掉**（权重 0）。\n"
-    "#   去掉泄漏后正对照 top-1：留出半 84.2% → 73.3%（只关 strs）/ 72.7%（重训默认）；"
-    "top-5 93.3% → 88.5%。调参半 81.9% / 91.6%。\n"
-    "#   去掉**一切** Rust 源文件路径之后的字符串（strs_s）实测也不出力（两半 0/331 翻转），权重同样为 0。\n"
-    "# tier=高置信同源：分数>=0.65 且 margin>=0.05 且**全局单射**（merge 对全量重算，一个目标只许一行认领）。\n"
-    "# 精度口径：**只在「已定名 348」上测过**。高置信档 留出半 95.8%（n=72）/ 调参半 100%（n=74）；"
-    "但**全体** top-1 只有 72.7%（留出半）⇒ 引用档位精度时必须同时给覆盖率，"
-    "否则会把 72.7% 误读成 95.8%。对 12,736 只能说「结构同源候选」。\n"
-    "# note=small-uncalibrated 表示 size<256 B——正对照这一档两半合计只有 20/27 = 74%，精度没有实测支撑。\n"
-    "# note=multi-claim 表示有别的 Linux 函数也认领同一个 Windows 目标（≥2 抢 1）⇒ 已降一档。\n"
-    "# nstrs = 引用到的**结构**字符串数（已扣掉 Rust 源文件路径）；含泄漏的原始串数要看 `probe`。\n"
-    "# android_cand_* 是跨 ISA 候选，实测 top-1 只有 6.5%，**不是证据**，只作结构角色参考。\n"
+    "# 由 re/tools/callgraph_fingerprint.py runall/run + merge 生成。跨端候选均需独立复核。\n"
+    "# 目标：Linux 2.0.60 按 loc_keys 未归入项目行号表的起点。分段会把入口与行号分开。\n"
+    "# Windows 2.0.60：.pdata + 各个未覆盖的 COFF FUNC，区间可能含填充。历史对照见 re/docs/02-module-map.md §6。\n"
+    "# 默认 W_SAME 用尺寸、指令三元组、常量和调用者。strs 会泄漏 Rust 路径，默认权重为 0。\n"
+    "# tier=高置信同源：score>=0.65、margin>=0.05 且通过 merge 的全局单射检查。档位只描述候选。\n"
+    "# note=small-uncalibrated 表示 size<256 B，历史样本少。multi-claim 表示多个高分候选争用同一目标。\n"
+    "# nstrs 已扣除 Rust 源文件路径。android_cand_* 为跨 ISA 线索。\n"
 )
 COLS = ("linux_addr", "size", "ninsn", "hist_hash", "ncallees", "ncallers", "nstrs",
         "match_build", "match_addr", "score", "margin", "tier", "android_cand_addr",

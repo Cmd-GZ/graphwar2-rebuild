@@ -64,7 +64,8 @@ import rust_sym                              # noqa: E402  「哪条符号属于
 # 否则会静默吃旧缓存（sym_match §36.0 踩过这个坑，这里一开始就带着版本号）。
 # tw-v4：名字筛选从「含 graphwarrust / 以 _ZN 开头」收紧为 rust_sym.is_game_name
 #        （见 docs/02 §39）。缓存的 `names` 字段因此必须重算。
-CACHE_VERSION = "tw-v4"
+# tw-v5：先收齐 .pdata 以外的所有 COFF FUNC，再估计区间上界。
+CACHE_VERSION = "tw-v5"
 
 DEFAULT_LINUX = os.path.join(SM.GW2, ".reference/steam/2026-08-28/libgraphwarrust.so")
 DEFAULT_ANDROID = os.path.join(SM.GW2, ".reference/steam/android-2.0.60/libgraphwarrust.so")
@@ -358,30 +359,40 @@ def pe_universe(pe):
     「下一个起点减本起点」这种反推。GNU COFF 的函数符号 size 存的是 TagIndex、
     不是字节数（只有 MSVC 才对），所以符号不能用来自定边界。
     """
+    text = pe.sec[".text"]
+    lo, hi = text["addr"], text["addr"] + text["vsize"]
     out = {}
-    for begin, end, _u in pe.pdata():
+    previous_end = lo
+    for begin, end in sorted({(a, b) for a, b, _ in pe.pdata()}):
+        if not previous_end <= begin < end <= hi:
+            raise ValueError(f"overlapping or out-of-text .pdata range {begin:#x}..{end:#x}")
         out[begin] = dict(va=begin, end=end, name=[])
-    starts = sorted(out)
+        previous_end = end
+
+    # Only the recorded half-open intervals can absorb an interior symbol.
+    pdata_starts = sorted(out)
     merged = 0
     for name, va, is_func in pe.coff_symbols():
         if not is_func:
             continue
-        if va in out:
-            out[va]["name"].append(name)
-            continue
-        i = bisect.bisect_right(starts, va) - 1
-        if i >= 0 and starts[i] <= va < out[starts[i]]["end"]:
-            out[starts[i]]["name"].append(name)          # 落在已覆盖的函数体内 ⇒ 同一函数
-            merged += 1
-            continue
-        j = bisect.bisect_right(starts, va)
-        nxt = starts[j] if j < len(starts) else pe.sec[".text"]["addr"] + pe.sec[".text"]["vsize"]
-        out[va] = dict(va=va, end=nxt, name=[name])
-        starts = sorted(out)
+        if not lo <= va < hi:
+            raise ValueError(f"COFF FUNC outside .text at {va:#x}")
+        owner = owner_of(pdata_starts, out, va)
+        if owner is None:
+            out.setdefault(va, dict(va=va, end=None, name=[]))["name"].append(name)
+        else:
+            out[owner]["name"].append(name)
+            merged += owner != va
+    # A COFF-only end bounds the search, including possible alignment padding.
+    starts = sorted(out)
+    for va, following in zip(starts, starts[1:] + [hi]):
+        if out[va]["end"] is None:
+            out[va]["end"] = following
+        out[va]["name"].sort()
     if merged:
         sys.stderr.write("[3way] %s: %d 个 COFF 函数符号落在 .pdata 的某个函数体内（并入）\n"
                          % (os.path.basename(pe.path), merged))
-    return out
+    return {va: out[va] for va in starts}
 
 
 def owner_of(starts, universe, va):

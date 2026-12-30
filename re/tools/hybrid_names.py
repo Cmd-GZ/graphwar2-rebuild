@@ -63,7 +63,7 @@
 ## 复跑
 
 ```bash
-export PY=<repo>/.venv/bin/python  CFGFP_CACHE=<cfgfp-v6 缓存目录>     # 缓存 366 MB，不入库
+export PY=<repo>/.reference/venv/bin/python  CFGFP_CACHE=<cfgfp-v7 缓存目录>  # 不入库
 # ① 指纹 top-2（REF）。8 进程在本机会 OOM（win 池 1.12 GB RSS/进程），逐分片串行更稳：
 for i in 0 1 2 3 4 5 6 7; do $PY tools/callgraph_gpu_sim.py cpu --weights "scal=0.25" \
     --topk 2 --shard $i/8 --out fp$i.tsv; done

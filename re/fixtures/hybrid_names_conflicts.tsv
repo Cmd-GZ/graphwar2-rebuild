@@ -189,7 +189,7 @@ x86_addr	order_tier	order_name	fp_top1_addr	fp_score	fp_margin	fp_name	adopted_m
 0x4f8c10	A	graphwar_player_screen_control::GraphwarPlayerScreenControl::load_hats	0x180039ba0	0.57575757575757569	0	graphwar_player_screen_control::GraphwarPlayerScreenControl::load_faces	fp
 0x4f8d00	A	graphwar_function_input::GraphwarFunctionInput::__virtual_call	0x1800284f0	0.5989233395503244	0	graphwar_function_input::GraphwarFunctionInput::__default_virtual_call	fp
 0x503940	A	effect_drawer::EffectDrawer::__default_virtual_call	0x1800be010	0.5989233395503244	0	effect_drawer::EffectDrawer::__virtual_call	fp
-0x519820	none	graphwar_game_server::GameServerData::subscribe_to_room_info_updates	0x180102480	0.81818181818181823	0	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp
+0x519820	none	graphwar_game_server::GameServerData::subscribe_to_room_info_updates	0x18004b340	0.81818181818181823	0	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp
 0x519840	B	graphwar_game_server::GraphwarGameServer::setup_level	0x180134570	0.76238503994275097	0.35344659811667384	graphwar_tick_handler::GraphwarTickHandler::tick	fp
 0x519950	B	graphwar_game_server::GraphwarGameServer::get_server_port	0x180190020	0.9253409111889308	0.043226791458117808	graphwar_effect_manager::_::deserialize	fp
 0x519ba0	B	graphwar_game_server::GraphwarGameServer::new	0x1801363f0	0.59510929012875002	0.070431229269994122	graphwar_target_manager::GraphwarTargetManager::new	fp

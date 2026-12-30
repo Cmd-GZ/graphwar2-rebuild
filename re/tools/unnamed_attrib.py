@@ -75,7 +75,7 @@ import sym_match as SM                       # noqa: E402  Elf / demangle / name
 import three_way_match as TWM               # noqa: E402  Pe / universe / Location 桥 / 余弦
 import rust_sym                             # noqa: E402  「哪条符号属于 graphwarrust」的唯一判据
 
-SCHEMA = "ua-v2"
+SCHEMA = "ua-v3"
 SRC_PREFIX = "src/"
 
 DEFAULT_LINUX = TWM.DEFAULT_LINUX

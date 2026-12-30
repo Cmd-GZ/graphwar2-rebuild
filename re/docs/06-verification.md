@@ -22574,3 +22574,99 @@ P=.reference/venv/bin/python
 ```
 
 〔观测〕本轮开发库前两次严格自检各完成 34 组 783 项，分别因 41 和 2 条三角剖分错误判失败。首条分别在 `level_rules` 与 `fire_fx` 两组尾之间、`audio` 与 `level_rules` 两组尾之间。第三次未改代码和检查条件，24 份脚本和 783 项自检通过。另用 [§814](#814-自检中同一粒子的五次绘制拒绝) 的观察方法跑三次、普通诊断一次，都未捕获拒绝。前两次顶点和调用者未知，保留 C-35。
+
+## 900. Windows 展开区间之间还有哪些入口
+
+〔观测〕旧 `three_way_match.pe_universe` 把刚见到的 COFF 函数也加入覆盖检查。它的推测终点可以覆盖后续符号，反转符号遍历顺序就会改变输出。Windows 2.0.60 的 `0x18044bf30` 是一个返回真的 `Cursor` 方法，执行体三字节。下一符号 `TransferEncoding::from_str` 从 `0x18044bf40` 起，`0x18044fe0a` 直接调到那里。旧程序把两者合为 528 字节。只让 `.pdata` 明载的左闭右开区间吸收内部别名，得到 16 和 512 字节两段。〔未知〕COFF 单独给出的起点只能把扫描限制到下一个入口或节末。区间可能含对齐填充，不能把长度当作源码函数体长度。
+
+〔观测〕用 [桌面清单](../fixtures/desktop_history.tsv) 的 SHA-256 逐份确认身份，再由 GNU `objdump -h/-p/-t` 分别读节、展开表和符号，以有序区间扫描独立核对起止、别名和末字节归属。十份 DLL 倒序枚举符号后结果也相同。两个 2.0.53 按清单号区分。
+
+| 构建 | `.pdata` 起点 | 区间外 COFF 起点 | 合计 |
+|---|---:|---:|---:|
+| w45 | 41,403 | 6,538 | 47,941 |
+| w47 | 42,648 | 6,756 | 49,404 |
+| w48 | 42,649 | 6,756 | 49,405 |
+| w50 | 39,979 | 7,806 | 47,785 |
+| w53a | 48,797 | 6,362 | 55,159 |
+| w53b | 48,792 | 6,369 | 55,161 |
+| w54 | 48,802 | 6,378 | 55,180 |
+| w56 | 48,852 | 6,393 | 55,245 |
+| w57 | 48,915 | 6,414 | 55,329 |
+| w60 | 48,853 | 6,429 | 55,282 |
+
+〔观测〕两份用于结构匹配的构建还逐槽读取了磁盘小端指针。分母限当前解析器能指到函数窗口的静态槽。表中旧值取 `50a7f6ca` 工具，同一 DLL、同一 Linux 键集与新窗口比较。新起点包含第三方库。
+
+| 构建 | 旧起点 → 新起点 | 旧段缩短 | 新起点数增量 | 槽值正好等于首址 | 可解析的指针调用点 / 未解析 |
+|---|---:|---:|---:|---:|---:|
+| w60 | 51,985 → 55,282 | 1,223 | 3,297 | 10,638 → 13,856 / 13,856 | 1 / 15,837 |
+| w50 | 43,096 → 47,785 | 1,588 | 4,689 | 5,378 → 7,350 / 7,350 | 1 / 51,110 |
+
+〔观测〕按 `(build, va)` 联合键重算 [四库逐入口表](../fixtures/callgraph_indirect.tsv) 共 128,939 行。固定扫描器只换 Windows 窗口，Linux 13,263 行、Android 12,609 行不变。和旧发布表相比，Android 另有 189 行仅取址计数变化。用 64 片重扫，保留 1,682 个立即数候选，单独扣除 306 个 `adrp+add` 候选，逐地址复现旧值。〔未知〕旧发布表的实际生成次序未定。跨指令跟踪和落在窗口内的数据都可产生取址候选，不能据此认定有函数指针调用。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/pe_history.py
+"$P" -B -m unittest discover -s re/tools -p 'test_three_way_match.py'
+```
+
+## 901. 如何避免并行切开一条调用
+
+〔观测〕Linux 划为 64 片时，第 22 个内部切点是起点表下标 4,559 的 `0x598134`，落在 `0x598131` 的 `lea` 末字节。从这里解码会漏掉 `0x598135` 经 `0x9bc508` 的调用。同一函数在 `0x598145` 再用同槽，所以只查去重边不会报警。旧工具的 7 片对照没有触及这个切点。现沿用串行解码起点和跳洞规则，使跨界指令完整留在左片。函数归属仍按原起点表查找。
+
+〔观测〕在四份构建分别以 `--jobs 1` 和 `--jobs 16` 强制重建，除耗时、进程数与分片数，图缓存字段全部相同。Linux 另逐项对比 1 与 64 片的调用、写槽和取址记录。已知槽 `0x9bac98 → 0x3c2530`、`0x9bc020 → 0x8abca0`、`0x4b2890` 的调用及合成多目标槽均通过。65,597 个间接调用点中 52,577 个落定，去重得 28,432 对边。34,374 个有归属目标的直接调用点对应 22,504 对边。`ncal_direct` 留重复，`ncal_ptr` 按目标去重，合并两类时又对并集去重。
+
+〔观测〕旧 `discrim` 为 `ncal/ncall` 的 `after` 选中地址列，再按跨库地址集合算交并比，两行全零。换回计数列 `ncallee_a/ncaller_a` 与 `sim_log` 后，用 `81d77af3` 的三份命名表和旧 Windows 窗口逐字节复现 [任务 70 判别表](../fixtures/callgraph_indirect_discrim70.tsv)。覆盖率仍按列表是否非空。扩展权重现在单列显示，27 组网格不再共用三种标签，排序和并列规则保留。旧实验第 3 组还继承了直接 `caller` 权重。
+
+〔观测〕[任务 70 旧表](../fixtures/callgraph_indirect_bench70.tsv) 的 `REF` 与 `PICK` 分别为 129/165、126/165。现有 333 对可测样本按历史规则分为调参 166、留出 167。修正窗口后，`REF` 留出 131/167，网格选中基线加 `callee_a=0.25`，留出 124/167。此处同时涉及权重、重复边和候选窗口，不能归结为指针调用本身的收益。保留旧 `*70.tsv`，现行结果用下列命令输出到临时目录。
+
+```bash
+P=.reference/venv/bin/python
+I=re/tools/callgraph_indirect.py
+D=$(mktemp -d)
+"$P" -B "$I" build --jobs 16 --force
+"$P" -B "$I" selftest
+"$P" -B "$I" graph --tag linux
+"$P" -B "$I" emit
+for cmd in cover discrim pairs bench; do
+  "$P" -B "$I" "$cmd" --out "$D/$cmd.tsv"
+done
+"$P" -B -m unittest discover -s re/tools -p 'test_callgraph_indirect.py'
+```
+
+## 902. 补全起点后有多少候选受影响
+
+〔观测〕以 `50a7f6ca` 为旧候选基线。固定四份原件和命名输入，旧扫描窗口能逐字节重建三张部署表。换窗口后重算[行号表外指纹](../fixtures/callgraph_fingerprint.tsv)、[混合候选](../fixtures/hybrid_names.tsv)和[双轴冲突](../fixtures/hybrid_names_conflicts.tsv)。12,736 个指纹行与 527 个项目行号键不相交，两表并集仍是 13,263 个 Linux 起点。未将 Windows 新入口加入分母。
+
+| 对象 | 变化 | 证据边界 |
+|---|---|---|
+| 行号表外 12,736 行 | 1,370 行数据变化，1,196 行首选地址改变，118 行档位改变 | 后两类可重叠。两个换了首选的旧高置信样本 `0x5baf70`、`0x8c1e80` 降至歧义、未知 |
+| 全部 13,263 行混合候选 | 142 行数据变化，125 行换名 | 61 行改成另一个指纹名，42 行不再给名，22 行开始给名 |
+| 两轴候选冲突 | 202 个地址相同，仅 `0x519820` 的指纹名与伙伴地址变了 | 首选改为 `GraphwarTurnManager` 的订阅方法，分差仍为零 |
+
+〔观测〕`0x519820` 的[原裁决](../fixtures/c08_adjudications.tsv)保留旧指纹名。注册表 `0x962890`、闭包槽 `0x9628b0` 及对 `0x3d13b0` 的调用支持 `GraphwarTickHandler::new` 的闭包。`tick_lifecycle.py` 在五份原库和两份 Linux 复原库重跑通过。该地址的两个旧候选和新指纹候选都不能取代调用证据。C-08 不变。
+
+〔逐位〕两种窗口生成的三向表 945 行数据、边界表和 527 行函数表分别相同。另跑 `boundary_audit.py --control`、`--check` 和 `function_coverage.py --check`。按 [§259](#259-函数字符串和候选地址的复核) 订正的 326 行重算，两种窗口的纯指纹、顺序、混合命中分别为 274、69、290。留出逐行表只有一行分数变动。保留旧 `hybrid_names_eval.tsv` 与 `hybrid_names_holdout_rows.tsv`，它们使用更正前的两项标签。
+
+〔观测〕核对任务 63 的 [CI 表](../fixtures/fingerprint_ci63.tsv) 和 [任务 72 的分组](../fixtures/fingerprint_holdout72.tsv)。只在 `5178f7ad` 的三张命名输入下重放 331 对分组，留出 165。`BASE`、`REF`、预注册配置的首选命中分别为 120、129、126。旧表中的 95% 区间 72.12%–84.24% 属于 `REF`（`scal=0.5`）。同法对 `scal=0.25` 计算为 69.70%–82.42%。现行命名表可测 333 对，留出 167，三项变成 122、131、128。两次都用 2,000 次百分位重采样、种子 63。两组样本均用于评估匹配方法，不能外推为源码完成率。
+
+复跑从仓库根目录执行。按 §901 重建图。下例把评估文件另存，避免覆盖历史表。重放 165 条留出时，在独立副本取 `5178f7ad:fixtures/` 的 `name_to_addr.tsv`、`name_to_addr_v2.tsv` 和 `windows_name_to_addr.tsv` 替换该副本的三项输入再跑 `boot`。主仓库留用现行表。
+
+```bash
+P=.reference/venv/bin/python
+D=$(mktemp -d)
+"$P" -B re/tools/three_way_match.py --out "$D/names.tsv" build
+"$P" -B re/tools/callgraph_fingerprint.py runall --shards 12 --jobs 4 --out "$D/full.tsv"
+cmp "$D/full.tsv" re/fixtures/callgraph_fingerprint.tsv
+for i in {0..7}; do
+  "$P" -B re/tools/callgraph_gpu_sim.py cpu --weights scal=0.25 \
+    --topk 2 --shard "$i/8" --out "$D/fp$i.tsv"
+done
+"$P" -B re/tools/hybrid_names.py build --fp "$D"/fp*.tsv \
+  --out "$D/hybrid.tsv" --conflicts "$D/conflicts.tsv"
+cmp "$D/hybrid.tsv" re/fixtures/hybrid_names.tsv
+cmp "$D/conflicts.tsv" re/fixtures/hybrid_names_conflicts.tsv
+"$P" -B re/tools/hybrid_names.py eval --fp "$D"/fp*.tsv \
+  --out "$D/eval.tsv" --rows-out "$D/rows.tsv" --conflicts-out "$D/holdout.tsv"
+"$P" -B re/tools/fingerprint_audit.py boot --jobs 3 \
+  --configs BASE,REF,scal=0.25 --B 2000 --seed 63 --out "$D/boot.tsv"
+```

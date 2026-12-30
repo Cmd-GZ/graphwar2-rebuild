@@ -315,8 +315,8 @@ x86_addr	mode	name	confidence	basis
 0x3c1b40	fp	graphwar_team_manager::GraphwarTeamManager::get_most_empty_team	fp:高置信同源:score=0.9142:margin=0.4200	R2:outside-D2
 0x3c1cf0	fp	graphwar_team_manager::GraphwarTeamManager::send_all_info_events	fp:高置信同源:score=0.6617:margin=0.3317	R2:outside-D2
 0x3c1f40	fp	graphwar_team_manager::GraphwarTeamManager::handle_entity_removed_event	fp:未知:score=0.2720:margin=0.0340	R2:outside-D2
-0x3c1f80	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x3c1fa0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x3c1f80	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x3c1fa0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x3c1fc0	fp	graphwar_team_manager::GraphwarTeamManager::new	fp:歧义:score=0.7521:margin=0.0000	R2:outside-D2
 0x3c2120	fp	graphwar_team_manager::GraphwarTeamManager::get_team	fp:高置信同源:score=0.9064:margin=0.1410	R2:outside-D2
 0x3c2310	fp	graphwar_team_manager::_::deserialize	fp:高置信同源:score=0.9122:margin=0.1393	R2:outside-D2
@@ -329,8 +329,8 @@ x86_addr	mode	name	confidence	basis
 0x3c66a0	fp	graphwar_life_manager::GraphwarLifeManager::get_all_entities	fp:推断同源:score=0.5518:margin=0.1738	R2:outside-D2
 0x3c6a10	fp	graphwar_plane_pos_manager::GraphwarPlanePosManager::send_all_info_events	fp:推断同源:score=0.5834:margin=0.3022	R2:outside-D2
 0x3c6b40	fp	graphwar_plane_pos_manager::GraphwarPlanePosManager::handle_entity_removed_event	fp:高置信同源:score=0.6722:margin=0.0554	R2:outside-D2
-0x3c6cf0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x3c6d10	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x3c6cf0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x3c6d10	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
 0x3c6d30	fp	graphwar_team_manager::GraphwarTeamManager::new	fp:歧义:score=0.7521:margin=0.0000	R2:outside-D2
 0x3c6e90	none			R4:no-canon-name
 0x3c7020	none			R4:no-canon-name
@@ -550,13 +550,13 @@ x86_addr	mode	name	confidence	basis
 0x3ef5f0	fp	graphwar_lobby_control::GraphwarLobbyControl::show_local_button	fp:高置信同源:score=0.8143:margin=0.2013	R2:outside-D2
 0x3ef7c0	fp	graphwar_lobby_control::GraphwarLobbyControl::show_global_button	fp:歧义:score=0.6448:margin=0.0470	R2:outside-D2
 0x3ef990	fp	graphwar_lobby_control::GraphwarLobbyControl::new	fp:高置信同源:score=0.8023:margin=0.3469	R2:outside-D2
-0x3f0070	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
-0x3f0090	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x3f0070	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x3f0090	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
 0x3f00b0	fp	function_button_manager::FunctionButtonManager::find_buttons	fp:歧义:score=0.6471:margin=0.0066	R2:outside-D2
 0x3f0270	fp	function_button_manager::FunctionButtonManager::new	fp:歧义:score=0.8501:margin=0.0099	R2:outside-D2
 0x3f06b0	fp	function_button_manager::FunctionButtonManager::new	fp:高置信同源:score=0.7218:margin=0.3912	R2:outside-D2
 0x3f0e40	fp	function_history_recorder::FunctionHistoryRecorder::handle_function_fire_event	fp:推断同源:score=0.5909:margin=0.2738	R2:outside-D2
-0x3f1080	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x3f1080	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x3f10a0	fp	function_history_recorder::FunctionHistoryRecorder::new	fp:高置信同源:score=0.7688:margin=0.1280	R2:outside-D2
 0x3f11e0	fp	graphwar_obstacle_manager::GraphwarObstacleData::draw_circle	fp:推断同源:score=0.5118:margin=0.2838	R2:outside-D2
 0x3f15b0	fp	graphwar_obstacle_manager::GraphwarObstacleManager::is_obstacle	fp:高置信同源:score=0.7875:margin=0.3857	R2:outside-D2
@@ -567,7 +567,7 @@ x86_addr	mode	name	confidence	basis
 0x3f1e50	fp	graphwar_obstacle_manager::GraphwarObstacleManager::generate_obstacles	fp:未知:score=0.4060:margin=0.0810	R2:outside-D2
 0x3f20f0	fp	graphwar_life_manager::GraphwarLifeManager::set_queued_death	fp:歧义:score=0.7727:margin=0.0016	R2:outside-D2
 0x3f2360	fp	graphwar_obstacle_manager::GraphwarObstacleManager::new	fp:高置信同源:score=0.7505:margin=0.2151	R2:outside-D2
-0x3f2460	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x3f2460	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x3f2480	none			R4:no-canon-name
 0x3f27d0	none			R4:no-canon-name
 0x3f3890	none			R4:no-canon-name
@@ -1031,7 +1031,7 @@ x86_addr	mode	name	confidence	basis
 0x435ce0	none			R4:no-canon-name
 0x435e20	none			R4:no-canon-name
 0x435ee0	none			R4:no-canon-name
-0x435f40	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x435f40	none			R4:no-canon-name
 0x435f50	none			R4:no-canon-name
 0x435f60	none			R4:no-canon-name
 0x435f70	none			R4:no-canon-name
@@ -1273,28 +1273,28 @@ x86_addr	mode	name	confidence	basis
 0x454020	fp	graphwar_life_manager::GraphwarLifeManager::handle_tick_event	fp:推断同源:score=0.5814:margin=0.2048	R2:outside-D2
 0x454120	fp	graphwar_life_manager::GraphwarLifeManager::send_all_info_events	fp:推断同源:score=0.6406:margin=0.2764	R2:outside-D2
 0x454420	fp	graphwar_life_manager::GraphwarLifeManager::handle_entity_removed_event	fp:高置信同源:score=0.6594:margin=0.3672	R2:outside-D2+R3:conflict
-0x454730	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x454750	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
-0x454770	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x454730	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x454750	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x454770	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x454790	fp	graphwar_life_manager::GraphwarLifeManager::new	fp:高置信同源:score=0.7769:margin=0.0753	R2:outside-D2
 0x454950	fp	graphwar_life_manager::GraphwarLifeManager::get_alive	fp:高置信同源:score=0.9048:margin=0.1424	R2:outside-D2
 0x454b40	fp	graphwar_life_manager::GraphwarLifeManager::set_alive	fp:高置信同源:score=0.6531:margin=0.2103	R2:outside-D2
 0x454d80	fp	graphwar_rank_manager::GraphwarRankManager::send_all_info_events	fp:推断同源:score=0.5563:margin=0.0690	R2:outside-D2
 0x454e80	fp	graphwar_color_manager::GraphwarColorManager::handle_entity_removed_event	fp:歧义:score=0.5932:margin=0.0000	R2:outside-D2
-0x454ef0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x454f10	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x454ef0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x454f10	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
 0x454f30	fp	graphwar_team_manager::GraphwarTeamManager::new	fp:歧义:score=0.7521:margin=0.0000	R2:outside-D2
 0x455090	fp	graphwar_rank_manager::GraphwarRankManager::set_rank	fp:高置信同源:score=0.8035:margin=0.3365	R2:outside-D2
 0x455160	fp	graphwar_player_manager::GraphwarPlayerManager::send_all_info_events	fp:歧义:score=0.5644:margin=0.0164	R2:outside-D2
 0x455250	fp	graphwar_player_manager::GraphwarPlayerManager::handle_entity_removed_event	fp:推断同源:score=0.5662:margin=0.2767	R2:outside-D2
-0x4553d0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
-0x4553f0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x4553d0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x4553f0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x455410	fp	graphwar_team_manager::GraphwarTeamManager::new	fp:歧义:score=0.7521:margin=0.0000	R2:outside-D2
 0x455570	fp	graphwar_soldier_manager::GraphwarSoldierManager::send_all_info_events	fp:歧义:score=0.5644:margin=0.0164	R2:outside-D2
 0x455660	fp	function_drawer::FunctionDrawer::get_all_functions	fp:推断同源:score=0.5058:margin=0.1656	R2:outside-D2+R3:conflict
 0x4556d0	fp	graphwar_soldier_manager::GraphwarSoldierManager::handle_entity_removed_event	fp:未知:score=0.4251:margin=0.1331	R2:outside-D2+R3:conflict
-0x455720	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x455740	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x455720	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x455740	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
 0x455760	fp	graphwar_team_manager::GraphwarTeamManager::new	fp:歧义:score=0.7521:margin=0.0000	R2:outside-D2
 0x4558c0	fp	graphwar_function_manager::GraphwarFunctionData::get_function	fp:高置信同源:score=0.7324:margin=0.3980	R2:outside-D2
 0x455a40	fp	graphwar_function_manager::GraphwarFunctionData::get_function_fade_on_tick	fp:高置信同源:score=0.8078:margin=0.3499	R2:outside-D2
@@ -1320,9 +1320,9 @@ x86_addr	mode	name	confidence	basis
 0x459690	fp	graphwar_client_connection_handler::GraphwarClientConnectionHandler::forward_event	fp:高置信同源:score=0.6662:margin=0.1747	R2:outside-D2
 0x459840	fp	graphwar_game_server::GraphwarGameServer::is_game_info_updated	fp:高置信同源:score=0.7940:margin=0.0833	R2:outside-D2
 0x459950	fp	graphwar_client_connection_handler::GraphwarClientConnectionHandler::handle_connected_to_server	fp:未知:score=0.3429:margin=0.1221	R2:outside-D2
-0x459990	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
-0x4599b0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x4599d0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x459990	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x4599b0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x4599d0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x4599f0	fp	graphwar_client_connection_handler::GraphwarClientConnectionHandler::new	fp:高置信同源:score=0.6670:margin=0.2590	R2:outside-D2
 0x459f20	fp	graphwar_client_connection_handler::GraphwarClientConnectionHandler::tick	fp:推断同源:score=0.5630:margin=0.2497	R2:outside-D2
 0x45a340	fp	graphwar_client_connection_handler::GraphwarClientConnectionHandler::connect	fp:高置信同源:score=0.7553:margin=0.2754	R2:outside-D2
@@ -1330,12 +1330,12 @@ x86_addr	mode	name	confidence	basis
 0x45a6b0	fp	graphwar_server_connection_handler::GraphwarServerConnectionHandler::handle_clear_bans_request_event	fp:未知:score=0.4934:margin=0.2751	R2:outside-D2
 0x45a7b0	fp	graphwar_server_connection_handler::GraphwarServerConnectionHandler::handle_connection_removed_event	fp:推断同源:score=0.6486:margin=0.2684	R2:outside-D2
 0x45aab0	none			R4:no-canon-name
-0x45ac70	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x45ac90	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x45acb0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x45acd0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
-0x45acf0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x45ad10	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x45ac70	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x45ac90	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x45acb0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x45acd0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x45acf0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x45ad10	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x45ad30	fp	graphwar_server_connection_handler::GraphwarServerConnectionHandler::handle_ban_connection_request_event	fp:高置信同源:score=0.7000:margin=0.3125	R2:outside-D2
 0x45b020	fp	graphwar_server_connection_handler::GraphwarServerConnectionHandler::subscribe_to_events_event_handler	fp:未知:score=0.4691:margin=0.2173	R2:outside-D2
 0x45b880	none			R4:no-canon-name
@@ -1481,8 +1481,8 @@ x86_addr	mode	name	confidence	basis
 0x463340	fp	graphwar_turn_manager::GraphwarTurnManager::get_current_turn_players	fp:高置信同源:score=0.8048:margin=0.1417	R2:outside-D2
 0x463460	fp	graphwar_turn_manager::GraphwarTurnManager::get_current_turn_soldiers	fp:高置信同源:score=0.8047:margin=0.1416	R2:outside-D2
 0x463580	fp	graphwar_turn_manager::GraphwarTurnManager::handle_entity_removed_event	fp:高置信同源:score=0.6895:margin=0.1039	R2:outside-D2
-0x463750	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
-0x463770	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x463750	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x463770	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x463790	fp	graphwar_turn_manager::GraphwarTurnManager::new	fp:歧义:score=0.7369:margin=0.0000	R2:outside-D2
 0x4638f0	fp	graphwar_turn_manager::GraphwarTurnManager::set_turn	fp:高置信同源:score=0.9283:margin=0.5580	R2:outside-D2
 0x463da0	fp	graphwar_turn_manager::GraphwarTurnManager::next_turn	fp:高置信同源:score=0.7217:margin=0.3642	R2:outside-D2
@@ -1492,13 +1492,13 @@ x86_addr	mode	name	confidence	basis
 0x465070	fp	graphwar_color_manager::GraphwarColorManager::init_team_colors	fp:高置信同源:score=0.7096:margin=0.3055	R2:outside-D2
 0x465460	fp	graphwar_color_manager::GraphwarColorManager::send_all_info_events	fp:推断同源:score=0.6102:margin=0.1051	R2:outside-D2
 0x465570	fp	graphwar_color_manager::GraphwarColorManager::handle_entity_removed_event	fp:歧义:score=0.5932:margin=0.0000	R2:outside-D2
-0x4655e0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x465600	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x4655e0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x465600	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
 0x465620	fp	graphwar_turn_manager::GraphwarTurnManager::new	fp:歧义:score=0.7369:margin=0.0000	R2:outside-D2
 0x465780	fp	graphwar_target_manager::GraphwarTargetManager::send_all_info_events	fp:歧义:score=0.5627:margin=0.0375	R2:outside-D2
 0x465870	fp	graphwar_target_manager::GraphwarTargetManager::handle_entity_removed_event	fp:未知:score=0.4968:margin=0.0693	R2:outside-D2
-0x4658d0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x4658f0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x4658d0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x4658f0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
 0x465910	fp	graphwar_turn_manager::GraphwarTurnManager::new	fp:歧义:score=0.7369:margin=0.0000	R2:outside-D2
 0x465a70	fp	graphwar_level_generator::GraphwarLevelGenerator::place_entity	fp:推断同源:score=0.6244:margin=0.2843	R2:outside-D2
 0x4661a0	fp	graphwar_level_generator::GraphwarLevelGenerator::generate_level	fp:高置信同源:score=0.6977:margin=0.3597	R2:outside-D2
@@ -1511,8 +1511,8 @@ x86_addr	mode	name	confidence	basis
 0x468c70	fp	graphwar_graphics_manager::GraphwarGraphicsManager::set_skin_graphics	fp:高置信同源:score=0.8392:margin=0.0981	R2:outside-D2+R3:conflict
 0x468d80	fp	graphwar_graphics_manager::GraphwarGraphicsManager::send_all_info_events	fp:推断同源:score=0.5899:margin=0.3518	R2:outside-D2
 0x469220	fp	graphwar_graphics_manager::GraphwarGraphicsManager::handle_entity_removed_event	fp:高置信同源:score=0.6619:margin=0.3181	R2:outside-D2+R3:conflict
-0x469350	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
-0x469370	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x469350	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x469370	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x469390	fp	graphwar_turn_manager::GraphwarTurnManager::new	fp:歧义:score=0.7369:margin=0.0000	R2:outside-D2+R3:conflict
 0x4694f0	fp	graphwar_module_container::GraphwarModuleContainer::add_module	fp:歧义:score=0.6411:margin=0.0000	R2:outside-D2
 0x469590	fp	graphwar_module_container::GraphwarModuleContainer::add_module	fp:歧义:score=0.6073:margin=0.0000	R2:outside-D2
@@ -1613,32 +1613,32 @@ x86_addr	mode	name	confidence	basis
 0x477140	fp	graphwar_game_state_manager::GraphwarGameStateManager::handle_new_connection_event	fp:高置信同源:score=0.7139:margin=0.3814	R2:outside-D2
 0x477410	fp	graphwar_game_state_manager::GraphwarGameStateManager::request_function_mode_change	fp:高置信同源:score=0.6530:margin=0.1387	R2:outside-D2+R3:conflict
 0x477540	fp	graphwar_game_state_manager::GraphwarGameStateManager::handle_connection_removed_event	fp:高置信同源:score=0.6666:margin=0.3077	R2:outside-D2+R3:conflict
-0x477ae0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x477b00	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x477b20	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x477ae0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x477b00	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x477b20	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x477b40	fp	graphwar_level_generator::GraphwarLevelGenerator::generate_level	fp:歧义:score=0.7273:margin=0.0000	R2:outside-D2
-0x477b60	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x477b80	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x477ba0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x477b60	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x477b80	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x477ba0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x477bc0	fp	graphwar_game_state_manager::GraphwarGameStateManager::new	fp:高置信同源:score=0.7367:margin=0.3589	R2:outside-D2
 0x477fa0	fp	graphwar_game_state_manager::GraphwarGameStateManager::set_lock	fp:歧义:score=0.5574:margin=0.0278	R2:outside-D2
 0x478010	fp	graphwar_game_state_manager::GraphwarGameStateManager::set_name	fp:高置信同源:score=0.6643:margin=0.3113	R2:outside-D2
 0x4780c0	fp	graphwar_game_state_manager::GraphwarGameStateManager::set_state	fp:高置信同源:score=0.7132:margin=0.3599	R2:outside-D2
 0x4782f0	fp	graphwar_color_manager::GraphwarColorManager::send_all_info_events	fp:歧义:score=0.5168:margin=0.0107	R2:outside-D2
 0x4783f0	fp	graphwar_target_manager::GraphwarTargetManager::handle_entity_removed_event	fp:未知:score=0.4968:margin=0.0693	R2:outside-D2
-0x478450	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x478470	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x478450	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x478470	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
 0x478490	fp	graphwar_turn_manager::GraphwarTurnManager::new	fp:歧义:score=0.7369:margin=0.0000	R2:outside-D2
 0x4785f0	fp	graphwar_computer_player_manager::GraphwarComputerPlayerManager::handle_tick	fp:推断同源:score=0.5150:margin=0.2486	R2:outside-D2
 0x478fc0	fp	graphwar_computer_player_manager::GraphwarComputerPlayerManager::add_computer_player	fp:高置信同源:score=0.6756:margin=0.2861	R2:outside-D2
 0x479520	fp	graphwar_computer_player_manager::GraphwarComputerPlayerManager::handle_turn_info_event	fp:推断同源:score=0.5868:margin=0.3263	R2:outside-D2
 0x47a300	fp	graphwar_computer_player_manager::GraphwarComputerPlayerManager::computer_function_thread	fp:推断同源:score=0.6197:margin=0.2491	R2:outside-D2
 0x47a520	fp	graphwar_computer_player_manager::GraphwarComputerPlayerManager::handle_entity_removed_event	fp:推断同源:score=0.5930:margin=0.0709	R2:outside-D2
-0x47a6c0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x47a6e0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x47a700	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x47a6c0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x47a6e0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x47a700	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x47a720	fp	graphwar_computer_player_manager::GraphwarComputerPlayerManager::new	fp:高置信同源:score=0.7264:margin=0.1920	R2:outside-D2
-0x47a930	fp	graphwar_game_state_manager::_::visit_str	fp:推断同源:score=0.6272:margin=0.3464	R2:outside-D2
+0x47a930	fp	graphwar_game_state_manager::_::visit_str	fp:推断同源:score=0.6272:margin=0.2304	R2:outside-D2
 0x47aae0	none			R4:no-canon-name
 0x47aaf0	none			R4:no-canon-name
 0x47ab00	none			R4:no-canon-name
@@ -1885,16 +1885,16 @@ x86_addr	mode	name	confidence	basis
 0x49f360	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:D2-family-nontierA+R3:conflict
 0x49f370	order	graphwar_level_manager::GraphwarLevelManager::setup_level_3	order_tier=A	R1:D2-family+tierA+R3:conflict
 0x49f510	order	graphwar_level_manager::GraphwarLevelManager::setup_level_4	order_tier=A	R1:D2-family+tierA
-0x49fe80	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_4	fp:推断同源:score=0.5370:margin=0.0833	R2:D2-family-nontierA
+0x49fe80	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_4	fp:歧义:score=0.5370:margin=0.0000	R2:D2-family-nontierA
 0x49fea0	order	graphwar_level_manager::GraphwarLevelManager::setup_level_4	order_tier=A	R1:D2-family+tierA
 0x4a04d0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_5	fp:推断同源:score=0.6331:margin=0.0574	R2:D2-family-nontierA
 0x4a0db0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_5	fp:歧义:score=0.5732:margin=0.0000	R2:D2-family-nontierA
-0x4a12f0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_5	fp:推断同源:score=0.5370:margin=0.0833	R2:D2-family-nontierA
+0x4a12f0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_5	fp:歧义:score=0.5370:margin=0.0000	R2:D2-family-nontierA
 0x4a1310	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_6	fp:歧义:score=0.6438:margin=0.0492	R2:D2-family-nontierA
 0x4a1cd0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_6	fp:歧义:score=0.5610:margin=0.0000	R2:D2-family-nontierA
-0x4a2410	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_6	fp:推断同源:score=0.5370:margin=0.0833	R2:D2-family-nontierA
+0x4a2410	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_6	fp:歧义:score=0.5370:margin=0.0000	R2:D2-family-nontierA
 0x4a2430	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_7	fp:推断同源:score=0.6402:margin=0.0606	R2:D2-family-nontierA
-0x4a2da0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_7	fp:推断同源:score=0.5370:margin=0.0833	R2:D2-family-nontierA
+0x4a2da0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_7	fp:歧义:score=0.5370:margin=0.0000	R2:D2-family-nontierA
 0x4a2dc0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_4	fp:歧义:score=0.5827:margin=0.0000	R2:D2-family-nontierA+R3:conflict
 0x4a33f0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_8	fp:推断同源:score=0.6402:margin=0.0502	R2:D2-family-nontierA
 0x4a3df0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_8	fp:歧义:score=0.6422:margin=0.0000	R2:D2-family-nontierA
@@ -1926,19 +1926,19 @@ x86_addr	mode	name	confidence	basis
 0x4af560	none			R4:no-canon-name
 0x4af580	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af590	none			R4:no-canon-name
-0x4af5b0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_6	fp:推断同源:score=0.5370:margin=0.0833	R2:outside-D2
+0x4af5b0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_6	fp:歧义:score=0.5370:margin=0.0000	R2:outside-D2
 0x4af5d0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af5e0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af5f0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af600	none			R4:no-canon-name
 0x4af620	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x4af630	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_4	fp:推断同源:score=0.5370:margin=0.0833	R2:outside-D2
+0x4af630	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_4	fp:歧义:score=0.5370:margin=0.0000	R2:outside-D2
 0x4af650	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af660	none			R4:no-canon-name
 0x4af680	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af690	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af6a0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x4af6b0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_5	fp:推断同源:score=0.5370:margin=0.0833	R2:outside-D2
+0x4af6b0	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_5	fp:歧义:score=0.5370:margin=0.0000	R2:outside-D2
 0x4af6d0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af6e0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af6f0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
@@ -1949,7 +1949,7 @@ x86_addr	mode	name	confidence	basis
 0x4af740	none			R4:no-canon-name
 0x4af760	none			R4:no-canon-name
 0x4af780	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x4af790	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_7	fp:推断同源:score=0.5370:margin=0.0833	R2:outside-D2
+0x4af790	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_7	fp:歧义:score=0.5370:margin=0.0000	R2:outside-D2
 0x4af7b0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af7c0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x4af7d0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
@@ -2046,10 +2046,10 @@ x86_addr	mode	name	confidence	basis
 0x4bf000	fp	graphwar_audio_control::GraphwarAudioControl::set_hidden_muted	fp:高置信同源:score=0.6819:margin=0.2368	R2:outside-D2
 0x4bf090	fp	graphwar_audio_control::GraphwarAudioControl::effect_info_event	fp:推断同源:score=0.6248:margin=0.3627	R2:outside-D2
 0x4bf340	fp	graphwar_audio_control::GraphwarAudioControl::soldier_info_event	fp:歧义:score=0.5820:margin=0.0069	R2:outside-D2
-0x4bf400	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x4bf420	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x4bf440	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x4bf460	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x4bf400	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x4bf420	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x4bf440	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x4bf460	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x4bf480	fp	graphwar_audio_control::GraphwarAudioControl::soldier_info_event	fp:歧义:score=0.5760:margin=0.0069	R2:outside-D2
 0x4bf550	fp	graphwar_audio_control::GraphwarAudioControl::new	fp:高置信同源:score=0.7296:margin=0.3169	R2:outside-D2
 0x4bfe10	fp	graphwar_audio_control::GraphwarAudioControl::process	fp:高置信同源:score=0.6533:margin=0.2883	R2:outside-D2
@@ -2117,14 +2117,14 @@ x86_addr	mode	name	confidence	basis
 0x4d899c	none			R4:no-canon-name
 0x4d8a00	none			R4:no-canon-name
 0x4d8b00	none			R4:no-canon-name
-0x4d8cc0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:未知:score=0.4476:margin=0.0000	R2:outside-D2
+0x4d8cc0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:未知:score=0.4476:margin=0.0000	R2:outside-D2
 0x4d8cdf	none			R4:no-canon-name
 0x4d8d30	none			R4:no-canon-name
 0x4d8e30	none			R4:no-canon-name
 0x4d8ff0	none			R4:no-canon-name
 0x4d90df	none			R4:no-canon-name
 0x4d9140	none			R4:no-canon-name
-0x4d9190	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:未知:score=0.4412:margin=0.0000	R2:outside-D2
+0x4d9190	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:未知:score=0.4412:margin=0.0000	R2:outside-D2
 0x4d91b2	none			R4:no-canon-name
 0x4d9200	none			R4:no-canon-name
 0x4d9206	none			R4:no-canon-name
@@ -2591,49 +2591,49 @@ x86_addr	mode	name	confidence	basis
 0x5060d0	fp	graphwar_game_info::_::serialize	fp:高置信同源:score=0.8593:margin=0.3235	R2:outside-D2
 0x506280	none			R4:no-canon-name
 0x506600	none			R4:no-canon-name
-0x506800	none			R4:no-canon-name
+0x506800	fp	graphwar_setup_control::?::_	fp:未知:score=0.1315:margin=0.0019	R2:outside-D2
 0x5068c0	none			R4:no-canon-name
-0x5068c5	none			R4:no-canon-name
+0x5068c5	fp	graphwar_color_manager::_::expecting	fp:未知:score=0.1324:margin=0.0000	R2:outside-D2
 0x5068e0	none			R4:no-canon-name
 0x506940	none			R4:no-canon-name
 0x506a20	none			R4:no-canon-name
-0x506a25	fp	graphwar_color_manager::_::expecting	fp:未知:score=0.2293:margin=0.0208	R2:outside-D2
+0x506a25	none			R4:no-canon-name
 0x506aa0	none			R4:no-canon-name
 0x506b80	none			R4:no-canon-name
-0x506b85	none			R4:no-canon-name
+0x506b85	fp	graphwar_event::_::expecting	fp:未知:score=0.1324:margin=0.0000	R2:outside-D2
 0x506ba0	none			R4:no-canon-name
 0x506c00	none			R4:no-canon-name
 0x506c60	none			R4:no-canon-name
 0x506ce9	fp	graphwar_turn_manager::_::visit_str	fp:未知:score=0.1379:margin=0.0174	R2:outside-D2
-0x506db7	fp	graphwar_mode_manager::_::visit_str	fp:未知:score=0.1871:margin=0.0747	R2:outside-D2
+0x506db7	fp	graphwar_mode_manager::_::visit_str	fp:未知:score=0.1871:margin=0.0663	R2:outside-D2
 0x506e75	fp	graphwar_turn_manager::_::visit_str	fp:未知:score=0.1724:margin=0.0060	R2:outside-D2
 0x506efb	none			R4:no-canon-name
 0x506f29	fp	graphwar_mode_manager::_::visit_str	fp:未知:score=0.1703:margin=0.0223	R2:outside-D2
-0x506fba	fp	graphwar_game_state_manager::_::visit_str	fp:未知:score=0.1964:margin=0.0865	R2:outside-D2
+0x506fba	fp	graphwar_game_info::_::visit_str	fp:未知:score=0.2533:margin=0.0569	R2:outside-D2
 0x50719e	fp	graphwar_mode_manager::_::visit_str	fp:未知:score=0.1830:margin=0.0142	R2:outside-D2
-0x5072a0	fp	graphwar_mode_manager::_::visit_str	fp:未知:score=0.1914:margin=0.0719	R2:outside-D2
-0x507325	fp	graphwar_effect_manager::_::visit_str	fp:未知:score=0.1706:margin=0.0451	R2:outside-D2
+0x5072a0	fp	graphwar_mode_manager::_::visit_str	fp:未知:score=0.1914:margin=0.0784	R2:outside-D2
+0x507325	fp	graphwar_effect_manager::_::visit_str	fp:未知:score=0.1706:margin=0.0105	R2:outside-D2
 0x50745a	fp	graphwar_turn_manager::_::visit_str	fp:未知:score=0.1664:margin=0.0008	R2:outside-D2
 0x50751f	fp	graphwar_effect_manager::_::visit_str	fp:未知:score=0.1435:margin=0.0261	R2:outside-D2
-0x507605	fp	graphwar_mode_manager::_::visit_str	fp:未知:score=0.1949:margin=0.0732	R2:outside-D2
-0x50767f	fp	graphwar_game_state_manager::_::visit_str	fp:未知:score=0.2244:margin=0.0457	R2:outside-D2
-0x5077e8	none			R4:no-canon-name
+0x507605	fp	graphwar_mode_manager::_::visit_str	fp:未知:score=0.1949:margin=0.0789	R2:outside-D2
+0x50767f	fp	graphwar_game_info::_::visit_str	fp:未知:score=0.2439:margin=0.0195	R2:outside-D2
+0x5077e8	fp	graphwar_game_info::_::visit_str	fp:未知:score=0.1173:margin=0.0074	R2:outside-D2
 0x507970	none			R4:no-canon-name
-0x507979	none			R4:no-canon-name
-0x507a35	fp	graphwar_color_manager::_::expecting	fp:未知:score=0.2084:margin=0.0000	R2:outside-D2
+0x507979	fp	graphwar_root_node::?::_	fp:未知:score=0.1215:margin=0.0011	R2:outside-D2
+0x507a35	none			R4:no-canon-name
 0x507ab0	none			R4:no-canon-name
 0x507abd	none			R4:no-canon-name
-0x507b70	none			R4:no-canon-name
+0x507b70	fp	graphwar_event::_::expecting	fp:未知:score=0.3889:margin=0.0000	R2:outside-D2
 0x507b90	none			R4:no-canon-name
 0x507c55	none			R4:no-canon-name
 0x507cac	none			R4:no-canon-name
-0x507d10	fp	graphwar_turn_manager::_::expecting	fp:未知:score=0.2167:margin=0.0000	R2:outside-D2
-0x507d50	fp	graphwar_turn_manager::_::expecting	fp:未知:score=0.2167:margin=0.0000	R2:outside-D2
+0x507d10	none			R4:no-canon-name
+0x507d50	none			R4:no-canon-name
 0x507d90	none			R4:no-canon-name
-0x507d99	none			R4:no-canon-name
+0x507d99	fp	graphwar_event::_::expecting	fp:未知:score=0.1003:margin=0.0000	R2:outside-D2
 0x507db0	none			R4:no-canon-name
 0x507ed0	none			R4:no-canon-name
-0x507ed2	fp	graphwar_color_manager::_::expecting	fp:未知:score=0.1679:margin=0.0000	R2:outside-D2
+0x507ed2	none			R4:no-canon-name
 0x507f74	none			R4:no-canon-name
 0x508137	none			R4:no-canon-name
 0x5081b0	none			R4:no-canon-name
@@ -2820,7 +2820,7 @@ x86_addr	mode	name	confidence	basis
 0x518400	fp	graphwar_game_client::GraphwarGameClient::process	fp:推断同源:score=0.5179:margin=0.1488	R2:outside-D2
 0x518530	fp	graphwar_mode_manager::GraphwarModeManager::set_time_mode	fp:歧义:score=0.5451:margin=0.0155	R2:outside-D2
 0x5185a0	fp	graphwar_mode_manager::GraphwarModeManager::send_all_info_events	fp:推断同源:score=0.5077:margin=0.2554	R2:outside-D2
-0x5186a0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x5186a0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
 0x5186c0	fp	graphwar_mode_manager::GraphwarModeManager::new	fp:歧义:score=0.5950:margin=0.0331	R2:outside-D2
 0x5187f0	fp	graphwar_mode_manager::_::deserialize	fp:歧义:score=0.9115:margin=0.0006	R2:outside-D2
 0x518a10	fp	graphwar_mode_manager::_::serialize	fp:未知:score=0.4830:margin=0.0864	R2:outside-D2
@@ -2828,26 +2828,26 @@ x86_addr	mode	name	confidence	basis
 0x518cd0	fp	graphwar_mode_manager::_::deserialize	fp:高置信同源:score=0.9194:margin=0.0740	R2:outside-D2
 0x518f10	fp	graphwar_name_manager::GraphwarNameManager::send_all_info_events	fp:推断同源:score=0.5624:margin=0.1566	R2:outside-D2
 0x519030	fp	graphwar_name_manager::GraphwarNameManager::handle_entity_removed_event	fp:推断同源:score=0.6427:margin=0.2957	R2:outside-D2
-0x5190c0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
-0x5190e0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x5190c0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x5190e0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x519100	fp	graphwar_target_manager::GraphwarTargetManager::new	fp:推断同源:score=0.6407:margin=0.1520	R2:outside-D2
 0x519350	fp	graphwar_name_manager::GraphwarNameManager::set_name	fp:高置信同源:score=0.8108:margin=0.3615	R2:outside-D2
 0x519450	fp	graphwar_tick_handler::GraphwarTickHandler::get_time_to_tick	fp:高置信同源:score=0.6556:margin=0.3459	R2:outside-D2
 0x519530	fp	graphwar_tick_handler::GraphwarTickHandler::get_fractional_tick	fp:高置信同源:score=0.8128:margin=0.5160	R2:outside-D2
 0x519630	fp	graphwar_tick_handler::GraphwarTickHandler::handle_connected_to_server_event	fp:歧义:score=0.5445:margin=0.0301	R2:outside-D2
 0x519690	fp	graphwar_tick_handler::GraphwarTickHandler::new	fp:高置信同源:score=0.7278:margin=0.2498	R2:outside-D2
-0x519820	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2+R3:conflict
+0x519820	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2+R3:conflict
 0x519840	fp	graphwar_tick_handler::GraphwarTickHandler::tick	fp:高置信同源:score=0.7624:margin=0.3534	R2:outside-D2+R3:conflict
 0x519950	fp	graphwar_effect_manager::_::deserialize	fp:歧义:score=0.9253:margin=0.0432	R2:outside-D2+R3:conflict
-0x519b80	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
+0x519b80	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.5273:margin=0.0000	R2:outside-D2
 0x519ba0	fp	graphwar_target_manager::GraphwarTargetManager::new	fp:推断同源:score=0.5951:margin=0.0704	R2:outside-D2+R3:conflict
 0x519d80	none			R4:no-canon-name
 0x519f40	fp	graphwar_local_player_manager::GraphwarLocalPlayerManager::handle_player_info	fp:高置信同源:score=0.6899:margin=0.3528	R2:outside-D2+R3:conflict
 0x51a570	fp	graphwar_local_player_manager::GraphwarLocalPlayerManager::handle_connected_to_server	fp:推断同源:score=0.5184:margin=0.2596	R2:outside-D2
 0x51a610	fp	graphwar_local_player_manager::GraphwarLocalPlayerManager::handle_entity_removed_event	fp:推断同源:score=0.6342:margin=0.0769	R2:outside-D2
-0x51a6f0	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x51a710	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
-0x51a730	fp	function_history_recorder::FunctionHistoryRecorder::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x51a6f0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x51a710	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
+0x51a730	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:歧义:score=0.8182:margin=0.0000	R2:outside-D2
 0x51a750	fp	graphwar_function_evolutionator::GraphwarFunctionEvolutionator::score_function	fp:高置信同源:score=0.6761:margin=0.4149	R2:outside-D2
 0x51b440	fp	graphwar_function_evolutionator::GraphwarFunctionEvolutionator::calculate_functions	fp:高置信同源:score=0.6847:margin=0.2001	R2:outside-D2+R3:conflict
 0x51d080	fp	graphwar_function_evolutionator::GraphwarFunctionEvolutionator::calculate_functions_old	fp:推断同源:score=0.6266:margin=0.1195	R2:outside-D2+R3:conflict
@@ -3148,7 +3148,7 @@ x86_addr	mode	name	confidence	basis
 0x52fdb0	none			R4:no-canon-name
 0x530100	none			R4:no-canon-name
 0x530190	none			R4:no-canon-name
-0x5302a0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x5302a0	none			R4:no-canon-name
 0x5302b0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x5302c0	none			R4:no-canon-name
 0x5303b0	none			R4:no-canon-name
@@ -3442,7 +3442,7 @@ x86_addr	mode	name	confidence	basis
 0x547c20	none			R4:no-canon-name
 0x547d96	none			R4:no-canon-name
 0x547dff	none			R4:no-canon-name
-0x547e05	none			R4:no-canon-name
+0x547e05	fp	graphwar_event::_::expecting	fp:未知:score=0.2991:margin=0.0000	R2:outside-D2
 0x547e20	none			R4:no-canon-name
 0x547f02	none			R4:no-canon-name
 0x547f15	none			R4:no-canon-name
@@ -3461,7 +3461,7 @@ x86_addr	mode	name	confidence	basis
 0x5482cf	none			R4:no-canon-name
 0x5482ea	none			R4:no-canon-name
 0x548300	none			R4:no-canon-name
-0x548314	none			R4:no-canon-name
+0x548314	fp	graphwar_turn_manager::TurnMode::fmt	fp:未知:score=0.3360:margin=0.0000	R2:outside-D2
 0x548340	none			R4:no-canon-name
 0x5483a6	none			R4:no-canon-name
 0x548402	none			R4:no-canon-name
@@ -3562,7 +3562,7 @@ x86_addr	mode	name	confidence	basis
 0x54b540	none			R4:no-canon-name
 0x54b560	none			R4:no-canon-name
 0x54b565	none			R4:no-canon-name
-0x54b590	none			R4:no-canon-name
+0x54b590	fp	graphwar_game_info::_::deserialize	fp:未知:score=0.1532:margin=0.0087	R2:outside-D2
 0x54b5d0	none			R4:no-canon-name
 0x54b600	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x54b610	none			R4:no-canon-name
@@ -3932,7 +3932,7 @@ x86_addr	mode	name	confidence	basis
 0x568b00	none			R4:no-canon-name
 0x568b10	none			R4:no-canon-name
 0x568b20	none			R4:no-canon-name
-0x568b40	none			R4:no-canon-name
+0x568b40	fp	graphwar_game_state_manager::_::expecting	fp:未知:score=0.1667:margin=0.0000	R2:outside-D2
 0x568b60	none			R4:no-canon-name
 0x568bd4	none			R4:no-canon-name
 0x568c3c	none			R4:no-canon-name
@@ -4681,7 +4681,7 @@ x86_addr	mode	name	confidence	basis
 0x59e5f3	none			R4:no-canon-name
 0x59e611	none			R4:no-canon-name
 0x59e63a	none			R4:no-canon-name
-0x59e72f	none			R4:no-canon-name
+0x59e72f	fp	graphwar_game_state_manager::_::expecting	fp:未知:score=0.1603:margin=0.0000	R2:outside-D2
 0x59e74e	none			R4:no-canon-name
 0x59e780	none			R4:no-canon-name
 0x59e786	none			R4:no-canon-name
@@ -4730,7 +4730,7 @@ x86_addr	mode	name	confidence	basis
 0x5a0a98	none			R4:no-canon-name
 0x5a0c8d	none			R4:no-canon-name
 0x5a0ca5	none			R4:no-canon-name
-0x5a0cf4	fp	graphwar_backend::GraphwarBackend::advance_replay_tick	fp:未知:score=0.2190:margin=0.0185	R2:outside-D2
+0x5a0cf4	fp	graphwar_backend::GraphwarBackend::advance_replay_tick	fp:未知:score=0.2190:margin=0.0238	R2:outside-D2
 0x5a0d35	none			R4:no-canon-name
 0x5a0d9c	none			R4:no-canon-name
 0x5a0dce	none			R4:no-canon-name
@@ -5263,7 +5263,7 @@ x86_addr	mode	name	confidence	basis
 0x5d17ff	none			R4:no-canon-name
 0x5d181d	none			R4:no-canon-name
 0x5d1861	none			R4:no-canon-name
-0x5d189d	fp	graphwar_event::_::deserialize	fp:未知:score=0.1062:margin=0.0019	R2:outside-D2
+0x5d189d	fp	graphwar_event::_::deserialize	fp:未知:score=0.1062:margin=0.0036	R2:outside-D2
 0x5d3103	none			R4:no-canon-name
 0x5d62c6	none			R4:no-canon-name
 0x5d68b3	none			R4:no-canon-name
@@ -5271,7 +5271,7 @@ x86_addr	mode	name	confidence	basis
 0x5d6924	none			R4:no-canon-name
 0x5d69bc	none			R4:no-canon-name
 0x5d69d8	none			R4:no-canon-name
-0x5d6a0a	fp	graphwar_root_node::Args::from_arg_matches_mut	fp:未知:score=0.1435:margin=0.0113	R2:outside-D2
+0x5d6a0a	fp	graphwar_root_node::Args::from_arg_matches_mut	fp:未知:score=0.1435:margin=0.0231	R2:outside-D2
 0x5d6e00	none			R4:no-canon-name
 0x5d6e10	none			R4:no-canon-name
 0x5d6e90	none			R4:no-canon-name
@@ -5325,7 +5325,7 @@ x86_addr	mode	name	confidence	basis
 0x5dbd3d	none			R4:no-canon-name
 0x5dbdb0	fp	graphwar_root_node::GraphwarRootNode::class_id	fp:未知:score=0.2604:margin=0.0112	R2:outside-D2
 0x5dbddd	none			R4:no-canon-name
-0x5dbe1f	none			R4:no-canon-name
+0x5dbe1f	fp	graphwar_event::_::expecting	fp:未知:score=0.1667:margin=0.0000	R2:outside-D2
 0x5dbe3f	none			R4:no-canon-name
 0x5dbe7b	none			R4:no-canon-name
 0x5dbf8b	none			R4:no-canon-name
@@ -5361,7 +5361,7 @@ x86_addr	mode	name	confidence	basis
 0x5ded00	none			R4:no-canon-name
 0x5dee10	none			R4:no-canon-name
 0x5dee90	none			R4:no-canon-name
-0x5dee96	fp	graphwar_level_manager::GraphwarLevelManager::setup_level_5	fp:未知:score=0.1249:margin=0.0000	R2:outside-D2
+0x5dee96	none			R4:no-canon-name
 0x5deeb0	none			R4:no-canon-name
 0x5def40	none			R4:no-canon-name
 0x5def73	none			R4:no-canon-name
@@ -5500,16 +5500,16 @@ x86_addr	mode	name	confidence	basis
 0x5e7a80	none			R4:no-canon-name
 0x5e7d20	none			R4:no-canon-name
 0x5e7d50	none			R4:no-canon-name
-0x5e7d60	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x5e7d70	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x5e7d80	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x5e7d60	none			R4:no-canon-name
+0x5e7d70	none			R4:no-canon-name
+0x5e7d80	none			R4:no-canon-name
 0x5e7d90	none			R4:no-canon-name
 0x5e82c0	none			R4:no-canon-name
 0x5e82d0	none			R4:no-canon-name
 0x5eaa00	none			R4:no-canon-name
 0x5eaa10	none			R4:no-canon-name
 0x5eb3d0	none			R4:no-canon-name
-0x5eb3e0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x5eb3e0	none			R4:no-canon-name
 0x5eb3f0	none			R4:no-canon-name
 0x5eb630	none			R4:no-canon-name
 0x5eb990	none			R4:no-canon-name
@@ -5605,8 +5605,8 @@ x86_addr	mode	name	confidence	basis
 0x5f87e0	none			R4:no-canon-name
 0x5f87f0	none			R4:no-canon-name
 0x5f8860	none			R4:no-canon-name
-0x5f8870	none			R4:no-canon-name
-0x5f8890	none			R4:no-canon-name
+0x5f8870	fp	graphwar_color_manager::_::expecting	fp:未知:score=0.1667:margin=0.0000	R2:outside-D2
+0x5f8890	fp	graphwar_color_manager::_::expecting	fp:未知:score=0.1667:margin=0.0000	R2:outside-D2
 0x5f88b0	none			R4:no-canon-name
 0x5f8980	none			R4:no-canon-name
 0x5f89b0	none			R4:no-canon-name
@@ -5834,7 +5834,7 @@ x86_addr	mode	name	confidence	basis
 0x60a960	none			R4:no-canon-name
 0x60aa60	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x60aa70	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x60aa80	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x60aa80	none			R4:no-canon-name
 0x60aa90	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x60aaa0	none			R4:no-canon-name
 0x60aad0	none			R4:no-canon-name
@@ -5988,7 +5988,7 @@ x86_addr	mode	name	confidence	basis
 0x618a40	none			R4:no-canon-name
 0x618a50	none			R4:no-canon-name
 0x618c70	none			R4:no-canon-name
-0x618c80	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x618c80	none			R4:no-canon-name
 0x618c90	none			R4:no-canon-name
 0x618e00	none			R4:no-canon-name
 0x618f80	none			R4:no-canon-name
@@ -6039,7 +6039,7 @@ x86_addr	mode	name	confidence	basis
 0x61e7fc	none			R4:no-canon-name
 0x61e82d	none			R4:no-canon-name
 0x61e854	none			R4:no-canon-name
-0x61e879	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x61e879	none			R4:no-canon-name
 0x61e889	none			R4:no-canon-name
 0x61e89b	none			R4:no-canon-name
 0x61e8cc	none			R4:no-canon-name
@@ -6279,7 +6279,7 @@ x86_addr	mode	name	confidence	basis
 0x63ec50	none			R4:no-canon-name
 0x63ed00	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x63ed10	none			R4:no-canon-name
-0x640770	none			R4:no-canon-name
+0x640770	fp	graphwar_setup_control::GraphwarSetupControl::ready	fp:未知:score=0.1111:margin=0.0000	R2:outside-D2
 0x640790	none			R4:no-canon-name
 0x642140	none			R4:no-canon-name
 0x642520	none			R4:no-canon-name
@@ -6313,7 +6313,7 @@ x86_addr	mode	name	confidence	basis
 0x645d20	none			R4:no-canon-name
 0x645f80	none			R4:no-canon-name
 0x646110	none			R4:no-canon-name
-0x646370	none			R4:no-canon-name
+0x646370	fp	graphwar_event::_::expecting	fp:未知:score=0.1667:margin=0.0000	R2:outside-D2
 0x646390	none			R4:no-canon-name
 0x6463b0	none			R4:no-canon-name
 0x6463c0	none			R4:no-canon-name
@@ -6631,7 +6631,7 @@ x86_addr	mode	name	confidence	basis
 0x672a50	none			R4:no-canon-name
 0x672a60	none			R4:no-canon-name
 0x672a80	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x672a90	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x672a90	none			R4:no-canon-name
 0x672aa0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x672ab0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x672ac0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
@@ -6783,7 +6783,7 @@ x86_addr	mode	name	confidence	basis
 0x680eb1	none			R4:no-canon-name
 0x681041	none			R4:no-canon-name
 0x68108b	none			R4:no-canon-name
-0x681160	fp	graphwar_backend::GraphwarBackend::request_add_bot	fp:未知:score=0.2045:margin=0.0000	R2:outside-D2
+0x681160	none			R4:no-canon-name
 0x681180	none			R4:no-canon-name
 0x6811ab	none			R4:no-canon-name
 0x6811c0	none			R4:no-canon-name
@@ -6803,7 +6803,7 @@ x86_addr	mode	name	confidence	basis
 0x6814e0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x6814f0	none			R4:no-canon-name
 0x681500	none			R4:no-canon-name
-0x681510	none			R4:no-canon-name
+0x681510	fp	graphwar_mode_manager::AxisMode::fmt	fp:未知:score=0.3262:margin=0.0000	R2:outside-D2
 0x681550	none			R4:no-canon-name
 0x681570	none			R4:no-canon-name
 0x6815f8	none			R4:no-canon-name
@@ -6943,7 +6943,7 @@ x86_addr	mode	name	confidence	basis
 0x689590	none			R4:no-canon-name
 0x6895b0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x6895c0	none			R4:no-canon-name
-0x689630	none			R4:no-canon-name
+0x689630	fp	graphwar_setup_control::GraphwarSetupControl::ready	fp:未知:score=0.1419:margin=0.0046	R2:outside-D2
 0x689690	none			R4:no-canon-name
 0x689880	none			R4:no-canon-name
 0x6898d0	none			R4:no-canon-name
@@ -6967,7 +6967,7 @@ x86_addr	mode	name	confidence	basis
 0x68a730	none			R4:no-canon-name
 0x68a740	none			R4:no-canon-name
 0x68a7a0	none			R4:no-canon-name
-0x68a800	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x68a800	none			R4:no-canon-name
 0x68a810	none			R4:no-canon-name
 0x68a830	none			R4:no-canon-name
 0x68a9c0	none			R4:no-canon-name
@@ -7069,7 +7069,7 @@ x86_addr	mode	name	confidence	basis
 0x690d60	none			R4:no-canon-name
 0x690e00	none			R4:no-canon-name
 0x690e30	none			R4:no-canon-name
-0x690f20	fp	graphwar_backend::GraphwarBackend::is_paused	fp:未知:score=0.1667:margin=0.0000	R2:outside-D2
+0x690f20	none			R4:no-canon-name
 0x690f50	none			R4:no-canon-name
 0x6914f0	none			R4:no-canon-name
 0x691600	none			R4:no-canon-name
@@ -7127,7 +7127,7 @@ x86_addr	mode	name	confidence	basis
 0x694e80	none			R4:no-canon-name
 0x6952c0	none			R4:no-canon-name
 0x695440	none			R4:no-canon-name
-0x6954b0	none			R4:no-canon-name
+0x6954b0	fp	graphwar_color_manager::_::expecting	fp:未知:score=0.3889:margin=0.0000	R2:outside-D2
 0x6954d0	none			R4:no-canon-name
 0x695590	none			R4:no-canon-name
 0x695660	none			R4:no-canon-name
@@ -7517,7 +7517,7 @@ x86_addr	mode	name	confidence	basis
 0x6ba470	none			R4:no-canon-name
 0x6ba500	none			R4:no-canon-name
 0x6ba570	none			R4:no-canon-name
-0x6ba6a0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x6ba6a0	none			R4:no-canon-name
 0x6ba6b0	none			R4:no-canon-name
 0x6ba6c0	none			R4:no-canon-name
 0x6ba6d0	none			R4:no-canon-name
@@ -7581,7 +7581,7 @@ x86_addr	mode	name	confidence	basis
 0x6c2690	none			R4:no-canon-name
 0x6c26e0	none			R4:no-canon-name
 0x6c27a0	none			R4:no-canon-name
-0x6c27f0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x6c27f0	none			R4:no-canon-name
 0x6c2800	none			R4:no-canon-name
 0x6c2810	none			R4:no-canon-name
 0x6c2820	none			R4:no-canon-name
@@ -8141,7 +8141,7 @@ x86_addr	mode	name	confidence	basis
 0x705d40	none			R4:no-canon-name
 0x705d60	none			R4:no-canon-name
 0x706020	none			R4:no-canon-name
-0x7060c0	fp	graphwar_turn_manager::GraphwarTurnManager::subscribe_to_events_event_handler	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x7060c0	none			R4:no-canon-name
 0x706100	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x706110	none			R4:no-canon-name
 0x706270	none			R4:no-canon-name
@@ -8607,7 +8607,7 @@ x86_addr	mode	name	confidence	basis
 0x734c10	none			R4:no-canon-name
 0x734c70	none			R4:no-canon-name
 0x734c90	none			R4:no-canon-name
-0x734ce0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x734ce0	none			R4:no-canon-name
 0x734cf0	none			R4:no-canon-name
 0x734d20	none			R4:no-canon-name
 0x734d80	none			R4:no-canon-name
@@ -8629,7 +8629,7 @@ x86_addr	mode	name	confidence	basis
 0x7354d0	none			R4:no-canon-name
 0x7354f0	none			R4:no-canon-name
 0x735530	none			R4:no-canon-name
-0x735650	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x735650	none			R4:no-canon-name
 0x735660	none			R4:no-canon-name
 0x7356b0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x7356c0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
@@ -8822,7 +8822,7 @@ x86_addr	mode	name	confidence	basis
 0x74fad0	none			R4:no-canon-name
 0x74fbf0	none			R4:no-canon-name
 0x74fc20	none			R4:no-canon-name
-0x74fea0	fp	graphwar_backend::GraphwarBackend::is_paused	fp:未知:score=0.1667:margin=0.0000	R2:outside-D2
+0x74fea0	none			R4:no-canon-name
 0x74fed0	none			R4:no-canon-name
 0x7500b0	none			R4:no-canon-name
 0x750170	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
@@ -9199,8 +9199,8 @@ x86_addr	mode	name	confidence	basis
 0x77da40	none			R4:no-canon-name
 0x77daa0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x77dab0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x77dac0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x77dad0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x77dac0	none			R4:no-canon-name
+0x77dad0	none			R4:no-canon-name
 0x77dae0	none			R4:no-canon-name
 0x77db00	none			R4:no-canon-name
 0x77db40	none			R4:no-canon-name
@@ -9216,7 +9216,7 @@ x86_addr	mode	name	confidence	basis
 0x77e070	none			R4:no-canon-name
 0x77e140	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x77e150	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x77e160	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x77e160	none			R4:no-canon-name
 0x77e170	none			R4:no-canon-name
 0x77e190	none			R4:no-canon-name
 0x77e230	none			R4:no-canon-name
@@ -9230,7 +9230,7 @@ x86_addr	mode	name	confidence	basis
 0x77e490	none			R4:no-canon-name
 0x77e520	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x77e530	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x77e540	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x77e540	none			R4:no-canon-name
 0x77e550	none			R4:no-canon-name
 0x77e570	none			R4:no-canon-name
 0x77e5e0	none			R4:no-canon-name
@@ -9711,8 +9711,8 @@ x86_addr	mode	name	confidence	basis
 0x7bbf70	none			R4:no-canon-name
 0x7bbfd0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x7bbfe0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x7bbff0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x7bc000	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x7bbff0	none			R4:no-canon-name
+0x7bc000	none			R4:no-canon-name
 0x7bc010	none			R4:no-canon-name
 0x7bc030	none			R4:no-canon-name
 0x7bc070	none			R4:no-canon-name
@@ -9726,7 +9726,7 @@ x86_addr	mode	name	confidence	basis
 0x7bc410	none			R4:no-canon-name
 0x7bc4e0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x7bc4f0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x7bc500	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x7bc500	none			R4:no-canon-name
 0x7bc510	none			R4:no-canon-name
 0x7bc530	none			R4:no-canon-name
 0x7bc5d0	none			R4:no-canon-name
@@ -9740,7 +9740,7 @@ x86_addr	mode	name	confidence	basis
 0x7bc830	none			R4:no-canon-name
 0x7bc8c0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x7bc8d0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x7bc8e0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x7bc8e0	none			R4:no-canon-name
 0x7bc8f0	none			R4:no-canon-name
 0x7bc910	none			R4:no-canon-name
 0x7bc980	none			R4:no-canon-name
@@ -9803,7 +9803,7 @@ x86_addr	mode	name	confidence	basis
 0x7c18b0	none			R4:no-canon-name
 0x7c1a90	none			R4:no-canon-name
 0x7c1b50	none			R4:no-canon-name
-0x7c2440	none			R4:no-canon-name
+0x7c2440	fp	graphwar_turn_manager::TurnMode::fmt	fp:未知:score=0.3449:margin=0.0000	R2:outside-D2
 0x7c2480	none			R4:no-canon-name
 0x7c24f0	none			R4:no-canon-name
 0x7c2560	none			R4:no-canon-name
@@ -9851,8 +9851,8 @@ x86_addr	mode	name	confidence	basis
 0x7d5832	none			R4:no-canon-name
 0x7d5a10	fp	server_broker_provider_connection::ServerBrokerProviderConnectionClient::send_event	fp:未知:score=0.1667:margin=0.0000	R2:outside-D2
 0x7d5a20	none			R4:no-canon-name
-0x7d5a30	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x7d5a40	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x7d5a30	none			R4:no-canon-name
+0x7d5a40	none			R4:no-canon-name
 0x7d5a50	none			R4:no-canon-name
 0x7d5aa0	none			R4:no-canon-name
 0x7d5af0	none			R4:no-canon-name
@@ -9860,9 +9860,9 @@ x86_addr	mode	name	confidence	basis
 0x7d5b90	none			R4:no-canon-name
 0x7d5cd0	none			R4:no-canon-name
 0x7d5f30	none			R4:no-canon-name
-0x7d5f40	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x7d5f50	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x7d5f60	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x7d5f40	none			R4:no-canon-name
+0x7d5f50	none			R4:no-canon-name
+0x7d5f60	none			R4:no-canon-name
 0x7d5f70	none			R4:no-canon-name
 0x7d5fc0	none			R4:no-canon-name
 0x7d6010	none			R4:no-canon-name
@@ -10041,7 +10041,7 @@ x86_addr	mode	name	confidence	basis
 0x7f0e30	none			R4:no-canon-name
 0x7f0ed0	none			R4:no-canon-name
 0x7f1050	none			R4:no-canon-name
-0x7f1080	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x7f1080	none			R4:no-canon-name
 0x7f1090	none			R4:no-canon-name
 0x7f11e0	none			R4:no-canon-name
 0x7f2af0	none			R4:no-canon-name
@@ -10596,7 +10596,7 @@ x86_addr	mode	name	confidence	basis
 0x84f6a0	none			R4:no-canon-name
 0x84f840	none			R4:no-canon-name
 0x84f9e0	none			R4:no-canon-name
-0x84fe80	fp	graphwar_backend::GraphwarBackend::stop_server	fp:未知:score=0.1862:margin=0.0075	R2:outside-D2
+0x84fe80	fp	graphwar_backend::GraphwarBackend::stop_server	fp:未知:score=0.1862:margin=0.0110	R2:outside-D2
 0x84febd	none			R4:no-canon-name
 0x84ff23	fp	graphwar_game_client::GraphwarGameClient::process_events	fp:未知:score=0.1262:margin=0.0000	R2:outside-D2
 0x84ff30	none			R4:no-canon-name
@@ -12767,7 +12767,7 @@ x86_addr	mode	name	confidence	basis
 0x92ea20	none			R4:no-canon-name
 0x92eaf0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x92eb00	none			R4:no-canon-name
-0x92eb10	none			R4:no-canon-name
+0x92eb10	fp	graphwar_mode_manager::AxisMode::fmt	fp:歧义:score=0.5537:margin=0.0000	R2:outside-D2
 0x92eb40	none			R4:no-canon-name
 0x92eb80	none			R4:no-canon-name
 0x92ec90	none			R4:no-canon-name
@@ -12975,7 +12975,7 @@ x86_addr	mode	name	confidence	basis
 0x93fd10	none			R4:no-canon-name
 0x93fd20	none			R4:no-canon-name
 0x93fda0	none			R4:no-canon-name
-0x93fdc0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x93fdc0	none			R4:no-canon-name
 0x93fdd0	none			R4:no-canon-name
 0x93ff10	none			R4:no-canon-name
 0x940230	none			R4:no-canon-name
@@ -13006,7 +13006,7 @@ x86_addr	mode	name	confidence	basis
 0x9418f0	none			R4:no-canon-name
 0x9419f0	none			R4:no-canon-name
 0x941a00	none			R4:no-canon-name
-0x941d40	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x941d40	none			R4:no-canon-name
 0x941d50	none			R4:no-canon-name
 0x942040	none			R4:no-canon-name
 0x942050	none			R4:no-canon-name
@@ -13082,7 +13082,7 @@ x86_addr	mode	name	confidence	basis
 0x9444e0	none			R4:no-canon-name
 0x944580	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
 0x944590	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
-0x9445a0	fp	graphwar_button::GraphwarButton::__godot_user_init	fp:未知:score=0.0909:margin=0.0000	R2:outside-D2
+0x9445a0	none			R4:no-canon-name
 0x9445b0	none			R4:no-canon-name
 0x944680	none			R4:no-canon-name
 0x944a30	none			R4:no-canon-name

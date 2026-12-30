@@ -364,7 +364,7 @@ def _gather_csr(flat, off, b0, b1, qn, torch):
     return None if idx is None else flat[idx]
 
 
-SHIFT = 32          # 键 = (vid << 32) | col；col < 51,985 ✓，vid < 2^31 ✓
+SHIFT = 32          # 键 = (vid << 32) | col；col < 2^32，vid < 2^31 ✓
 CHUNK = 2_000_000   # 稀疏展开每段最多多少条命中（控制瞬时显存）
 
 
