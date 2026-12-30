@@ -12,8 +12,20 @@ use {
 #[cfg(not(feature = "gdext-bindings"))]
 use _scaffold::button_scene::{Gd, GraphwarButton, GraphwarFunctionInput, Node};
 
+#[cfg(all(
+    gw2_portable_mingw,
+    not(all(
+        target_os = "windows",
+        target_arch = "x86_64",
+        target_env = "gnu",
+        feature = "player-build",
+        not(feature = "video-codecs")
+    ))
+))]
+compile_error!("Portable MinGW math requires a Windows x64 GNU player without video.");
+
 #[cfg(any(
-    all(target_os = "windows", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "x86_64", not(gw2_portable_mingw)),
     all(
         target_os = "linux",
         target_env = "gnu",
@@ -24,7 +36,7 @@ use _scaffold::button_scene::{Gd, GraphwarButton, GraphwarFunctionInput, Node};
 #[path = "../compat/math/mod.rs"]
 mod function_math;
 #[cfg(not(any(
-    all(target_os = "windows", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "x86_64", not(gw2_portable_mingw)),
     all(
         target_os = "linux",
         target_env = "gnu",

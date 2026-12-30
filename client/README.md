@@ -50,10 +50,15 @@ Command-line usage:
 ```bat
 build.cmd "D:\Games\Graphwar II\Graphwar.exe"
 build.cmd "D:\Downloads\GraphwarII-Win.zip" --build-only
+build.cmd "D:\Downloads\GraphwarII-Win.zip" --portable --build-only
 build.cmd --select
 build.cmd --offline --build-only
 play.cmd
 ```
+
+Use `--portable` to build with the pinned Rust 1.99.0 GNU toolchain even if you already have Rust. The script checks the local toolchain on every build. If verification fails, move the reported toolchain directory out of `.gw2-build/tools/` and rerun the command. You can keep the downloads and your saves.
+
+The default portable build uses MinGW math directly. A system toolchain, a Cargo configuration file or custom compiler flags can select the Windows math adapter instead. The portable toolchain does not support `--video-codecs`.
 
 ### Mirror & Proxy Fallbacks
 

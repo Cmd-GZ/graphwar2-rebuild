@@ -406,10 +406,24 @@ class AndroidLibrary(unittest.TestCase):
                 data += b"\nconst OTHER: () = ();\n"
             path.write_bytes(data)
         m.check_project_inputs(root, files, is_android=True)
+        lib = root / "src/lib.rs"
+        data = lib.read_bytes().replace(m.PORTABLE_GUARDED, m.GUARDED)
+        self.assertEqual(data.count(m.GUARDED), 1)
+        for block in (m.GUARDED, m.PORTABLE_GUARDED):
+            lib.write_bytes(data.replace(m.GUARDED, block))
+            m.check_project_inputs(root, files, is_android=True)
+            for wrong in (
+                b"/*\n" + block + b"*/",
+                b"#[cfg(any())]\n" + block,
+                block.replace(b'target_env = "gnu"', b'target_env = "musl"', 1),
+                block + m.GUARDED,
+                block + m.PORTABLE_GUARDED,
+            ):
+                with self.subTest(wrong=wrong), self.assertRaisesRegex(ValueError, "changed current"):
+                    lib.write_bytes(data.replace(m.GUARDED, wrong))
+                    m.check_project_inputs(root, files, is_android=True)
+        lib.write_bytes(data)
         for name, old, new in (
-            ("src/lib.rs", b'target_env = "gnu"', b'target_env = "musl"'),
-            ("src/lib.rs", m.GUARDED, b"/*\n" + m.GUARDED + b"*/"),
-            ("src/lib.rs", m.GUARDED, b"#[cfg(any())]\n" + m.GUARDED),
             ("src/math_function.rs", b"use crate::function_math;", b"use other::function_math;"),
             ("src/math_function.rs", b"function_math::powf", b"function_math::pow"),
             ("src/math_function.rs", b"function_math::powf(a, b)", b"function_math::powf(b, a)"),

@@ -213,6 +213,15 @@ def verify_launch_files(client: Path, *, source: Path):
             raise ValueError(f"unexpected staged file: {published}")
 
 
+_WINDOWS_GNU = "x86_64-pc-windows-gnu"
+
+
+def _portable_target(windows, video, expected_target):
+    if not windows or video or expected_target not in (None, _WINDOWS_GNU):
+        raise ValueError("portable MinGW requires Windows x64 GNU without video codecs")
+    return _WINDOWS_GNU
+
+
 def verify_build(
     root: Path,
     *,
@@ -221,9 +230,12 @@ def verify_build(
     placeholder: bool = False,
     macos: bool = False,
     expected_target: str | None = None,
+    portable_mingw: bool = False,
 ):
     if windows and macos:
         raise ValueError("conflicting platform selections")
+    if portable_mingw:
+        expected_target = _portable_target(windows, video, expected_target)
     work = unlinked(root / ".gw2-build")
     client = unlinked(work / "client")
     if os.path.lexists(root / "re") or list(work.glob("player-*")):
@@ -261,7 +273,7 @@ def verify_build(
         if DESKTOP_TARGETS.get(target) != ("Darwin", platform.machine().lower(), name):
             raise ValueError(f"expected a native macOS release target, found {target}")
     elif windows:
-        if target not in ("x86_64-pc-windows-msvc", "x86_64-pc-windows-gnu"):
+        if target not in ("x86_64-pc-windows-msvc", _WINDOWS_GNU):
             raise ValueError(f"expected a Windows x64 target, found {target}")
     elif target != "x86_64-unknown-linux-gnu":
         raise ValueError(f"expected a Linux x86-64 target, found {target}")
@@ -273,7 +285,8 @@ def verify_build(
     check_video_variant(binary, video=video)
     files = direct_player_inputs(root.resolve(), library)
     errors = player_input_errors(
-        files, source_modules(root), windows=windows, macos=macos, video_codecs=video
+        files, source_modules(root), windows=windows, macos=macos, video_codecs=video,
+        portable_mingw=portable_mingw,
     )
     if errors:
         raise ValueError("\n".join(errors))
@@ -290,11 +303,14 @@ def verify_build(
 
 def run_smoke(
     root: Path, scratch: Path, package: Path | None, godot: Path, video: bool,
-    *, expected_target: str | None = None,
+    *, expected_target: str | None = None, portable_mingw: bool = False,
 ):
     """Run the real offline entry in a fresh source directory and private home."""
     from client_toolchain import supplied_godot
 
+    windows = sys.platform == "win32"
+    if portable_mingw:
+        expected_target = _portable_target(windows, video, expected_target)
     if package is not None:
         package = package.resolve(strict=True)
     godot = supplied_godot(godot).resolve(strict=True)
@@ -349,7 +365,6 @@ def run_smoke(
         path = scratch / key.lower()
         path.mkdir()
         env[key] = str(path)
-    windows = sys.platform == "win32"
     command = [str(root / "build.cmd")] if windows else ["./build.sh"]
     if package is None:
         font = scratch / "CIBoxes.ttf"
@@ -358,6 +373,8 @@ def run_smoke(
     else:
         command.append(str(package))
     command += ["--godot", str(godot), "--offline", "--build-only"]
+    if portable_mingw:
+        command.append("--portable")
     if video:
         command.append("--video-codecs")
     subprocess.run(command, cwd=root, env=env, check=True)
@@ -393,4 +410,5 @@ def run_smoke(
         video=video,
         placeholder=package is None,
         expected_target=expected_target,
+        portable_mingw=portable_mingw,
     )

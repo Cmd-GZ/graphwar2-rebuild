@@ -65,6 +65,10 @@ class VideoVariantChecks(unittest.TestCase):
 
 
 class StandaloneChecks(unittest.TestCase):
+    # Minimal PE32+ DLL header for input and variant checks.
+    dll_header = (b"MZ".ljust(60, b"\0") + b"\x40\0\0\0"
+                  + b"PE\0\0\x64\x86".ljust(23, b"\0") + b"\x20\x0b\x02")
+
     def setUp(self):
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -136,14 +140,11 @@ class StandaloneChecks(unittest.TestCase):
     def test_direct_build_rejects_a_video_dll_before_loading(self):
         target = "x86_64-pc-windows-msvc"
         inputs = (iso.audited_modules() - {iso.VIDEO_WRITER}) | {"src/lib.rs"} | iso.REQUIRED_COMPAT_WINDOWS
-        # Use a PE32+ DLL header and the same plain dep-info for both variants.
-        header = b"MZ".ljust(60, b"\0") + b"\x40\0\0\0"
-        header += b"PE\0\0\x64\x86".ljust(23, b"\0") + b"\x20\x0b\x02"
 
         def build(cmd, *, cwd, env):
             dll = Path(env["CARGO_TARGET_DIR"]) / target / "release/gw2_rebuild.dll"
             dll.parent.mkdir(parents=True)
-            dll.write_bytes(header + marker)
+            dll.write_bytes(self.dll_header + marker)
             return subprocess.CompletedProcess(cmd, 0)
 
         with (
@@ -159,6 +160,72 @@ class StandaloneChecks(unittest.TestCase):
             marker = b"Video export requires a build with video-codecs"
             player_ci.build_player(target)
             load.assert_called_once()
+
+    def test_portable_mingw_requires_explicit_matching_inputs(self):
+        modules = iso.audited_modules()
+        portable = (modules - {iso.VIDEO_WRITER}) | {"src/lib.rs", "compat/runtime/bot_workers.rs"}
+        ordinary = portable | {"compat/math/mod.rs", "compat/math/windows_math.rs"}
+        for flags in ({}, {"macos": True}, {"android": True}, {"windows": True, "video_codecs": True}):
+            with self.subTest(flags=flags), self.assertRaises(ValueError):
+                player_checks.player_input_errors(portable, modules, portable_mingw=True, **flags)
+        for wrong in (portable | {"re/probe.rs"}, portable - {"compat/runtime/bot_workers.rs"}):
+            self.assertTrue(player_checks.player_input_errors(wrong, modules, windows=True, portable_mingw=True))
+
+        for path in iso.REQUIRED_COMPAT_WINDOWS:
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).touch()
+        work = self.root / ".gw2-build"
+        client = work / "client"
+        client.mkdir(parents=True)
+        (client / ".gw2-ready").write_bytes(b"2.0.60\nsounds-v1\n")
+        (work / "import.log").write_bytes(b"imported\n")
+        (work / "smoke.log").write_bytes(b"GW2_CLIENT_READY\n")
+        dll = work / "target" / client_toolchain.TRIPLE / "release/gw2_rebuild.dll"
+        dll.parent.mkdir(parents=True)
+        dll.write_bytes(self.dll_header + b"Video export requires a build with video-codecs")
+        (client / dll.name).write_bytes(dll.read_bytes())
+
+        def verify(**kwargs):
+            return player_smoke.verify_build(self.root, windows=True, video=False, **kwargs)
+
+        with (
+            patch.object(player_smoke, "verify_import"),
+            patch.object(player_smoke, "verify_launch_files"),
+            patch("builtins.print"),
+        ):
+            for files, flag, count in ((ordinary, False, 3), (portable, True, 1)):
+                rule = str(dll).replace(" ", r"\ ") + ": "
+                rule += " ".join(str(self.root / p).replace(" ", r"\ ") for p in sorted(files))
+                dll.with_suffix(".d").write_text(rule, encoding="utf-8")
+                self.assertEqual(verify(portable_mingw=flag), {"src": 82, "compat": count, "re": 0})
+                with self.assertRaisesRegex(ValueError, "dep-info inputs"):
+                    verify(portable_mingw=not flag)
+            with self.assertRaisesRegex(ValueError, "missing player-build"):
+                verify()
+            dll.parents[1].rename(work / "target/x86_64-pc-windows-msvc")
+            with self.assertRaisesRegex(ValueError, "expected smoke target"):
+                verify(portable_mingw=True)
+
+    def test_portable_mingw_smoke_checks_before_invoking_cargo(self):
+        args = (self.root, self.work, self.root / "Cargo.lock", Path(sys.executable))
+        with patch.object(subprocess, "run") as run:
+            for system, video, target in (("linux", False, None), ("win32", True, None),
+                                          ("win32", False, "x86_64-pc-windows-msvc")):
+                with patch.object(sys, "platform", system), self.assertRaisesRegex(ValueError, "portable MinGW"):
+                    player_smoke.run_smoke(*args, video, expected_target=target, portable_mingw=True)
+                with self.assertRaisesRegex(ValueError, "portable MinGW"):
+                    player_smoke.verify_build(self.root, windows=system == "win32", video=video,
+                                              expected_target=target, portable_mingw=True)
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 0, b"original\n")
+            with patch.object(sys, "platform", "win32"), patch.object(player_smoke, "verify_build") as verified:
+                player_smoke.run_smoke(*args, False, portable_mingw=True)
+            command = run.call_args_list[0].args[0]
+            self.assertEqual(command[0], str(self.root / "build.cmd"))
+            self.assertEqual(command.count("--portable"), 1)
+            self.assertNotIn("--video-codecs", command)
+            self.assertTrue(verified.call_args.kwargs["portable_mingw"])
+            self.assertEqual(verified.call_args.kwargs["expected_target"], client_toolchain.TRIPLE)
 
     def test_entry_receipt_must_follow_symbol_lookup(self):
         library = self.root / "test library"

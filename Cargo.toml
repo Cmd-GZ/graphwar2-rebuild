@@ -22,7 +22,7 @@ player-build = ["gdext-bindings"]
 
 # Only the standalone export defines this feature. Keep research tests enabled here.
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("standalone"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("standalone"))', 'cfg(gw2_portable_mingw)'] }
 
 [dependencies]
 regex = "1"

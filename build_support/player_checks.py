@@ -102,6 +102,7 @@ REQUIRED_COMPAT_WINDOWS = frozenset({
     "compat/math/windows_math.rs",
     "compat/runtime/bot_workers.rs",
 })
+REQUIRED_COMPAT_PORTABLE_MINGW = frozenset({"compat/runtime/bot_workers.rs"})
 
 INPUTS = (
     ".gitattributes",
@@ -259,15 +260,19 @@ def source_modules(root: Path) -> set[str]:
 def player_input_errors(
     files: Iterable[str], modules: set[str], *,
     video_codecs: bool = False, windows: bool = False, macos: bool = False,
-    android: bool = False,
+    android: bool = False, portable_mingw: bool = False,
 ) -> list[str]:
     """Verify an exact platform profile against the selected module set."""
     if sum((windows, macos, android)) > 1:
         raise ValueError("conflicting platform selections")
+    if portable_mingw and (not windows or video_codecs):
+        raise ValueError("portable MinGW requires Windows without video codecs")
     if not video_codecs:
         modules = modules - {VIDEO_WRITER}
     compat = REQUIRED_COMPAT_WINDOWS if windows else REQUIRED_COMPAT_LINUX
-    if macos:
+    if portable_mingw:
+        compat = REQUIRED_COMPAT_PORTABLE_MINGW
+    elif macos:
         compat = REQUIRED_COMPAT_MACOS
     elif android:
         compat = REQUIRED_COMPAT_ANDROID

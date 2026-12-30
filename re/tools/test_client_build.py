@@ -316,7 +316,13 @@ class Installation(TempCase):
             pins[name] = hashlib.sha256(out.getvalue()).hexdigest()
             archives.append(BytesIO(out.getvalue()))
         cache = self.tmp / "cache"
+        installed = {
+            ("bin/dlltool.exe" if name == "llvm-tools" else rel): hashlib.sha256(name.encode()).hexdigest()
+            for name, (_, rel) in files.items()
+        }
+        tree = "".join(f"{installed[name]}  {name}\n" for name in sorted(installed))
         with patch.dict(os.environ, GW2_RUST="auto"), patch.object(toolchain, "CACHE", cache), \
+                patch.object(toolchain, "RUST_TREE_SHA256", hashlib.sha256(tree.encode()).hexdigest()), \
                 patch.object(toolchain, "RUST_COMPONENTS", pins), \
                 patch.object(toolchain, "TOOLS", self.tmp / "tools"), \
                 patch.object(toolchain, "urlopen", side_effect=[
@@ -333,6 +339,21 @@ class Installation(TempCase):
             with patch.object(toolchain, "TOOLS", self.tmp / "offline"), \
                     patch.dict(os.environ, GW2_RUST="direct"):
                 self.assertEqual((toolchain.install_rust(True) / "cargo.exe").read_bytes(), b"cargo")
+            self.assertEqual(fetch.call_count, 7)
+            self.assertEqual(toolchain.install_rust(True), tools)
+            for extra in ("lib/other.a", "bin/rustc.exe", "lib/mingw.a"):
+                path = tools.parent / extra
+                was = path.read_bytes() if path.exists() else None
+                path.write_bytes(b"changed")
+                with self.subTest(path=extra), self.assertRaisesRegex(ValueError, "校验"):
+                    toolchain.install_rust(True)
+                if was is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(was)
+            (tools / "cargo.exe").unlink()
+            with self.assertRaisesRegex(ValueError, "校验"):
+                toolchain.install_rust(True)
             self.assertEqual(fetch.call_count, 7)
 
     def test_rust_modes_stalls_and_invalid_cache(self):
@@ -518,6 +539,89 @@ class Installation(TempCase):
                     self.assertEqual(dict(os.environ), {**env, "GW2_GITHUB": mode})
                     self.assertEqual({p: p.read_bytes() for p in home.rglob("*") if p.is_file()}, original)
                     self.assertFalse((root / ".cargo").exists())
+
+    def test_private_compiler_selection_and_source_flags(self):
+        root = self.tmp / "project"
+        work = root / ".gw2-build"
+        tools = work / "tools" / "private" / "bin"
+        triple = toolchain.TRIPLE
+        linker = tools.parent / "lib" / "rustlib" / triple / "bin" / "rust-lld.exe"
+        dll = work / "target" / triple / "release" / "gw2_rebuild.dll"
+        dll.parent.mkdir(parents=True)
+        for name in ("Cargo.toml", "Cargo.lock"):
+            (root / name).write_bytes((toolchain.ROOT / name).read_bytes())
+        env = {"PATH": "", "CARGO_BUILD_JOBS": "2", "GW2_RUST": "direct", "GW2_GITHUB": "proxy"}
+        for explicit, local, complete, private in (
+            (True, triple, True, True),
+            (False, None, False, True),
+            (False, triple, False, True),
+            (False, triple, True, False),
+        ):
+            with self.subTest(explicit=explicit, host=local, tools=complete), \
+                    patch.dict(os.environ, env, clear=True), \
+                    patch.multiple(toolchain, ROOT=root, WORK=work, WINDOWS=True), \
+                    patch.object(toolchain, "local_rust", return_value=local), \
+                    patch.object(toolchain.shutil, "which", return_value="ok" if complete else None), \
+                    patch.object(toolchain, "install_rust", return_value=tools) as install, \
+                    patch.object(subprocess, "run") as run:
+                dll.write_bytes(b"release")
+                run.return_value.returncode = 0
+                self.assertEqual(toolchain.compile_library(True, explicit), dll)
+                command, = run.call_args.args
+                self.assertEqual(install.called, private)
+                if private:
+                    self.assertEqual(command[:2], [tools / "cargo.exe", "rustc"])
+                    self.assertEqual(run.call_args.kwargs["env"]["CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER"],
+                                     str(linker))
+                    self.assertEqual(command[command.index("--"):],
+                                     ["--", "--cfg", "gw2_portable_mingw", "-Clink-self-contained=yes"])
+                    for token in ("--offline", "--locked", "--manifest-path", toolchain.CARGO_PROXY):
+                        self.assertLess(command.index(token), command.index("--"))
+                else:
+                    self.assertEqual(command[:2], ["cargo", "build"])
+                    self.assertNotIn("gw2_portable_mingw", command)
+            self.assertNotIn("CARGO_HOME", env)
+
+    def test_private_math_stays_off_with_local_overrides(self):
+        root = self.tmp / "parent" / "project"
+        home = self.tmp / "cargo-home"
+        env = {"CARGO_HOME": str(home), "CARGO_BUILD_JOBS": "2"}
+        with patch.object(toolchain, "ROOT", root):
+            self.assertTrue(toolchain.default_mingw_link(env))
+            for key in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
+                        "CARGO_BUILD_RUSTC", "CARGO_PROFILE_RELEASE_LTO", "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER",
+                        "LIBRARY_PATH", "LIB", "libpath", "ldflags"):
+                with self.subTest(key=key):
+                    self.assertFalse(toolchain.default_mingw_link({**env, key: "test"}))
+            for base in (home, root / ".cargo", root.parent / ".cargo"):
+                base.mkdir(parents=True)
+                for name in ("config", "config.toml"):
+                    path = base / name
+                    path.write_text("[build]\n", encoding="utf-8")
+                    self.assertFalse(toolchain.default_mingw_link(env))
+                    path.unlink()
+                    self.assertTrue(toolchain.default_mingw_link(env))
+
+    def test_private_math_retries_keep_rustc_options_on_final_crate(self):
+        with patch.dict(os.environ, GW2_GITHUB="direct", GW2_RUST="auto"), \
+                patch.object(toolchain, "WINDOWS", True), \
+                patch.object(toolchain, "cargo_attempt", side_effect=[(101, "registry"), (0, None)]) as attempt, \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 101, stderr="")) as run:
+            self.assertEqual(toolchain.run_cargo("cargo", toolchain.TRIPLE, {}, False, portable_mingw=True), 0)
+            self.assertTrue(run.call_count)
+            for call in run.call_args_list:
+                command = call.args[0]
+                self.assertEqual(command[1], "tree")
+                self.assertNotIn("gw2_portable_mingw", command)
+            self.assertEqual(attempt.call_count, 2)
+            for call in attempt.call_args_list:
+                command = call.args[0]
+                self.assertEqual(command[1], "rustc")
+                self.assertEqual(command[command.index("--"):],
+                                 ["--", "--cfg", "gw2_portable_mingw", "-Clink-self-contained=yes"])
+            for target, video in [(toolchain.TRIPLE, True), ("x86_64-pc-windows-msvc", False)]:
+                with self.assertRaises(ValueError):
+                    toolchain.run_cargo("cargo", target, {}, True, video, portable_mingw=True)
 
     def git_replacements(self, command):
         """Read the actual Git source declarations passed to Cargo."""

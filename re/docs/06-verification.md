@@ -20102,3 +20102,29 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/windows_mutation_threshold.py --check --negative --replay-local --iat-tsv "$TSV" \
   --iat-sha256 7958091467d7dec2a779c744c48d41fcf93513b3e8dd949b9e2c3b25ba94bfda --player "$F64" "$ADAPTER" "$CROSS"
 ```
+
+## 820. Windows 便携版的数学调用和配置切换
+
+〔观测〕§819 的对照进入 Windows 普通玩家构建。以 `5de83831` 的干净导出替换本次候选源码、清单及构建脚本，重做单包 Cargo 清单。Windows 形式的 524 个输入中链接为目标文本，按相对路径排序的 `sha256sum` 清单摘要为 `fb94eba242cbc80c67105a05fa51816111238511bb0d1376b04f88d12215bec3`。此次导出早于玩家说明的更新。两边均无 `re/`、旧目标或导入缓存，原始 Windows ZIP 的 SHA-256 前缀为 `9ba99f1b72b1`。另置原版 2.0.60 DLL（`ab490af66861`）和探针。Windows 11 26300.10251 客体断网，从离线包安装工具链，只复用 Python、依赖与下载缓存。Wine 11.23 复用已安装的工具链和依赖。两端在各自目录连续构建三次。
+
+〔逐位〕[五包安装](../../build_support/client_toolchain.py)另从固定 SHA-256 的五个 1.99.0 GNU 压缩包逐一解开，按文件相对路径排序，逐行取内容摘要、两个空格、斜杠路径与 LF。重装和两份已有目录均为 198 文件，清单 SHA-256 为 `e49950b5291007eb62529b29b8d1d1c4a1cd54f778c11dc1d2c2d63323bf51ab`。安装与复用都检查文件名、内容和链接类型。只在私有工具链、无录像、未检出自定义编译设置时选择普通数学调用，详见[构建说明](18-build.md#1-gdextension-入口与两种绑定模式)。`cargo rustc` 只给最终库传配置，Git 源和镜像选项留给 Cargo。
+
+| 构建顺序 | Windows 11 DLL 摘要前缀 | Wine DLL 摘要前缀 | 依赖中 src / compat / re | 错误码 |
+|---|---|---|---|---|
+| 首建，显式便携 | `43ed46f95a5a` | `85d223f93e96` | 82 / 1 / 0 | 只改 MSVCRT |
+| 添加仅含下载重试次数的 Cargo 配置 | `a53c1a1fccf3` | `7e199da4bda7` | 82 / 3 / 0 | 两者不变 |
+| 撤去配置 | `3f4235375c1a` | `1483bb2670ed` | 82 / 1 / 0 | 只改 MSVCRT |
+
+〔观测〕Windows 三次均带 `--portable`，Wine 末次自动选择便携。每次重新核对部署和[对应的输入](../../build_support/player_smoke.py)，用相反的依赖要求均失败。便携直接调用组另按 [portable 判据](../tools/windows_math_trial.py)交叉核验 Cargo 与 rustc 两份依赖和 DLL 摘要，仅保留工作线程适配。探针在独立子目录中运行。首轮 Windows 把探针放在光盘根目录，导入 `player_checks.py` 时无法取得两级父路径，编译前检查失败。保留失败，改为子目录后换空目录重跑，三次均有 `GW2_CLIENT_READY`。
+
+〔逐位〕Windows 客体同机实调六份库，Wine 实调表中 Wine 三份。每份每环境分别以 `027f`、`037f` 比较 30,106 个结果，均与本环境原件吻合。每份八个采样对照的返回值与耗字数全同。各核对 36 对错误码，三种异常各六对在两份适配库中均保留原初值。在另外四份中，只有 MSVCRT 变化，受测结果与原版相同。两档原件相对历史表的差异仍同 §819。只在 Wine 构建产物中另查静态形态。两份直接调用组重现 0、0、4，按 §529 归一的 288、683 字节分别吻合。配置组仍为 5、3、4。
+
+〔未知〕没有得到原作者的完整构建参数。未把这条路径推广至系统 GNU、MSVC、外部 UCRT 或录像工具链，也未把采样结果推及所有处理器。C-36 的通用构建差异和 C-12 的历史差异保留。
+
+复跑用[干净导出](18-build.md#试玩构建与验收)和 §819 的两类实调。将 `windows_math_trial.py` 与 `player_checks.py` 放在源码外的独立子目录，给每份新导出选一个外部新封印路径。以下命令在导出根执行，`$Src` 为其绝对路径，`$Trial` 为探针路径。可预置离线下载缓存和项目私有 Cargo 依赖。首次通过 `both` 后仅在全新测试目录的 `.gw2-build/cargo-home/config.toml` 写入 `[net]` 和 `retry = 2` 两行，复跑构建，确认保留适配，移出该临时文件再复跑构建和 `both`。三次都用 `verify_build` 指定 Windows GNU 目标，按表分别取 `portable_mingw=True, False, True` 并检查反例。
+
+```powershell
+python -I -B $Trial before portable $Src $Seal
+.\build.cmd $Zip --build-only --offline --portable
+python -I -B $Trial both portable $Src $Seal
+```

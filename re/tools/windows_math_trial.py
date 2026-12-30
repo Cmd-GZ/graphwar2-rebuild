@@ -2,9 +2,11 @@
 """Prepare clean Windows math controls, or verify the files built on the guest.
 
 Use 'prepare' in the full checkout. On Windows keep this script next to a
-trusted copy of build_support/player_checks.py, outside either source tree.
+trusted copy of build_support/player_checks.py, outside the source trees.
 Pass a distinct, new stamp path to 'before' and reuse it for the same tree
 after the portable build. 'cargo' is a partial diagnostic if 'both' fails.
+New exports add 'portable' for the unmodified source. 'adapter' and 'f64'
+are forced controls. The input profiles do not certify the actual linker.
 """
 
 import argparse
@@ -45,12 +47,20 @@ GUARDED = (
     + b"#[cfg(not(any(\n" + TARGETS + b")))]\n" + EDITS["src/lib.rs"][1]
 )
 
+PORTABLE_GUARDED = GUARDED.replace(
+    b'all(target_os = "windows", target_arch = "x86_64"),',
+    b'all(target_os = "windows", target_arch = "x86_64", not(gw2_portable_mingw)),',
+)
+MODES = ("adapter", "f64", "portable")
+
 
 def math_edits(lib):
-    if GUARDED in lib:
+    for block in (PORTABLE_GUARDED, GUARDED):
+        if block not in lib:
+            continue
         direct = EDITS["src/math_function.rs"][1]
         return {
-            "src/lib.rs": (GUARDED, EDITS["src/lib.rs"][1]),
+            "src/lib.rs": (block, EDITS["src/lib.rs"][1]),
             "src/math_function.rs": (direct, direct),
         }
     return EDITS
@@ -68,6 +78,12 @@ def check_adapter(module, edits):
 def binding(data, name, have, absent):
     if data.count(have) != 1:
         return False
+    if have == PORTABLE_GUARDED:
+        prefix = data.partition(have)[0].rstrip()
+        if prefix and not prefix.endswith((b";", b"}")):
+            return False
+        if data.count(b"function_math") != 2:
+            return False
     rest = data.replace(have, b"")
     return absent not in rest and not any(s in rest for s in EDITS[name])
 
@@ -109,12 +125,19 @@ def prepare(destination, commit):
         pc.require(EDITS.keys() <= sources.keys(), "missing math input")
         edits = math_edits(sources["src/lib.rs"])
         check_adapter(sources.get("compat/math/mod.rs", b""), edits)
-        for mode in ("adapter", "f64"):
+        # Validate both source bindings before writing any archive.
+        forced = {name: variant(name, sources[name], edits) for name in edits}
+        profiles = {"adapter": {}, "f64": forced}
+        if edits["src/lib.rs"][0] == PORTABLE_GUARDED:
+            profiles["portable"] = {}
+            profiles["adapter"]["src/lib.rs"] = sources["src/lib.rs"].replace(
+                PORTABLE_GUARDED, GUARDED
+            )
+        for mode, overrides in profiles.items():
             filename = destination / (mode + ".zip")
             with ZipFile(filename, "x") as archive:
                 for name, data in sources.items():
-                    if mode == "f64":
-                        data = variant(name, data, edits)
+                    data = overrides.get(name, data)
                     archive.writestr(ZipInfo(name), data, compress_type=ZIP_DEFLATED)
             print(mode, commit, len(sources), digest(filename))
 
@@ -132,7 +155,7 @@ def digest(path):
 
 def check(root, mode, stamp, phase):
     pc.require(
-        mode in ("adapter", "f64") and phase in ("before", "cargo", "both"),
+        mode in MODES and phase in ("before", "cargo", "both"),
         "bad arguments",
     )
     pc.require(
@@ -147,14 +170,18 @@ def check(root, mode, stamp, phase):
         "not clean",
     )
     edits = math_edits((root / "src/lib.rs").read_bytes())
+    pc.require(
+        (mode == "portable") == (edits["src/lib.rs"][0] == PORTABLE_GUARDED),
+        f"unexpected {mode} source in src/lib.rs",
+    )
     for name, (adapter, standard) in edits.items():
-        have, absent = (adapter, standard) if mode == "adapter" else (standard, adapter)
+        have, absent = (standard, adapter) if mode == "f64" else (adapter, standard)
         data = (root / name).read_bytes()
         pc.require(
             binding(data, name, have, absent),
             f"unexpected {mode} source in {name}",
         )
-    if mode == "adapter":
+    if mode != "f64":
         check_adapter((root / "compat/math/mod.rs").read_bytes(), edits)
     modules = pc.source_modules(root)
     names = {"src/lib.rs"} | modules
@@ -164,6 +191,9 @@ def check(root, mode, stamp, phase):
         "wrong exported module list",
     )
     names |= {"Cargo.toml", "Cargo.lock"} | pc.REQUIRED_COMPAT_WINDOWS
+    if mode == "portable":
+        # The launcher selects the compiler cfg for this unmodified export.
+        names |= {"build.cmd", "build_support/build_client.py", "build_support/client_toolchain.py"}
     snapshot = [str(root), mode, *(digest(root / n) for n in sorted(names))]
     seal = hashlib.sha256("\n".join(snapshot).encode()).hexdigest()
     if phase == "before":
@@ -194,7 +224,7 @@ def check(root, mode, stamp, phase):
             "compat/runtime/bot_workers.rs",
         }
         pc.require(
-            files == expected, f"unexpected f64 inputs {sorted(expected ^ files)}"
+            files == expected, f"unexpected {mode} inputs {sorted(expected ^ files)}"
         )
 
     artifacts = [lib, dep, installed]
@@ -252,7 +282,7 @@ def main():
     export.add_argument("destination", type=Path)
     for name in ("before", "cargo", "both"):
         verify = actions.add_parser(name)
-        verify.add_argument("mode", choices=("adapter", "f64"))
+        verify.add_argument("mode", choices=MODES)
         verify.add_argument("root", type=Path)
         verify.add_argument("stamp", type=Path)
     a = p.parse_args()

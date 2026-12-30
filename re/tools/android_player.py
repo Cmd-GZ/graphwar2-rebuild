@@ -25,7 +25,7 @@ from check_player_build_isolation import (
 )
 from clean_player import check_tree, export_player
 from extract_annotations import lex_rust_comments
-from windows_math_trial import GUARDED
+from windows_math_trial import GUARDED, PORTABLE_GUARDED
 
 ANDROID = "aarch64-linux-android"
 LINUX = "x86_64-unknown-linux-gnu"
@@ -402,9 +402,9 @@ def check_project_inputs(root, files, *, is_android, video_codecs=False):
         require(not diff, f"unexpected historical Android inputs {diff}")
         return
     if is_android:
-        check_math_bindings(
-            read("src/lib.rs"), "src/lib.rs", (GUARDED.decode(),), r"\bfunction_math\b",
-        )
+        lib = read("src/lib.rs")
+        block = PORTABLE_GUARDED if PORTABLE_GUARDED in lib else GUARDED
+        check_math_bindings(lib, "src/lib.rs", (block.decode(),), r"\bfunction_math\b")
         check_math_bindings(
             read("src/math_function.rs"), "src/math_function.rs",
             ("use crate::function_math;", "fn m_pow(a: f64, b: f64) -> f64 {\n    function_math::powf(a, b)\n}"),

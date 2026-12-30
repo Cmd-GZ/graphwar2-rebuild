@@ -7,6 +7,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -223,11 +224,62 @@ def godot_path(explicit, offline, *, work=None):
     return engine, check
 
 
+# Hash the installed paths and their contents after the five pinned overlays.
+RUST_TREE_SHA256 = "e49950b5291007eb62529b29b8d1d1c4a1cd54f778c11dc1d2c2d63323bf51ab"
+
+
+def verify_portable_rust(root):
+    entries = []
+    pending = [root]
+    while pending:
+        path = pending.pop()
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError(f"便携 Rust 工具链含链接或重解析点 {path}")
+        if stat.S_ISDIR(info.st_mode):
+            pending.extend(path.iterdir())
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"便携 Rust 工具链含非常规文件 {path}")
+        digest = hashlib.sha256()
+        with path.open("rb") as src:
+            for block in iter(lambda: src.read(1024 * 1024), b""):
+                digest.update(block)
+        entries.append((path.relative_to(root).as_posix(), digest.hexdigest()))
+    manifest = "".join(f"{digest}  {name}\n" for name, digest in sorted(entries))
+    if hashlib.sha256(manifest.encode()).hexdigest() != RUST_TREE_SHA256:
+        raise ValueError(f"便携 Rust 文件校验失败，请将 {root} 移到别处再重新构建。")
+
+
+def default_mingw_link(env):
+    """Leave customized Cargo setups on the existing Windows math adapter."""
+    for key, value in env.items():
+        key = key.upper()
+        if not value or key == "CARGO_BUILD_JOBS":
+            continue
+        if (key in {"RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "LIB", "LIBPATH", "LIBRARY_PATH",
+                    "LDFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"}
+                or key.startswith(("CARGO_BUILD_", "CARGO_PROFILE_", "CARGO_TARGET_"))):
+            return False
+    home = Path(env["CARGO_HOME"])
+    for directory in (home, *(p / ".cargo" for p in (ROOT, *ROOT.parents))):
+        for name in ("config.toml", "config"):
+            try:
+                (directory / name).lstat()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return False
+            return False
+    return True
+
+
 def install_rust(offline):
     """Overlay the official component directories into one private sysroot."""
     dest = TOOLS / f"rust-{RUST}-{TRIPLE}"
     required = ("cargo.exe", "rustc.exe", "dlltool.exe")
-    if all((dest / "bin" / name).is_file() for name in required):
+    if os.path.lexists(dest):
+        verify_portable_rust(dest)
         return dest / "bin"
     servers = [RUST_SOURCES[key][0] for key in rust_sources()]
     TOOLS.mkdir(parents=True, exist_ok=True)
@@ -260,6 +312,7 @@ def install_rust(offline):
         for name in required:
             if not (root / "bin" / name).is_file():
                 raise ValueError(f"Rust 工具链缺少 {name}")
+        verify_portable_rust(root)
         root.rename(dest)
     return dest / "bin"
 
@@ -414,26 +467,31 @@ def cargo_workspace(root, work):
         yield stage / "Cargo.toml"
 
 
-def run_cargo(cargo, host, env, offline, video_codecs=False):
+def run_cargo(cargo, host, env, offline, video_codecs=False, *, portable_mingw=False):
     with cargo_workspace(ROOT, WORK) as manifest:
-        return _run_cargo(cargo, host, env, offline, video_codecs, manifest)
+        return _run_cargo(cargo, host, env, offline, video_codecs, manifest, portable_mingw)
 
 
-def _run_cargo(cargo, host, env, offline, video_codecs, manifest):
+def _run_cargo(cargo, host, env, offline, video_codecs, manifest, portable_mingw):
     """Reuse cached sources and retry registry and Git failures independently."""
     features = "player-build,video-codecs" if video_codecs else "player-build"
     common = ["-p", "gw2-rebuild", "--locked", "--target", host, "--no-default-features", "--features", features]
     if manifest is not None:
         common.extend(["--manifest-path", manifest])
-    command = [cargo, "build", "--release", "--lib", "--target-dir", WORK / "target", *common]
+    # Keep the private cfg on the final crate. Registry flags belong to Cargo.
+    if portable_mingw and (host != TRIPLE or video_codecs or not WINDOWS):
+        raise ValueError("便携 MinGW 数学调用只适用于 Windows GNU 普通玩家库")
+    action = "rustc" if portable_mingw else "build"
+    command = [cargo, action, "--release", "--lib", "--target-dir", WORK / "target", *common]
     if offline:
         command.append("--offline")
+    suffix = ["--", "--cfg", "gw2_portable_mingw", "-Clink-self-contained=yes"] if portable_mingw else []
     mode = github_mode()
     registries = rust_sources()
     proxies = set(GIT_SOURCES) if mode == "proxy" else set()
     if registries == ["direct"] and mode != "auto":
         flags = cargo_sources(registries[0], proxies)
-        return subprocess.run([*command, *flags], cwd=ROOT, env=env).returncode
+        return subprocess.run([*command, *flags, *suffix], cwd=ROOT, env=env).returncode
 
     # Cargo uses distinct caches for each registry and Git URL. An offline
     # mirror build must work again even if the player unsets both variables.
@@ -446,7 +504,7 @@ def _run_cargo(cargo, host, env, offline, video_codecs, manifest):
             result = subprocess.run(probe, cwd=ROOT, env=env, capture_output=True,
                                     encoding="utf-8", errors="replace")
             if not result.returncode:
-                return subprocess.run([*command, *flags], cwd=ROOT, env=env).returncode
+                return subprocess.run([*command, *flags, *suffix], cwd=ROOT, env=env).returncode
             if registry not in aliases:
                 alias = configured_registry(result.stderr or "", registry)
                 if alias:
@@ -474,8 +532,8 @@ def _run_cargo(cargo, host, env, offline, video_codecs, manifest):
             print(f"使用 Cargo 镜像 {RUST_SOURCES[registry][1]}，按 Cargo.lock 校验依赖。", flush=True)
         can_proxy = mode == "auto" and len(proxies) < len(GIT_SOURCES)
         if offline or (not can_proxy and len(registries) == 1):
-            return subprocess.run([*command, *flags], cwd=ROOT, env=env).returncode
-        code, failure = cargo_attempt([*command, *flags], env, registry)
+            return subprocess.run([*command, *flags, *suffix], cwd=ROOT, env=env).returncode
+        code, failure = cargo_attempt([*command, *flags, *suffix], env, registry)
         if not code:
             return 0
         if can_proxy and failure in GIT_SOURCES and failure not in proxies:
@@ -493,6 +551,7 @@ def compile_library(offline, portable, video_codecs=False):
     if offline:
         # Rustup proxies run before Cargo can apply --offline.
         env["RUSTUP_AUTO_INSTALL"] = "0"
+    portable_mingw = False
     host = None if portable else local_rust(env)
     if host == TRIPLE and not all(shutil.which(t) for t in ("dlltool", "as", "gcc")):
         host = None
@@ -509,9 +568,15 @@ def compile_library(offline, portable, video_codecs=False):
         host = TRIPLE
         # Use Unicode-safe LLVM tools for both the DLL and host build scripts.
         env["PATH"] = str(tools) + os.pathsep + env["PATH"]
-        env["CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER"] = "rust-lld.exe"
-        env["RUSTC"] = str(tools / "rustc.exe")
         env.setdefault("CARGO_HOME", str(WORK / "cargo-home"))
+        portable_mingw = default_mingw_link(env)
+        linker = tools.parent / "lib" / "rustlib" / TRIPLE / "bin" / "rust-lld.exe"
+        env["CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER"] = str(linker)
+        env["RUSTC"] = str(tools / "rustc.exe")
+        if portable_mingw:
+            print("使用便携工具链自带的 MinGW 数学函数。", flush=True)
+        else:
+            print("检测到自定义编译环境，保留 Windows 数学适配。", flush=True)
         cargo = tools / "cargo.exe"
     else:
         cargo = "cargo"
@@ -522,7 +587,7 @@ def compile_library(offline, portable, video_codecs=False):
     print(f"编译 {host}，首次构建可能需要几分钟", flush=True)
     if video_codecs:
         print("启用回放视频导出，需要本机 C/C++ 工具链与 libclang", flush=True)
-    if run_cargo(cargo, host, env, offline, video_codecs):
+    if run_cargo(cargo, host, env, offline, video_codecs, portable_mingw=portable_mingw):
         hint = "。本机工具链缺少组件时可加 --portable" if WINDOWS and cargo == "cargo" else ""
         if video_codecs:
             hint = "。请检查 C/C++ 工具链和 libclang，或去掉 --video-codecs"
