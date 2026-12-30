@@ -65,7 +65,8 @@ impl IControl for GraphwarLongPressAnimation {
             let elapsed = started.elapsed();
             #[cfg(not(feature = "player-build"))]
             let elapsed = self.diag_elapsed(started, center);
-            let angle = elapsed.as_secs_f64() * 4.0 * std::f64::consts::PI;
+            let progress = elapsed.as_secs_f64() / 0.5;
+            let angle = progress * 2.0 * std::f64::consts::PI;
             let border = stroke * 0.2;
             let pad = border / radius;
 

@@ -4,6 +4,7 @@
 
 use std::sync::Mutex;
 use std::thread::JoinHandle;
+#[cfg(not(feature = "player-build"))]
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -57,13 +58,18 @@ impl Registry {
         }
     }
 
+    pub(crate) fn is_closing(&self) -> bool {
+        matches!(*self.0.lock().unwrap(), Workers::Closing)
+    }
+
     /// Retiring a handle leaves its search budget intact. Only unloading
     /// expires the next generation. Always read a real start time first so
     /// the elapsed time cannot become MAX - MAX.
+    #[cfg(not(feature = "player-build"))]
     pub(crate) fn clock(&self) -> impl FnMut() -> Duration + '_ {
         let mut start = None;
         move || {
-            if start.is_some() && matches!(*self.0.lock().unwrap(), Workers::Closing) {
+            if start.is_some() && self.is_closing() {
                 return Duration::MAX;
             }
             let now = Instant::now();

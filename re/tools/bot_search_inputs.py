@@ -6,7 +6,8 @@ the non-scoring locks on the search snapshot are recorded. --previous asserts
 the historical packed ABI and early reads; --player checks the corrected
 ordering (use --packed if it still has the old inputs). The single-ns delay
 on the unscored position read is synthetic. No wall-clock latency is inferred.
-For Linux rustc 1.96 legacy symbols, only the current expanded ABI is supported.
+Use --require-direct to check the live generation timer and shutdown lock.
+Linux rustc 1.96 legacy symbols require the expanded ABI.
 """
 
 import argparse
@@ -28,6 +29,20 @@ REF_CLOCK = f"<&mut {CLOCK} as core::ops::function::FnMut<()>>::call_mut"
 POS = ["P1", "P0", "T1", "T0"]
 FNS = ["F1", "F0"]
 MASK = 0xFFFFFFFF
+NOW = "<std::time::Instant>::now"
+ELAPSED = "<std::time::Instant>::elapsed"
+
+
+def closing_name(sym):
+    return (
+        getattr(sym, "registry_prefix", "<gw2_rebuild::bot_workers::Registry>::")
+        + "is_closing"
+    )
+
+
+def direct_timer(sym):
+    closing = closing_name(sym)
+    return any(name == closing for _, name in sym.symbols)
 
 
 @dataclass(frozen=True)
@@ -86,14 +101,19 @@ def indirect_clock(raw, pc):
         if ins.mnemonic == "lock cmpxchg":
             lock = ins.operands[0]
             check(
-                receiver in (0, 1) and lock.type == X86_OP_MEM and lock.size == 4
-                and not lock.mem.index and not lock.mem.disp
+                receiver in (0, 1)
+                and lock.type == X86_OP_MEM
+                and lock.size == 4
+                and not lock.mem.index
+                and not lock.mem.disp
                 and depth.get(lock.mem.base) == receiver + 1,
                 ("clock lock", hex(ins.address), receiver),
             )
             return bool(receiver)
-        check(ins.mnemonic in ("push", "sub", "mov", "cmp", "je", "xor"),
-              ("clock prefix", hex(ins.address), ins.mnemonic))
+        check(
+            ins.mnemonic in ("push", "sub", "mov", "cmp", "je", "xor"),
+            ("clock prefix", hex(ins.address), ins.mnemonic),
+        )
         copied = None
         for op in ins.operands:
             if op.type != X86_OP_MEM or op.mem.base not in depth:
@@ -117,12 +137,36 @@ def indirect_clock(raw, pc):
 
 
 class Observe:
+    direct = None
+
+    def unloading(self, uc, pc):
+        if self.in_search:
+            check(self.times and self.guarded == 0, "closing check")
+            self.guarded = 1
+
+    def registry_write(self, uc, op, addr, size, value, unused):
+        if self.in_search:
+            check(
+                size == 4 and (self.guarded, value) in ((1, 1), (2, 0)),
+                ("registry lock", self.guarded, size, value),
+            )
+            self.guarded += 1
+
     def observe(self):
         super().observe()
         if not self.sym:
             self.trace(0x8F3A10, self.timer)
             self.trace(0x8F3A20, self.timer)
             self.trace(0x4EBBE0, self.simplify)
+        elif direct_timer(self.sym):
+            self.direct = (self.sym.one(NOW), self.sym.one(ELAPSED))
+            self.trace(self.sym.one(closing_name(self.sym)), self.unloading)
+            workers = self.sym.one("gw2_rebuild::bot_workers::WORKERS")
+            self.uc.hook_add(
+                UC_HOOK_MEM_WRITE, self.registry_write, None, workers, workers
+            )
+            for site in self.direct:
+                self.trace(site, self.timer)
         elif any(name == CLOCK for _, name in self.sym.symbols):
             self.trace(self.sym.one(CLOCK), self.timer)
         else:
@@ -135,6 +179,7 @@ class Observe:
     def search(self, uc, pc):
         super().search(uc, pc)
         self.search_events, self.timers = [], []
+        self.guarded = 0
         self.entry = hex(pc)
         ai, sp, c = uc.reg_read(SI), uc.reg_read(SP), self.case
         self.caller = hex(self.rq(sp))
@@ -165,7 +210,10 @@ class Observe:
             pop = self.rq(sp + (8 if c.mode else 16))
         check(self.rd(pop, 24) == self.rd(self.job + 40, 24), "population")
         if self.sym:
-            check(self.packed == any(name == CLOCK for _, name in self.sym.symbols), "clock shape")
+            check(
+                self.packed == any(name == CLOCK for _, name in self.sym.symbols),
+                "clock shape",
+            )
         for idx, key in enumerate("FTP"):
             lock = self.rq(ai + idx * 8) + 16
             self.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, key, lock, lock)
@@ -181,12 +229,21 @@ class Observe:
         if not self.in_search:
             return
         ret = self.rq(uc.reg_read(SP))
-        if self.sym and self.packed:
+        if self.direct:
+            check(
+                self.guarded == 3 * bool(self.times), "missing or early shutdown test"
+            )
+            check(pc == self.direct[bool(self.times)], ("Instant", hex(pc)))
+            self.guarded = 0
+        elif self.sym and self.packed:
             check(uc.reg_read(DI) == self.env, "called registry clock")
         elif self.sym:
             arg = uc.reg_read(DI)
             worker = self.rq(self.rq(arg) if self.indirect else arg)
-            check(worker == self.sym.one("gw2_rebuild::bot_workers::WORKERS"), "clock receiver")
+            check(
+                worker == self.sym.one("gw2_rebuild::bot_workers::WORKERS"),
+                "clock receiver",
+            )
         else:
             first = not self.times
             check(pc == (0x8F3A10 if first else 0x8F3A20), ("Instant", hex(pc)))
@@ -399,8 +456,15 @@ def main():
         action="store_true",
         help="also check Mach-O call order, both architectures",
     )
+    ap.add_argument(
+        "--require-direct",
+        action="store_true",
+        help="require Instant::now/elapsed and the shutdown test on --player",
+    )
     ap.add_argument("--json", type=Path)
     args = ap.parse_args()
+    if args.require_direct and (not args.player or args.packed):
+        ap.error("--require-direct needs expanded --player")
     if args.packed and not args.player:
         ap.error("--packed requires --player")
     images = player_elf_machines(args.previous, args.player)
@@ -422,6 +486,8 @@ def main():
         for path in paths:
             sym = Symbols(path)
             sym = resolve_bot(sym, REF_CLOCK, previous or args.packed)
+            if not previous and args.require_direct:
+                check(direct_timer(sym), "missing direct timer")
             rows = suite(sym, previous, previous or args.packed)
             different = compare(rows, original, previous)
             report["players"].append(

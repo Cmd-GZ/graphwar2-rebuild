@@ -138,17 +138,43 @@ class LegacySymbols(Symbols):
             "std::thread::lifecycle::JoinInner<T>::join",
             1,
         )
-        timer = called(m, m.one(AI_OLD + "calculate_functions"), CLOCK, 2)
-        check(
-            timer == called(m, m.one(AI_OLD + "calculate_functions_old"), CLOCK, 2),
-            "split clocks",
-        )
-        self.clock_site = timer
+        searches = [
+            m.one(AI_OLD + name)
+            for name in ("calculate_functions", "calculate_functions_old")
+        ]
+        closing = self.registry_prefix + "is_closing"
+        if any(n == closing for _, n in self.symbols):
+            self.clock_site = None
+            self.closing_site = m.one(closing)
+            for owner in searches:
+                for what in ("now", "elapsed"):
+                    called(m, owner, "<std::time::Instant>::" + what, 1)
+        else:
+            self.closing_site = None
+            timers = {called(m, owner, CLOCK, 2) for owner in searches}
+            check(len(timers) == 1, "split clocks")
+            self.clock_site = timers.pop()
+        self.inline_stages = {}
+        if not any(
+            n.endswith("::ExtensionLibrary>::on_stage_deinit") for _, n in self.symbols
+        ):
+            for method in ("shutdown_func", "ffi_deinitialize_layer"):
+                wrapper = called(
+                    m,
+                    m.one("godot_core::init::" + method),
+                    "godot_core::private::handle_panic",
+                    1,
+                )
+                called(m, wrapper, "gw2_rebuild::linux_signals::restore", 1)
+                called(m, wrapper, self.registry_prefix + "shutdown", 1)
+                self.inline_stages[method] = wrapper
+            check(len(set(self.inline_stages.values())) == 2, "shared shutdown wrapper")
         self.callees = {
-            clock: timer,
             SLOW: called(m, m.one("rand::rngs::thread::thread_rng"), SLOW_OLD, 1),
             HASH: called(m, turn, "core::hash::BuildHasher::hash_one", 3),
         }
+        if self.clock_site is not None:
+            self.callees[clock] = self.clock_site
 
     def launcher(self):
         return self.launch

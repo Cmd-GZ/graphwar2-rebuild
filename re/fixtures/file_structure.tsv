@@ -254,12 +254,12 @@ src/graphwar_level_generator.rs	49	GraphwarLevelGenerator::generate_level_custom
 src/graphwar_level_generator.rs	94	GraphwarLevelGenerator::generate_level	src/graphwar_level_generator.rs:67	2	45	交叠(G2)	0	5	94..111	1	是	0x4661a0	W	—	—	—	—
 src/graphwar_level_generator.rs	179	GraphwarLevelGenerator::generate_terrain	src/graphwar_level_generator.rs:142	3	85	顺序一致	67	2	179..180	1	是	0x466c40	S	—	2	62	112..173,176..178
 src/graphwar_level_generator.rs	208	GraphwarLevelGenerator::place_entity	src/graphwar_level_generator.rs:172	4	29	顺序一致	27	9	208..261	1	是	0x465a70	S	—	4	10	181..183,186..195,198..207
-src/graphwar_function_evolutionator.rs	67	GraphwarFunctionEvolutionator::new	src/graphwar_function_evolutionator.rs:282	1	0	首个匹配	—	5	67..72	1	是	0x51eb90	S	—	—	—	—
-src/graphwar_function_evolutionator.rs	106	GraphwarFunctionEvolutionator::calculate_functions	src/graphwar_function_evolutionator.rs:319	2	39	顺序一致	33	3	106..188	1	是	0x51b440	S	—	0	33	73..105
+src/graphwar_function_evolutionator.rs	67	GraphwarFunctionEvolutionator::new	src/graphwar_function_evolutionator.rs:272	1	0	首个匹配	—	5	67..72	1	是	0x51eb90	S	—	—	—	—
+src/graphwar_function_evolutionator.rs	106	GraphwarFunctionEvolutionator::calculate_functions	src/graphwar_function_evolutionator.rs:309	2	39	顺序一致	33	3	106..188	1	是	0x51b440	S	—	0	33	73..105
 src/graphwar_function_evolutionator.rs	169	—	—	3	63	交叠(G2)	0	1	169..169	6	否	0x41a9d0,0x41b500,0x41b880,0x4600e0…	—	—	—	—	—
-src/graphwar_function_evolutionator.rs	203	GraphwarFunctionEvolutionator::calculate_functions_old	src/graphwar_function_evolutionator.rs:405	4	34	顺序一致	33	4	203..237	1	是	0x51d080	S	—	1	18	170..187,189..202
+src/graphwar_function_evolutionator.rs	203	GraphwarFunctionEvolutionator::calculate_functions_old	src/graphwar_function_evolutionator.rs:395	4	34	顺序一致	33	4	203..237	1	是	0x51d080	S	—	1	18	170..187,189..202
 src/graphwar_function_evolutionator.rs	273	—	—	5	70	同锚组不可定序	35	1	273..273	6	否	0x41ab40,0x41b720,0x41bdf0,0x4602f0…	—	—	0	35	238..272
-src/graphwar_function_evolutionator.rs	306	GraphwarFunctionEvolutionator::score_function	src/graphwar_function_evolutionator.rs:450	6	33	顺序一致	32	5	306..331	1	是	0x51a750	S	—	0	32	274..305
+src/graphwar_function_evolutionator.rs	306	GraphwarFunctionEvolutionator::score_function	src/graphwar_function_evolutionator.rs:442	6	33	顺序一致	32	5	306..331	1	是	0x51a750	S	—	0	32	274..305
 src/graphwar_server_connection_handler.rs	206	tick	src/graphwar_server_connection_handler.rs:218	1	0	首个匹配	—	8	206..303	1	是	0x45b020	W	—	—	—	—
 src/graphwar_server_connection_handler.rs	224	handle_connection_removed_event	src/graphwar_server_connection_handler.rs:283	2	18	交叠(G2)	0	3	224..316	1	是	0x45a7b0	W	—	—	—	—
 src/graphwar_server_connection_handler.rs	233	handle_ban_connection_request_event	src/graphwar_server_connection_handler.rs:302	3	9	交叠(G2)	0	4	233..242	1	是	0x45ad30	W	—	—	—	—

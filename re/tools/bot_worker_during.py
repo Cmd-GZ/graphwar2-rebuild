@@ -12,7 +12,7 @@ from itertools import product
 from pathlib import Path
 
 from bot_worker_entropy import SP, check, emu
-from bot_worker_retire import Linux, Rebuilt, Symbols, SHA256
+from bot_worker_retire import Linux, Rebuilt, Symbols, SHA256, verify_clocks
 
 
 class Midpoint(Exception):
@@ -95,11 +95,7 @@ def verify(row, control):
     check(row["posted"] == (None if closing else [] if removed else control["posted"]))
     check(row["freed_mask_and_result"] == ((2 if mode else 12) if removed else 1))
     check(not row["cancelled"])
-    clocks = [(s, ns) for s, ns, _ in row["clock_returns"]]
-    expected = [(0, 0)] * (n + 1)
-    if closing:
-        expected.append((2**64 - 1, 999999999))
-    check(clocks == ([] if phase == "Linux" else expected))
+    verify_clocks(row, n, closing)
     # Normal mode draws entropy first. DiffEq scores once before the draw.
     sequence = ["worker", "new", "search", "clock0", "clock1"]
     draws = ["rng", "init", "seed"]

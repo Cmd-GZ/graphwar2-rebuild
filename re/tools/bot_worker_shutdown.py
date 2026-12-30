@@ -12,7 +12,7 @@ from struct import pack
 
 from player_machine import player_elf_machines
 from bot_worker_during import Original, Player, Symbols, check, emu, verify
-from bot_worker_retire import HIGH, SHA256, AtJoin
+from bot_worker_retire import HIGH, SHA256, AtJoin, verify_clocks
 from bot_search_inputs import REF_CLOCK
 from legacy_bot_sites import resolve_bot
 from host_exit import PINS, HOST
@@ -149,6 +149,41 @@ class Active(Player):
         self.stage = stage
         self.early_return = False
 
+    def deinit(self):
+        suffix = "::ExtensionLibrary>::on_stage_deinit"
+        if any(n.endswith(suffix) for _, n in self.sym.symbols):
+            self.invoke_sparse(self.sym.pick(suffix), self.stage, stack=STACK)
+            return
+        # When stages are inlined, run the actual two panic wrappers, not a
+        # direct shutdown. Only the layer wrapper takes a level pointer.
+        method = {2: "ffi_deinitialize_layer", 4: "shutdown_func"}[self.stage]
+        prefix = (
+            "godot_core::private::handle_panic::<godot_core::init::"
+            + method
+            + "<gw2_rebuild::GraphwarExtension>::"
+        )
+        if hasattr(self.sym, "inline_stages"):
+            pc = self.sym.inline_stages[method]
+        else:
+            [pc] = {p for p, n in self.sym.symbols if n.startswith(prefix)}
+        calls = []
+        for symbol in (
+            "gw2_rebuild::linux_signals::restore",
+            self.registry_prefix + "shutdown",
+        ):
+            self.trace(self.sym.pick(symbol), lambda u, p: calls.append(p))
+        arg = self.alloc(8)
+        self.wq(arg, self.stage)
+        self.invoke_sparse(pc, 0, arg if self.stage == 2 else 0, 0, stack=STACK)
+        check(
+            calls
+            == [
+                self.sym.one("gw2_rebuild::linux_signals::restore"),
+                self.sym.pick(self.registry_prefix + "shutdown"),
+            ],
+            ("inlined shutdown", self.stage, calls),
+        )
+
     def mark(self, name, pc):
         super().mark(name, pc)
         if name != ("remove" if self.removed else "rx_open"):
@@ -156,8 +191,7 @@ class Active(Player):
         check(self.saved and not self.delivered and len(self.scores) == 1)
         r = self.registry
         check(self.rq(r + 8) == self.rq(r + 24) == 0)
-        deinit = self.sym.pick("::ExtensionLibrary>::on_stage_deinit")
-        self.invoke_sparse(deinit, self.stage, stack=STACK)
+        self.deinit()
         check(self.rq(r) == 0 and self.rq(r + 8) == HIGH + 2)
         check(not self.joins and len(self.scores) == 1)
         self.channel_state(True)
@@ -213,10 +247,7 @@ def check_player(sym, mode, stage, single):
         row["result"] == "Ok"
         and [a for a, _, _ in row["timeline"]][-3:] == ["send", "Ok", "join"]
     )
-    check(
-        [(s, t) for s, t, _ in row["clock_returns"]]
-        == [(0, 0), (0, 0), (2**64 - 1, 999999999)]
-    )
+    verify_clocks(row, 1, True)
     check(
         row["detail_sha256"] == single["detail_sha256"]
         and row["posted"] == single["posted"]

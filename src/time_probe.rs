@@ -10,10 +10,10 @@ pub const PRINT_THRESHOLD_SECS: f64 = 0.005;
 pub struct TimeProbe {
     /// Label printed as the report prefix.
     pub name: String,
-    /// Timestamp captured when the probe was created.
-    pub start_time: Instant,
     /// If `true`, prints the elapsed time unconditionally on drop.
     pub always_print: bool,
+    /// Timestamp captured when the probe was created.
+    pub start_time: Instant,
 }
 
 impl TimeProbe {
@@ -21,8 +21,8 @@ impl TimeProbe {
     pub fn new(name: impl Into<String>, always_print: bool) -> Self {
         Self {
             name: name.into(),
-            start_time: Instant::now(),
             always_print,
+            start_time: Instant::now(),
         }
     }
 

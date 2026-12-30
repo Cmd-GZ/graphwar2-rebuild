@@ -6,6 +6,7 @@ reproduce the direct move of the simplified vector on every observed path.
 """
 
 import gc
+from hashlib import sha256
 
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
@@ -15,7 +16,8 @@ from bot_search_inputs import REF_CLOCK
 from bot_worker_entropy import AI, DI, DX, SI
 from legacy_bot_sites import LegacySymbols, resolve_bot
 from legacy_room import comparison_images
-from linux_oracle import SHA256
+from linux_oracle import REF_DIR, SHA256
+from replay_clock_disasm import Elf
 
 
 class Observe:
@@ -40,9 +42,12 @@ class Observe:
         # and the parser's own calls must not open a new observation.
         cs = Cs(CS_ARCH_X86, CS_MODE_64)
         cs.detail = True
-        for ins in cs.disasm(self.rd(start, 0x2400), start):
-            if ins.mnemonic == "ret":
-                break
+        # A level-zero return can precede the generation blocks in address order.
+        image = Elf(self.sym.path if self.sym else REF_DIR / "game/libgraphwarrust.so")
+        check(sha256(image.data).hexdigest() == (self.sym.sha if self.sym else SHA256))
+        entry, limit = image.func_of(start)
+        check(entry == start, ("search FDE", hex(start), entry, limit))
+        for ins in cs.disasm(self.rd(start, limit - start), start):
             if ins.mnemonic != "call":
                 continue
             arg = ins.operands[0]
@@ -187,7 +192,11 @@ def trial(sym, n, previous):
     else:
         raise AssertionError("missing send")
     check(vm.call is None)
-    check(vm.times == list(case.schedule) and len(vm.roots) == len(vm.forms) == 2)
+    check(vm.times == list(case.schedule), ("timer", vm.times, case.schedule))
+    check(
+        len(vm.roots) == len(vm.forms) == 2,
+        ("outer candidates", len(vm.roots), len(vm.forms)),
+    )
     check([x[0] for x in vm.scores] == [0.5, 0.5, 0.01])
     check(
         vm.roots[0][1] == vm.roots[1][1]

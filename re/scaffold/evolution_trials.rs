@@ -8,6 +8,28 @@ use crate::graphwar_function_evolutionator::{
 use crate::math_function::{FunctionRandomizer, MathFunction};
 use crate::{_scaffold::token::Function, Token};
 
+#[cfg(not(feature = "gdext-bindings"))]
+pub(crate) fn search_clock() -> impl FnMut() -> std::time::Duration {
+    let mut start = None;
+    move || {
+        let now = std::time::Instant::now();
+        now.duration_since(*start.get_or_insert(now))
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+pub(crate) fn search_clock() -> impl FnMut() -> std::time::Duration {
+    crate::bot_workers::WORKERS.clock()
+}
+
+pub(crate) fn search_timer(
+    max_secs: Option<f64>,
+    mut now: impl FnMut() -> std::time::Duration,
+) -> impl FnMut() -> bool {
+    let start = now();
+    move || max_secs.is_some_and(|limit| now().saturating_sub(start).as_secs_f64() > limit)
+}
+
 /// Injects deterministic draws into expression generation.
 pub trait FunctionRng {
     fn word(&mut self) -> u32;
@@ -571,7 +593,7 @@ where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
     let mut w = next.into();
-    normal_search(pop, p.generations, max_secs, now, |current| {
+    normal_search(pop, p.generations, || search_timer(max_secs, now), |current| {
         next_generation_w(current, p, mode, &mut w, &mut score)
     })
 }
@@ -697,7 +719,7 @@ pub(crate) fn evolve_old_with_clock<'a, F>(
 where
     F: FnMut(&[Token], Phase) -> Evaluation,
 {
-    single_search(initial, p.generations, mode, next.into(), max_secs, now, |best, raw, simplified, w| {
+    single_search(initial, p.generations, mode, next.into(), || search_timer(max_secs, now), |best, raw, simplified, w| {
         select_candidate(best, raw, simplified, p.population, mode, w, |t, phase| (score(t, phase), ()));
     })
 }

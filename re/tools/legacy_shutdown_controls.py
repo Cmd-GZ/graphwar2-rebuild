@@ -14,10 +14,21 @@ def controls(path):
     with reject("unresolved worker", "worker backtrace entry"):
         base.launcher()
     sym = resolve_bot(base, REF_CLOCK, False)
-    assert isinstance(sym, LegacySymbols) and sym.clock_site == sym.callees[REF_CLOCK]
-    print("worker/send/join/clock", *(hex(pc) for pc in (
-        sym.launch.thread, sym.send.entry, sym.join, sym.clock_site
-    )))
+    assert isinstance(sym, LegacySymbols)
+    if sym.clock_site is not None:
+        assert sym.clock_site == sym.callees[REF_CLOCK] and sym.closing_site is None
+        field = "clock_site"
+    else:
+        assert REF_CLOCK not in sym.callees and sym.closing_site is not None
+        field = "closing_site"
+    print(
+        "worker/send/join",
+        field,
+        *(
+            hex(pc)
+            for pc in (sym.launch.thread, sym.send.entry, sym.join, getattr(sym, field))
+        ),
+    )
     assert sym.send.vec_niche == HIGH
     one = Original().run_probe("Linux", 101, 0, 1)
     check_player(sym, 0, 2, one)
@@ -29,7 +40,7 @@ def controls(path):
             check_player(sym, 0, 2, one)
     # Erase the resolved timer. The worker still has a valid answer and a
     # joined handle, so failure must be specific to the missing clock trace.
-    with patch.object(sym, "clock_site", None):
+    with patch.object(sym, field, None):
         real = Active.run_probe
         rows = []
         def inspect(self, *args):
@@ -43,7 +54,7 @@ def controls(path):
                 [row] = rows
                 assert row["detail_sha256"] == one["detail_sha256"] and row["posted"] == one["posted"]
                 assert (row["scores"], row["words"], row["result"]) == (53, 794, "Ok")
-                assert not row["clock_returns"]
+                assert not row["clock_returns"] and row["closing_checks"] is None
                 print("rejected erased clock despite identical send")
             else:
                 raise AssertionError("accepted missing clock")

@@ -22507,3 +22507,70 @@ p=.reference/venv/bin/python
 ```bash
 .reference/venv/bin/python -B re/tools/desktop_methods.py --check --negative --include-ios --compare-prior
 ```
+
+## 898. 搜索每代如何判断还剩时间
+
+〔观测〕[两条搜索](../../src/graphwar_function_evolutionator.rs)分别在准备人口和准备单个候选后保存一次起点。零代也保存起点。进入一代前取经过时间，恰好 25 秒继续，超过才停。已经开始的一代可以算完。普通搜索先读士兵位置和队伍，微分搜索通过代首条件后才读。对应的输入与锁定时机见 [§434](#434-微分搜索的计时起点与每代输入)。以下是 2.0.60 的调用点和第一条去向，Windows 采用 RVA。
+
+| 平台与搜索 | `now` | `elapsed` | 进入本代 | 超时离开 |
+|---|---|---|---|---|
+| Linux 普通 | `0x51b71e` | `0x51b7cd` | `0x51b7ea` | `0x51cc4d` |
+| Linux 单个体 | `0x51d318` | `0x51d396` | `0x51d3b1` | `0x51e543` |
+| Android 普通 | `0x412b98` | `0x412bf0` | `0x412c0c` | `0x4139b8` |
+| Android 单个体 | `0x413f84` | `0x413fb0` | `0x413fcc` | `0x414c7c` |
+| Windows 普通 | `0x137d3f` | `0x137dcb` | `0x137dfa` | `0x139151` |
+| Windows 单个体 | `0x139909` | `0x139992` | `0x1399b0` | `0x13aa86` |
+
+〔逐位，限比较结果〕[检查器](../tools/bot_deadline.py)核原件摘要，沿各自的 FDE 或 `.pdata` 确认入口。Linux 两条路径均从 GOT 在首轮和回边装入同一 `elapsed` 地址。给返回寄存器写入秒及纳秒，从调用返回处执行原比较指令，到两条去向即停。取零、24 秒末纳秒、25 秒整及其后 1 ns 和末纳秒、26 秒整、2⁶³ 和 2⁶⁴−1 秒整。三份原件与七份玩家库每条路径的八个结果均同判。每处在内存中仅把第一项 25 改为 24，都在 24 秒末纳秒被拒。未执行这些平台的整场游戏。
+
+〔观测〕玩家路径从 `Instant::now` 起计，在代首用 `elapsed() > Duration::from_secs(25)`。旧库经可变闭包、相对起点与浮点秒比较，在受测有效时长上的判定相同。沿用[研究时钟](../scaffold/evolution_trials.rs)支持指定读数和任意测试限额。七份为 Linux Rust 1.96.0 两种符号、1.99.1 单独指定 v0 及通常的普通和录像构建、Android arm64 Rust 1.96.0 配 r27-beta2、Windows GNU Rust 1.96.0。〔推断〕普通 Rust 时长比较能给出所见分支。原来的变量名、闭包写法和比较表达式仍未知。
+
+〔观测〕[输入对照](../tools/bot_search_inputs.py)在 Linux 从工作线程走到发送前。上述五份 Linux 库各 19 种安排，读取次序、耗随机数和发送内容未见差异。旧的搜索范围探针在新库上遇到前置的 `ret`，漏看后面的循环。[改取完整 FDE](../tools/bot_simplified.py)后，原件三组与五份候选及一份改动前普通库的变异、随机字游标、评分和发送结果一致。未放宽每组两次外层候选观察的要求。
+
+〔观测〕[线程管理](../../compat/runtime/bot_workers.rs)仍带复原端的卸载保护。只移除机器人时保留预算，卸载时在下一代取耗时前退出，已开始的计算仍可完成。[卸载测试](../tools/bot_worker_shutdown.py)分别走两种反初始化阶段。对没有独立回调的库，跟进入口各自的实际包装函数，验证先恢复信号再关闭线程登记。研究对照保留旧的满量程时间返回值和新的布尔检查两种互斥判据。抹去检查记录后即使发送内容相同也会拒绝。原件的返回时机见 [§767](#767-反初始化返回时机器人可以仍在计算)，此保护仍是工程差异。
+
+复跑需带符号的发布库。`L` 为普通 Linux 玩家库，`LG` 为 1.96.0 默认旧符号库，`A` 和 `W64` 分别为 Android 和 Windows 玩家库。可重复追加 `--candidate`，输入对照也可追加 `--player`。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/bot_deadline.py --check --candidate linux "$L" --candidate arm "$A" --candidate win "$W64"
+"$P" -B re/tools/bot_search_inputs.py --check --require-direct --player "$L" --player "$LG"
+"$P" -B re/tools/bot_simplified.py --check --player "$L"
+"$P" -B re/tools/bot_worker_retire.py --check --level 3 --player "$L"
+"$P" -B re/tools/bot_worker_during.py --check --player "$L"
+"$P" -B re/tools/bot_worker_shutdown.py --check --player "$L" --player "$LG"
+"$P" -B re/tools/legacy_shutdown_controls.py --check --player "$LG"
+"$P" -B re/tools/evolution_search_oracle.py --check
+```
+
+## 899. 计时器字段次序能从写入顺序确定吗
+
+〔观测〕[六个构造点](#209-六处计时器及其析构副本)存放字符串后还要写三个值。以下用 F 表示偏移 40 的无条件打印标志，S、N 表示偏移 24 和 32 的秒、纳秒。Linux 与 Windows 2.0.60 全为 FSN。Android arm64 的 Broker 为 SFN，其余五处 FSN。ARM 的双寄存器写可同时存字符串长度与秒。析构时仍以 F 和 5 ms 阈值决定输出。
+
+〔观测〕保持构造表达式为名称、时间、标志的顺序，遍历[字段声明](../../src/time_probe.rs)的六种排列。固定其余源码、发布特性和各工具链，每列为与**同平台原件**写入顺序一致的点数，分母均为六个。四套产物都用 v0 符号，Windows 仅对本库显式指定。
+
+| 声明顺序 | Linux 1.96.0 | Linux 1.99.1 | Windows GNU 1.96.0 | Android 1.96.0 |
+|---|---:|---:|---:|---:|
+| 名称、时间、标志 | 0 | 0 | 0 | 0 |
+| 名称、标志、时间 | 6 | 6 | 6 | 6 |
+| 时间、名称、标志 | 0 | 0 | 0 | 0 |
+| 时间、标志、名称 | 0 | 0 | 0 | 0 |
+| 标志、名称、时间 | 6 | 6 | 6 | 6 |
+| 标志、时间、名称 | 6 | 6 | 6 | 1 |
+
+〔推断〕受测构建支持标志先于时间。两种排列都能解释全部写序，无法唯一确定原声明。保留名称在首位，构造表达式也按同序写。只改表达式而保留旧声明，四列仍各为零。普通库中 F、S、N 的偏移、5 ms 和析构调用的比较独立于写序。
+
+〔逐位，限指令常量〕[长按圆弧](../../src/graphwar_long_press_animation.rs)取经过秒数后，两次双精度自加，再乘 π。Linux 三条指令在 `0x4d8407/0x4d840b/0x4d840f`，Android 在 `0x4d4748/0x4d4750/0x4d4754`，Windows 在 `0x4482f/0x44834/0x44839`。三端 π 常量位型一致。〔观测〕四份构建把半秒进度乘一圈的写法编为两次自加。旧写法一次乘四，保持相同的角速度。〔未知〕原表达式不可唯一反推。
+
+[静态检查](../tools/clock_layout.py)同时需要 §890 的 Linux 1.96.0 标准库和三个平台原件，可只给 `--check`。逐一改字段排列时去掉 `--require-order` 查看各点的实际输出。仅换初始化顺序的对照库仍被严格写序检查拒绝，乘四版被两次自加检查拒绝。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/clock_layout.py --check --require-order --require-doubles \
+  --candidate linux "$L" --candidate arm "$A" --candidate win "$W64"
+"$P" -B re/tools/time_probe_drop_oracle.py --check --android
+"$P" -B re/tools/long_press_callbacks.py --check --windows --history --player "$L"
+"$P" -B re/tools/long_press_oracle.py --check
+```
+
+〔观测〕本轮开发库前两次严格自检各完成 34 组 783 项，分别因 41 和 2 条三角剖分错误判失败。首条分别在 `level_rules` 与 `fire_fx` 两组尾之间、`audio` 与 `level_rules` 两组尾之间。第三次未改代码和检查条件，24 份脚本和 783 项自检通过。另用 [§814](#814-自检中同一粒子的五次绘制拒绝) 的观察方法跑三次、普通诊断一次，都未捕获拒绝。前两次顶点和调用者未知，保留 C-35。

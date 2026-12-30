@@ -2,7 +2,7 @@
 //! generation, two-phase trajectory fitness scoring, and normal/differential-equation evolution.
 
 #[cfg(not(feature = "player-build"))]
-use crate::_scaffold::evolution_trials::Words;
+use crate::_scaffold::evolution_trials::{search_clock, search_timer, Words};
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::offline_evolution::SearchInputs;
 use crate::graphwar_computer_player_manager::TurnInfo;
@@ -210,22 +210,15 @@ pub(crate) fn normal_generation<T>(
     out
 }
 
-#[cfg(not(feature = "gdext-bindings"))]
-fn search_clock() -> impl FnMut() -> std::time::Duration {
-    let mut start = None;
-    move || {
-        let now = std::time::Instant::now();
-        now.duration_since(*start.get_or_insert(now))
-    }
+#[cfg(feature = "player-build")]
+fn search_timer() -> impl Fn() -> bool {
+    let started = std::time::Instant::now();
+    move || crate::bot_workers::WORKERS.is_closing() || started.elapsed() > GAME_TIME_BUDGET
 }
 
-#[cfg(feature = "gdext-bindings")]
-fn search_clock() -> impl FnMut() -> std::time::Duration {
-    crate::bot_workers::WORKERS.clock()
-}
-
-/// Per-turn wall-clock time budget in seconds (`elapsed > 25 s` terminates generation loops).
-pub const GAME_TIME_BUDGET_SECS: f64 = 25.0;
+const GAME_TIME_BUDGET: std::time::Duration = std::time::Duration::from_secs(25);
+/// A generation may still start exactly at the time limit.
+pub const GAME_TIME_BUDGET_SECS: f64 = GAME_TIME_BUDGET.as_secs() as f64;
 
 /// Coarse trajectory sampling step used by [`GraphwarFunctionEvolutionator::calculate_functions_old`].
 pub const VARIANT_B_STEP_COARSE: f64 = 0.5;
@@ -244,19 +237,16 @@ pub fn variant_b_converged(
     prev_count == new_count && (new_score - prev_score).abs() < 0.5
 }
 
-pub(crate) fn normal_search(
+pub(crate) fn normal_search<F: FnMut() -> bool>(
     mut pop: Vec<FunctionResult>,
     generations: u32,
-    max_secs: Option<f64>,
-    mut now: impl FnMut() -> std::time::Duration,
+    start_timer: impl FnOnce() -> F,
     mut generate: impl FnMut(&[FunctionResult]) -> Vec<FunctionResult>,
 ) -> Vec<FunctionResult> {
-    let start = now();
+    let mut expired = start_timer();
     for _ in 0..generations {
-        if let Some(limit) = max_secs {
-            if now().saturating_sub(start).as_secs_f64() > limit {
-                break;
-            }
+        if expired() {
+            break;
         }
         pop = generate(&pop);
     }
@@ -330,17 +320,17 @@ impl GraphwarFunctionEvolutionator {
         let flip = self.teams.lock().unwrap().get_team(owner) == Some(GraphwarTeam::Team2);
         let origin = (pos.pos_x, pos.pos_y);
         let mode = self.mode;
+        #[cfg(not(feature = "player-build"))]
         let mut clock = search_clock();
-        let now = &mut clock;
         #[cfg(not(feature = "player-build"))]
-        let (words, now) = inputs.unwrap_or((Words::thread(), now));
-        #[cfg(not(feature = "player-build"))]
-        let mut w = words;
+        let (mut w, now) = inputs.unwrap_or((Words::thread(), &mut clock));
         normal_search(
             previous,
             generations,
-            Some(GAME_TIME_BUDGET_SECS),
-            now,
+            #[cfg(feature = "player-build")]
+            search_timer,
+            #[cfg(not(feature = "player-build"))]
+            || search_timer(Some(GAME_TIME_BUDGET_SECS), now),
             |current| {
                 normal_generation(
                     current,
@@ -413,18 +403,20 @@ impl GraphwarFunctionEvolutionator {
         let owner = turn.soldier_id;
         let initial = self.functions.lock().unwrap().get_function(owner);
         let mode = self.mode;
-        let mut clock = search_clock();
-        let now = &mut clock;
         #[cfg(not(feature = "player-build"))]
-        let (words, now) = inputs.unwrap_or((Words::thread(), now));
+        let mut clock = search_clock();
+        #[cfg(not(feature = "player-build"))]
+        let (words, now) = inputs.unwrap_or((Words::thread(), &mut clock));
         single_search(
             initial,
             generations,
             mode,
             #[cfg(not(feature = "player-build"))]
             words,
-            Some(GAME_TIME_BUDGET_SECS),
-            now,
+            #[cfg(feature = "player-build")]
+            search_timer,
+            #[cfg(not(feature = "player-build"))]
+            || search_timer(Some(GAME_TIME_BUDGET_SECS), now),
             |best, raw, simplified, #[cfg(not(feature = "player-build"))] w| {
                 let pos = self.positions.lock().unwrap().get_position(owner).unwrap_or_default();
                 let flip = self.teams.lock().unwrap().get_team(owner) == Some(GraphwarTeam::Team2);
@@ -452,13 +444,12 @@ impl GraphwarFunctionEvolutionator {
     }
 }
 
-pub(crate) fn single_search(
+pub(crate) fn single_search<F: FnMut() -> bool>(
     mut initial: Option<MathFunction>,
     generations: u32,
     mode: VarMode,
     #[cfg(not(feature = "player-build"))] mut w: Words<'_>,
-    max_secs: Option<f64>,
-    mut now: impl FnMut() -> std::time::Duration,
+    start_timer: impl FnOnce() -> F,
     #[cfg(feature = "player-build")] mut generation: impl FnMut(&mut FunctionResult, &MathFunction, &MathFunction),
     #[cfg(not(feature = "player-build"))] mut generation: impl FnMut(
         &mut FunctionResult,
@@ -484,12 +475,10 @@ pub(crate) fn single_search(
         hits: 0,
         esi: 0,
     };
-    let started = now();
+    let mut expired = start_timer();
     for _ in 0..generations {
-        if let Some(limit) = max_secs {
-            if now().saturating_sub(started).as_secs_f64() > limit {
-                break;
-            }
+        if expired() {
+            break;
         }
         let simplified = best.function.simplify();
         let raw = best.function.clone();

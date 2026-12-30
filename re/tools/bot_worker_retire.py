@@ -32,6 +32,26 @@ from bot_worker_entropy import (
 REG = "::bot_workers::Registry>::"
 
 
+def verify_clocks(row, completed, closing):
+    """Check the timer actually used by this image, including its exit path."""
+    calls = [(s, ns) for s, ns, _ in row["clock_returns"]]
+    checks = row["closing_checks"]
+    if row["phase"] == "Linux":
+        check(not calls and checks is None, "unexpected player clock")
+    elif checks is not None:
+        check(not calls, "mixed clock paths")
+        expected = [0] * completed + ([1] if closing else [])
+        check(checks == expected, ("closing checks", checks, expected))
+    else:
+        expected = [(0, 0)] * (1 + completed)
+        if closing:
+            expected.append((2**64 - 1, 999999999))
+        check(
+            calls == expected,
+            ("clock mismatch", row["phase"], row["remove"], calls, expected),
+        )
+
+
 class Frozen(Case):
     @property
     def schedule(self):
@@ -131,6 +151,7 @@ class After:
         self.removed = remove == 7
         self.release, self.freed = {}, 0
         self.cancelled, self.clock_returns = [], []
+        self.closing_checks = None
         if self.sym:
             self.registry_prefix = getattr(self.sym, "registry_prefix", REG)
             clock = getattr(self.sym, "clock_site", None)
@@ -142,6 +163,18 @@ class After:
             self.hook(self.sym.one("std::thread::current::current"), self.current)
             self.trace(self.sym.pick(self.registry_prefix + "retire"), self.retire)
             for pc, name in self.sym.symbols:
+                if name.endswith(self.registry_prefix + "is_closing") and pc == getattr(
+                    self.sym, "closing_site", pc
+                ):
+                    check(self.closing_checks is None, "duplicate closing check")
+                    self.closing_checks = []
+                    for ret in self.sym.returns(self, pc):
+                        self.trace(
+                            ret,
+                            lambda u, p: self.closing_checks.append(
+                                u.reg_read(AX) & 255
+                            ),
+                        )
                 if name.endswith(self.registry_prefix + "cancelled"):
                     for ret in self.sym.returns(self, pc):
                         self.trace(
@@ -220,6 +253,7 @@ class After:
             coarse=self.groups,
             clock_ns=self.times,
             clock_returns=self.clock_returns,
+            closing_checks=self.closing_checks,
             cancelled=self.cancelled,
             sent=len(self.sent),
             result="Err" if self.removed else "Ok",
@@ -306,17 +340,7 @@ def main():
                 check(("retire" in marks) == (phase != "Linux"))
             else:
                 check(row["posted"] == control["posted"] and "retire" not in marks)
-            if phase != "Linux":
-                clocks = [x[:2] for x in row["clock_returns"]]
-                expected = (
-                    [(0, 0), (2**64 - 1, 999999999)]
-                    if cancel
-                    else [(0, 0)] * (args.level + 1)
-                )
-                check(
-                    clocks == expected,
-                    ("clock mismatch", phase, remove, clocks, expected),
-                )
+            verify_clocks(row, 0 if cancel else args.level, cancel)
             if cancel:
                 check(row["scores"] == 0 and row["sent"] == mode)
                 check(row["clock_ns"] == [0])
