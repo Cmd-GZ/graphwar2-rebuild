@@ -300,11 +300,12 @@ impl FunctionRandomizer {
         #[cfg(not(feature = "player-build"))] rng: &mut impl FunctionRng,
     ) -> Vec<Token> {
         let mut missing = 1i32;
+        let mut last = 0;
         for (i, t) in tokens.iter().enumerate() {
+            last = i;
             missing += TOKEN_ARITY[t.index()];
             if missing == 0 {
-                tokens.truncate(i + 1);
-                return tokens;
+                break;
             }
         }
         for _ in 0..missing {
@@ -314,7 +315,9 @@ impl FunctionRandomizer {
                 _ => VAR_X,
             };
             tokens.push(token);
+            last += 1;
         }
+        tokens.truncate(last + 1);
         tokens
     }
 
