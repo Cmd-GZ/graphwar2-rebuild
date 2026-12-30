@@ -20378,3 +20378,41 @@ done
 "$P" -B re/tools/pending_server.py --check --negative --player "$F/arm96/plain.so" --length-first-arm "$F/arm99/plain.so"
 "$P" -B re/tools/pending_visibility.py --check --negative --pair-first-preload "$F/arm96/plain.so" --length-first-preload "$F/arm99/plain.so"
 ```
+
+## 829. 机器人两种搜索各在哪里检查候选
+
+〔观测〕[按函数核对源码位置](../tools/bot_evolution_sites.py)时，2.0.60 的 Linux、Android arm64、macOS 两种架构和 Windows 在 `graphwar_function_evolutionator.rs` 各有 **19 个不同的行列对**。按上述顺序实际有 25、23、25、23、23 个定位槽，重复槽不另算源码位置。分别检查初始化、两种搜索和评分函数引用的行列集合。排序还有独立的比较入口，不能要求每个比较都内联在调用者里。
+
+〔观测〕[在 Linux 原件中逐处触发](../tools/bot_evolution_failures.py)。前五行只在对应锁已取得、正要读取中毒标志时置位，停在错误分支读取 `Location` 的指令。它们经 `0x9ba678` 去 `0x925430`。后四行走 `0x9ba870 → 0x925410`，错误类型为 `Option::unwrap`。
+
+| 场合，按表内顺序 | Linux 指令地址（十六进制） | 原版行号 |
+|---|---|---|
+| 构造，依次读函数、位置、生命、回合、队伍 | 51f62a、51f6a8、51f726、51f79e、51f870 | 67、69、70、71、72 |
+| 普通搜索，位置与队伍 | 51ccb9、51cd23 | 106、107 |
+| 微分搜索，初值、位置与队伍 | 51e78a、51e80a、51e83b | 203、236、237 |
+| 评分，清函数和安装候选 | 51b179、51b1f4 | 306、307 |
+| 评分，射手、命中目标、未命中目标的队伍 | 51b2e9、51b267、51b22f | 310、323、331 |
+| 普通排序，首个评分改成 NaN | 41b61a | 169:94 |
+| 微分排序，同一改动 | 41b83a | 273:90 |
+| 普通精评不一致，生成新式后缩短名单 | 51cd7c | 188:50 |
+| 微分初值缺失，随机生成后将临时值改回空 | 51e7b4 | 211:32 |
+
+〔观测〕普通模式分别在 `0x51c451 / 0x51c78c / 0x51ca46` 将长度从 4 改为正要替换的下标 0、1、2，三次均到 188:50。微分模式在 `0x51d1f9` 先核对新值和原空值才替换。两者都是模拟内存的人工对照，没有在正常对局中观察到这两种失败。
+
+〔推断〕据此在[复原源码](../../src/graphwar_function_evolutionator.rs)中分开两种搜索的射手查询、评分中的三种查队和两处排序。普通精评遇到名单末尾就退出，不一致时先生成新式，再通过 `get_mut(rank).unwrap()` 赋给原槽，只换函数。微分初值缺失先补入 `Some`，再取出并复制。复制和释放的独立依据分别见 [§790](#790-微分模式在第一次读时钟前复制初始式)、[§791](#791-普通模式精评时何时释放旧候选)。
+
+〔观测〕四种独立的普通玩家构建中，改前每库 12 处，分开锁和排序后 17 处。保留单独的切片精评函数并补上两种 `Option` 检查时只见 18 处。合入生成循环但仍用 `0..FINE_RANKS.min(out.len())` 和 `out[rank]` 读取时，两份 1.96.0 库各有 20 处。两份 1.99.1 库恰有 19 处，却多出下标读取的 196:25，少了替换的 201:27。只比总数会漏报。
+
+〔观测〕改成 `out.get(rank)` 读取后，Linux 两版及 Android 1.96.0 各保留 19 处。Android 1.99.1 有 18 处，仅缺普通精评替换。检查时须显式指定这一份，按完整库传入会失败。另测 Linux 1.99.1 实际普通与录像配置，各有 19 处。四份 Linux 库分别与原件复核精评 5 个实际样本和 1 个干预样本、种群 16 例及微分初值 10 例，未见所查评分、发送内容和缓冲区归属的新分歧。〔未知〕能得到相同位置关系和执行顺序的源码写法仍可能不止一种。其他平台的静态定位不能替代 Linux 处置失败的动态证据。
+
+独立库使用 `cargo rustc --locked --offline --release -p gw2-rebuild --lib --no-default-features --features player-build`。`LINUX96/LINUX99` 分别为 Rust 1.96.0 / 1.99.1。`ARM96/ARM99` 依次搭配 NDK r27-beta2 / r27c 的 API 29 链接器，加 `--target aarch64-linux-android`。`PLAYER/VIDEO` 为 Linux 常规构建，后者启用默认录像特性。各变量指向对应库文件。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/bot_evolution_failures.py --check
+args=(--player "$PLAYER" --player "$VIDEO" --player "$LINUX96" --player "$LINUX99")
+"$P" -B re/tools/bot_evolution_sites.py --check "${args[@]}" --player "$ARM96" --elided-replacement "$ARM99"
+"$P" -B re/tools/bot_fine_scope.py --check "${args[@]}"
+"$P" -B re/tools/bot_population_storage.py --check --copies "${args[@]}"
+"$P" -B re/tools/bot_diff_initial.py --check "${args[@]}"
+```

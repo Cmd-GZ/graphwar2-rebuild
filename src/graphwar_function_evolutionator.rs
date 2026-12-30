@@ -145,29 +145,6 @@ impl FunctionResult {
     }
 }
 
-/// Re-evaluates the top [`FINE_RANKS`] survivors at [`FINE_STEP`] and replaces any inconsistent
-/// individual's formula in place with a fresh random function while leaving its coarse score fields intact.
-fn fine_pass<F, T>(
-    survivors: &mut [FunctionResult],
-    mode: VarMode,
-    #[cfg(not(feature = "player-build"))] w: &mut Words<'_>,
-    score: &mut F,
-) where
-    F: FnMut(&[Token], Phase) -> (Evaluation, T),
-{
-    for rank in 0..FINE_RANKS.min(survivors.len()) {
-        let coarse = survivors[rank].evaluation();
-        let (fine, _prepared) = score(survivors[rank].function.tokens(), Phase::Fine);
-        if fine.consistent_with(&coarse) {
-            continue;
-        }
-        survivors[rank].function = FunctionRandomizer::from(mode).create_random_function(
-            #[cfg(not(feature = "player-build"))]
-            w,
-        );
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn normal_generation<T>(
     pop: &[FunctionResult],
@@ -212,16 +189,24 @@ pub(crate) fn normal_generation<T>(
         }
     }
 
-    out.sort_by(|a, b| score_ordering(b.score, a.score));
+    out.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
     out.truncate(slots as usize);
 
-    fine_pass(
-        &mut out,
-        mode,
-        #[cfg(not(feature = "player-build"))]
-        w,
-        &mut score,
-    );
+    // Replace inconsistent formulas without overwriting their coarse scores.
+    for rank in 0..FINE_RANKS {
+        let Some(candidate) = out.get(rank) else {
+            break;
+        };
+        let coarse = candidate.evaluation();
+        let (fine, _prepared) = score(candidate.function.tokens(), Phase::Fine);
+        if fine.consistent_with(&coarse) {
+            continue;
+        }
+        out.get_mut(rank).unwrap().function = FunctionRandomizer::from(mode).create_random_function(
+            #[cfg(not(feature = "player-build"))]
+            w,
+        );
+    }
     out
 }
 
@@ -341,7 +326,9 @@ impl GraphwarFunctionEvolutionator {
         #[cfg(not(feature = "player-build"))] inputs: SearchInputs<'_, '_>,
     ) -> Vec<FunctionResult> {
         let owner = turn.soldier_id;
-        let (origin, flip) = self.shooter_origin(owner);
+        let pos = self.positions.lock().unwrap().get_position(owner).unwrap_or_default();
+        let flip = self.teams.lock().unwrap().get_team(owner) == Some(GraphwarTeam::Team2);
+        let origin = (pos.pos_x, pos.pos_y);
         let mode = self.mode;
         let mut clock = search_clock();
         let now = &mut clock;
@@ -382,10 +369,8 @@ impl GraphwarFunctionEvolutionator {
         self.functions.lock().unwrap().set_function(owner, prepared.clone());
         self.config.step = step;
         let events = self.config.calculate_shot_results();
-        let team = |id: u32| {
-            self.teams.lock().unwrap().get_team(id).map(|t| t.as_byte()).unwrap_or(TEAM_UNKNOWN)
-        };
-        let shooter = team(owner);
+        let team_code = |team: Option<GraphwarTeam>| team.map_or(TEAM_UNKNOWN, GraphwarTeam::as_byte);
+        let shooter = team_code(self.teams.lock().unwrap().get_team(owner));
         let mut enemies = 0u32;
         let mut allies = 0u32;
         let mut dist = DIST_SENTINEL;
@@ -393,14 +378,16 @@ impl GraphwarFunctionEvolutionator {
         for event in events {
             match event {
                 GraphwarShotResult::Hit { target, .. } => {
-                    if is_friendly(team(target), shooter) {
+                    let team = self.teams.lock().unwrap().get_team(target);
+                    if is_friendly(team_code(team), shooter) {
                         allies += 1;
                     } else {
                         enemies += 1;
                     }
                 }
                 GraphwarShotResult::Miss { target, distance, .. } => {
-                    if !is_friendly(team(target), shooter) && distance < dist {
+                    let team = self.teams.lock().unwrap().get_team(target);
+                    if !is_friendly(team_code(team), shooter) && distance < dist {
                         dist = distance;
                     }
                 }
@@ -411,12 +398,6 @@ impl GraphwarFunctionEvolutionator {
         let net = i64::from(enemies.wrapping_sub(allies) as i32);
         let (score, hits) = score_from_terms(prepared.tokens().len(), net, dist, step, self.limit, esi);
         (Evaluation { score, dist, hits, esi }, enemies, allies)
-    }
-
-    pub(crate) fn shooter_origin(&self, owner: u32) -> ((f64, f64), bool) {
-        let pos = self.positions.lock().unwrap().get_position(owner).unwrap_or_default();
-        let flip = self.teams.lock().unwrap().get_team(owner) == Some(GraphwarTeam::Team2);
-        ((pos.pos_x, pos.pos_y), flip)
     }
 
     /// Runs single-incumbent evolution (used for differential-equation mode) starting from the
@@ -445,7 +426,9 @@ impl GraphwarFunctionEvolutionator {
             Some(GAME_TIME_BUDGET_SECS),
             now,
             |best, raw, simplified, #[cfg(not(feature = "player-build"))] w| {
-                let (origin, flip) = self.shooter_origin(owner);
+                let pos = self.positions.lock().unwrap().get_position(owner).unwrap_or_default();
+                let flip = self.teams.lock().unwrap().get_team(owner) == Some(GraphwarTeam::Team2);
+                let origin = (pos.pos_x, pos.pos_y);
                 select_candidate(
                     best,
                     raw,
@@ -470,7 +453,7 @@ impl GraphwarFunctionEvolutionator {
 }
 
 pub(crate) fn single_search(
-    initial: Option<MathFunction>,
+    mut initial: Option<MathFunction>,
     generations: u32,
     mode: VarMode,
     #[cfg(not(feature = "player-build"))] mut w: Words<'_>,
@@ -484,14 +467,13 @@ pub(crate) fn single_search(
         &mut Words<'_>,
     ),
 ) -> Vec<FunctionResult> {
-    let mut function = match initial {
-        Some(function) => function,
-        None => FunctionRandomizer::from(mode).create_random_function(
+    if initial.is_none() {
+        initial = Some(FunctionRandomizer::from(mode).create_random_function(
             #[cfg(not(feature = "player-build"))]
             &mut w,
-        ),
+        ));
     }
-    .clone();
+    let mut function = initial.unwrap().clone();
     if mode == VarMode::Normal {
         function.remove_offset();
     }
@@ -558,7 +540,7 @@ pub(crate) fn select_candidate<T>(
         let (evaluation, _prepared) = score(&tokens, Phase::Coarse);
         candidates.push(FunctionResult::with_evaluation(tokens, evaluation));
     }
-    candidates.sort_by(|a, b| score_ordering(b.score, a.score));
+    candidates.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap());
     for candidate in candidates {
         let (fine, _prepared) = score(candidate.function.tokens(), Phase::Fine);
         if variant_b_converged(candidate.hits, fine.hits, candidate.dist, fine.dist) {
@@ -574,6 +556,7 @@ pub(crate) fn select_candidate<T>(
 mod old_evolution_tests;
 
 /// Compares two fitness scores using `partial_cmp().unwrap()`, panicking if either score is `NaN`.
+#[cfg(not(feature = "player-build"))]
 pub fn score_ordering(a: f64, b: f64) -> core::cmp::Ordering {
     a.partial_cmp(&b).unwrap()
 }

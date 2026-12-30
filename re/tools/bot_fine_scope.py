@@ -189,7 +189,10 @@ class Candidate(Observe, Current):
 
 
 def trial(sym, case):
-    vm = Candidate(sym) if sym else Original()
+    return run_case(Candidate(sym) if sym else Original(), case)
+
+
+def run_case(vm, case):
     vm.setup(case)
     rows = []
     for i in range(case.slots):

@@ -632,7 +632,10 @@ impl FunctionResult {
 impl GraphwarFunctionEvolutionator {
     /// Applies shooter-offset preparation to `tokens` (in normal mode) and evaluates it at `phase`.
     pub fn evaluate_candidate(&mut self, tokens: &[Token], owner: u32, phase: Phase) -> Evaluation {
-        let (origin, flip) = self.shooter_origin(owner);
+        let pos = self.positions.lock().unwrap().get_position(owner).unwrap_or_default();
+        let flip = self.teams.lock().unwrap().get_team(owner)
+            == Some(crate::graphwar_team_manager::GraphwarTeam::Team2);
+        let origin = (pos.pos_x, pos.pos_y);
         let prepared = prepare_score_function(tokens, self.mode, origin, flip);
         self.score_function(&prepared, owner, phase.step())
     }
