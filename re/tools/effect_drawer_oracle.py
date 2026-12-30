@@ -109,9 +109,9 @@ class Drawer(Subscriptions):
         self.draws += 1
         return self.seed
 
-    def receive(self, effect_id, start, kind):
+    def receive(self, effect_id, start, kind, *, center=(-2.5, 4.0)):
         text = (f'{{"EffectInfo":{{"effect_id":{effect_id},"effect_type":"{KINDS[kind]}",'
-                f'"start_tick":{start},"pos_x":-2.5,"pos_y":4.0}}}}').encode()
+                f'"start_tick":{start},"pos_x":{center[0]},"pos_y":{center[1]}}}}}').encode()
         data, event = self.alloc(len(text)), self.alloc(72)
         self.wr(data, text)
         self.invoke_sparse(0x5041b0, event, data, len(text))

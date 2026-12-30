@@ -668,3 +668,63 @@ fn c05_effect_data_step_matches_all_603_windows_truth_cases() {
         }
     }
 }
+
+// Compare the first explosion tip before and after the final, partial tick.
+// The Linux callback observations are reproduced by effect_tip_cutoff.py.
+#[test]
+fn explosion_tips_stop_after_one_substep_on_tick_ten() {
+    let cases = [
+        (
+            14.0,
+            3_u64 << 47,
+            [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 27],
+            [0x402c_0003_6000_0024, 0x402c_0003_6999_99be],
+        ),
+        (
+            14.0,
+            107_u64 << 42,
+            [0, 3, 7, 10, 13, 17, 20, 23, 27, 30, 30],
+            [0x402c_0003_c2ff_ffee, 0x402c_0003_cdb3_3321],
+        ),
+        (
+            16.0,
+            45_u64 << 44,
+            [0, 3, 6, 8, 11, 14, 17, 20, 22, 25, 26],
+            [0x4030_0003_2a00_0000, 0x4030_0003_3300_0000],
+        ),
+    ];
+    for (x, speed, offsets, tips) in cases {
+        let center = Vec2D::new(x, 12.0);
+        let mut draws = [0.25, speed as f64 / 2.0_f64.powi(64)].into_iter();
+        let mut group = EffectData::new(center, EffectType::Explosion, 0, || {
+            draws.next().unwrap_or(0.0)
+        });
+        let x_word = (x as f32).to_bits();
+        for tick in 0..=26 {
+            if tick > 0 {
+                group.step_effect(tick, 1.0 / 60.0, |_| false);
+            }
+            let particle = &group.particles[0];
+            assert_eq!(group.is_retained_at(tick), tick < 25);
+            let primitive = group.particle_primitive(particle, tick);
+            if tick > 25 {
+                assert!(primitive.is_none());
+                continue;
+            }
+            let Some(Primitive::Polygon { points, .. }) = primitive else {
+                panic!("expected polygon at {tick}");
+            };
+            if tick >= 9 {
+                assert_eq!(particle.pos.x.to_bits(), tips[(tick > 9) as usize]);
+            }
+            let y = 12.0_f32.to_bits();
+            let tip = x_word + offsets[tick.min(10) as usize];
+            let (top, bottom) = if tick == 0 { (y, y) } else { (0x4143_3333, 0x413c_cccd) };
+            assert_eq!(
+                points.map(|(a, b)| (a.to_bits(), b.to_bits())),
+                [(tip, y), (x_word, top), (x_word, bottom)],
+                "center {x}, tick {tick}"
+            );
+        }
+    }
+}
