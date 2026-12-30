@@ -21637,7 +21637,7 @@ PYTHONPATH=re/tools .reference/venv/bin/python -B -m unittest test_ios_reference
 
 ### 865.4. 哪些差异能定位到相邻的版本
 
-另需同一用户自备的 2.0.41、50、51、54、56、57，目录为 `.reference/ios/2.0.<尾号>/gw2.ipa`。下列第一条[检查应用与场景](../tools/ios_history.py)，可单独执行。第二条[检查方法名](../tools/ios_history_names.py)，需要 [Linux 历史名称检查](../tools/linux_history_names.py) 使用的各平台参考库，`--llvm` 另以 LLVM 读取 2.0.56 的起点和名字。检查不运行应用，不访问商店账号信息。交给符号工具的内存映像仅填头部、加载命令、起点、符号、字符串与导出表。
+最初的七版对照另需自备 2.0.41、50、51、54、56、57。新增三版见[§896](#896-逐份区分脚本场景和公式框)。各版文件为 `.reference/ios/2.0.<尾号>/gw2.ipa`。下列第一条[检查应用与场景](../tools/ios_history.py)，可单独执行。第二条[检查方法名](../tools/ios_history_names.py)，需要 [Linux 历史名称检查](../tools/linux_history_names.py) 使用的各平台参考库，`--llvm` 另以 LLVM 读取 2.0.56 的起点和名字。检查不运行应用，不访问商店账号信息。交给符号工具的内存映像仅填头部、加载命令、起点、符号、字符串与导出表。
 
 ```bash
 .reference/venv/bin/python -B re/tools/ios_history.py --check --negative
@@ -21663,7 +21663,7 @@ PYTHONPATH=re/tools .reference/venv/bin/python -B -m unittest test_ios_reference
 
 ### 865.5. 只在 2.0.56 发现的两个独立方法名
 
-〔观测〕按模块、类型、普通方法名去重，排除 trait 实现、闭包和冷分支，合并同名泛型实例。Linux 2.0.50、Android 2.0.60、Windows 2.0.50 和 2.0.60、macOS 四版双架构各组分别为 388、404、592、581、419 键，并集 624。七版 iOS 并集 431，其中 429 已有其他平台同名，合并后共 626。此处按键计，与 §865.2 的完整路径及 Linux 目标起点分开。
+〔观测〕下述结果限最初七份 iOS 和当时的参照。新增的 Windows、macOS 样本也有同名项，见[§897](#897-哪些方法名只在扩充样本后出现)。按模块、类型、普通方法名去重，排除 trait 实现、闭包和冷分支，合并同名泛型实例。Linux 2.0.50、Android 2.0.60、Windows 2.0.50 和 2.0.60、macOS 四版双架构各组分别为 388、404、592、581、419 键，并集 624。七版 iOS 并集 431，其中 429 已有其他平台同名，合并后共 626。此处按键计，与 §865.2 的完整路径及 Linux 目标起点分开。
 
 〔观测〕余下两键均在 2.0.56 的 `graphwar_ban_list`。`GraphwarBanList::register_connection` 在 `0x115a04`，`ban_ip` 在 `0x115ef8`。两项在本地代码符号表各有一个名字，分别落在不同函数起点。LLVM 独立读出的该版 12,462 个起点及两个解名相符。错版、改名、交换地址、同址多名和删起点的五项负例均被拒绝。
 
@@ -22430,4 +22430,80 @@ p=.reference/venv/bin/python
 "$p" -B re/tools/level_retry_schedule.py --borrow-first "$T/8.so" --length-first "$T/16.so"
 "$p" -B re/tools/level_retry_order.py --check --negative --player "$T/8.so"
 "$p" -B re/tools/level_retry_order.py --check --player "$T/16.so"
+```
+
+## 896. 逐份区分脚本、场景和公式框
+
+〔观测〕[桌面清单](../fixtures/desktop_history.tsv)以发行清单号区分 Linux 11 份、Windows 10 份和 macOS 10 份。每个平台各有两份 2.0.53。另有三平台各 3 个测试清单未取得，9 份都未检查。iOS 沿用[七版对照](#8654-哪些差异能定位到相邻的版本)的目录约定，另加 2.0.42、44、45。以下只读用户提供的应用成员，不取商店资料、不解密、不运行应用。
+
+〔逐位〕[资源检查](../tools/release_packs.py)核对桌面 PCK 摘要、嵌入偏移与每项校验和。每个平台各自两份 2.0.53 的 PCK 逐字节相同。旧 Windows EXE 中 Godot 4.2.2 的 v2 表把宿主偏移算进数据基址，v4 则从 PCK 起算。macOS 两份 2.0.53 和 2.0.54 的包头是 4.7.1，其余 v4 样本为 4.7.0。忽略旧版宿主偏移、改条目数、改首项内容或混用新版补丁号均会失败。
+
+〔逐位〕以集合内全部路径和内容相同为一组，不忽略节点编号。单个对局场景另按 `play_screen.tscn.remap` 指向的文件内容比较。每包都有 31 份 `.scn`。
+
+| 样本 | 全部脚本 | 全部场景 | 对局场景 |
+|---|---:|---:|---:|
+| 桌面 31 份 | 2 组 | 9 组 | 8 组 |
+| 桌面与 iOS 共 41 份 | 4 组 | 10 组 | 8 组 |
+
+- 〔逐位〕iOS 41、42、44 的 104 份 `.gd` 相同。iOS 45、50 和 45 至 50 的 13 份桌面包另成一组，iOS 51 有 105 份，单独成组。2.0.53 及以后的 22 份包同有 105 份逐字节相同的 `.gdc`。
+- 〔逐位〕Windows 50 和 Linux、Windows 两端 53 起的对局场景相同。iOS 51 与 iOS、macOS 两端 50 的对局场景相同。两个例子中，单看对局场景都会漏掉整套场景的差异。
+- 〔逐位〕41 份均按路径、类型、节点和属性检查公式框。`virtual_keyboard_enabled` 和 `context_menu_enabled` 均为假，`caret_blink` 和 `caret_force_displayed` 均为真。〔未知〕这些静态值不能证明全程运行状态。
+
+### 896.1. 把 iOS 的早期区间分成四段
+
+〔观测〕41、42、44、45、50、51 的主程序与框架都声明最低 iOS 12.0，SDK 17.5，手机和平板只列左横屏。54、56、57、60 的两个 plist 和主程序映像为 14.0，框架映像仍为 12.0，SDK 26.5，左右横屏均列。未取得 iOS 52、53，不能给出首次切换版本。
+
+〔逐位〕下表细分 §865.4 的 41 → 50，每一对有相同的 582 条路径。每段都改了两个主题和 `project.binary`。只把内嵌版本号统一成相同文本后，四段中的项目设置仅 44 → 45 仍有差别。
+
+| 前后版本尾号 | 内容相同 | 内容不同 | 除主题和项目设置外的变化 |
+|---|---:|---:|---|
+| 41 → 42 | 579 | 3 | 无 |
+| 42 → 44 | 579 | 3 | 无 |
+| 44 → 45 | 578 | 4 | `android_iap.gd` |
+| 45 → 50 | 577 | 5 | `Graphwar.gdextension`、对局场景 |
+
+从仓库根复跑。前两条去掉 `--all-versions` 可复算 §865.4。第三条去掉 `--include-ios` 只检查 31 份桌面原件。构造的目录样本另测偏移、截断、重名、重叠和非零填充，不计入实包数。
+
+```bash
+p=.reference/venv/bin/python
+"$p" -B re/tools/ios_history.py --check --negative --all-versions
+"$p" -B re/tools/ios_history_names.py --check --llvm --negative --all-versions
+"$p" -B re/tools/release_packs.py --check --negative --include-ios
+"$p" -B re/tools/test_historical_pack.py
+```
+
+## 897. 哪些方法名只在扩充样本后出现
+
+〔观测〕[历史名称检查](../tools/desktop_methods.py)先核对桌面扩展库摘要，再取已定义的代码符号。Mach-O 逐架构与 `LC_FUNCTION_STARTS` 交叉检查。iOS 只取可读元数据。普通键按[§865.5](#8655-只在-2056-发现的两个独立方法名)的模块、类型和方法名去重，保留无类型的自由函数，排除闭包、trait 实现和冷分支。泛型的多个地址仍归同一键。
+
+〔观测〕31 份桌面扩展共 40 个架构切片。macOS 45 的 Rust 库仅有 Intel，其余九份双架构。Linux 两份 53 及 54、56、57、60 无 `.symtab`，不作缺名裁决。10 份 iOS 各一个 arm64 切片。以下三个计数分别按切片内的方法键、键与起点的配对、实际对应的去重起点累计。相同数值的地址不跨切片合并。
+
+| 范围 | 可查切片 | 各切片键数之和 | 键与起点配对 | 去重起点 | 跨切片键并集 |
+|---|---:|---:|---:|---:|---:|
+| Steam 桌面 | 34 | 15,226 | 19,673 | 19,618 | 630 |
+| iOS | 10 | 3,890 | 5,113 | 5,113 | 432 |
+| 上述两组 | 44 | 19,116 | 24,786 | 24,731 | 631 |
+
+〔观测〕桌面有 44 个起点各有多个不同键。例如 Windows 45 的 `0x18015a110` 同时出现 `GraphwarFunctionData::new` 和 `GraphwarTeamData::new`。反过来，一键也可能对应多个起点。Linux 50 的 `GraphwarGameClient::get_module` 对应 `0x1974a0`、`0x197500`。只按方法名、起点数或符号数计算都不能衡量源码级进度。
+
+〔观测〕§865.5 的非 iOS 参照集保留 624 键，合入当时七份 iOS 是 626，改用十份是 627。把 §896 的 41 份全部与旧参照合并，共 633 键。比 41 份单独计算多出的两键只见于 Android 60 的 `GraphwarCrashReporter`，分别为 `clear_report` 和 `resolve_default_address`。相对旧 626 键，新增以下七项。
+
+| 模块内的类型和普通方法 | 本批可见的样本尾号 |
+|---|---|
+| `FunctionButtonManager::button_pressed` | iOS 42、44 |
+| `GraphwarBanList::clear_bans`、`deregister_connection`、`get_connection_ip` | Windows 53b、54、56、57 |
+| `GraphwarPlanePosManager::clear_all_positions` | Windows 53a、53b、54、56、57 |
+| `GraphwarReplayScreenControl::load_entry_info` | Linux 45，Windows 45、47、48 |
+| `GraphwarReplayScreenControl::update_replay_list` | Windows 56、57 |
+
+〔观测〕旧表已含 `register_connection`、`ban_ip`。除 iOS 56，现又见于 Windows 53b、54、56、57 与 macOS 56 的 arm64 切片。两份 Windows 53 在相同 PCK 下相差五个 `GraphwarBanList` 普通方法名。〔未知〕60 是否仍保留这五个独立边界。旧名不改变 C-24 的裁决。
+
+〔观测〕iOS 42 和 44 各有 `FunctionButtonManager::button_pressed` 位于 `0x445e8`。另一种同名方法属于 `GraphwarBackend`，分别在 `0xb5814`、`0xb58c0`。后者在 44 个有表的切片都能查到。LLVM 另读十份 iOS 起点表并核对 42、44、56 的四个历史符号。对调 42、44 的框架，即使按钮地址相同也会因头部不符而失败。
+
+〔推断〕历史按键方法是[当前分派](../../src/function_button_manager.rs) `on_button_pressed` 的命名候选。缺少 60 的同名边界，暂不改名。其他源码调整的独立依据见[§893](#893-清空位置表的方法属于谁)与[§894](#894-回放列表何时取队首和读文件)。
+
+先执行 §896.1 的检查。以下命令另需 §865.5 的旧参照。去掉两个附加选项 `--include-ios --compare-prior` 可只检查桌面。负对照交换地址、混用两个回放方法、把后端按键认成公式键盘方法。缺原件或改变任一核定地址均不能通过。
+
+```bash
+.reference/venv/bin/python -B re/tools/desktop_methods.py --check --negative --include-ios --compare-prior
 ```

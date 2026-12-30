@@ -64,7 +64,7 @@ def payload(z):
 
 
 def bundle(files, version="2.0.60"):
-    legacy = version in ("2.0.41", "2.0.50", "2.0.51")
+    legacy = version in ("2.0.41", "2.0.42", "2.0.44", "2.0.45", "2.0.50", "2.0.51")
     prefix = "com.gdextension" if legacy else "com.graphwar.graphwar2"
     for root, kind, binary, ident in (
         (APP, "APPL", "Graphwar", "com.graphwar.graphwar2"),

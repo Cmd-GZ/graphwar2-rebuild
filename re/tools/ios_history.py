@@ -2,23 +2,35 @@
 """Verify local iPhoneOS pack history. No extraction, execution or store data."""
 
 import argparse
-from hashlib import md5, sha256
+from hashlib import sha256
 from pathlib import Path
-from struct import pack, unpack_from
+from struct import pack
 from zipfile import ZipFile
 import plistlib
 
 from extract_assets import parse_project_binary
-from ios_reference import APP, RUST, IPA, PACK_HASH, bundle, read_image, validate_members
+from ios_reference import (
+    APP,
+    RUST,
+    IPA,
+    PACK_HASH,
+    bundle,
+    read_image,
+    validate_members,
+)
 from itch_reference import require
 from macos_history import version_neutral
 from packed_input import check_input_scene, check_main_scene
-from pck_extract import HEADER, RECORD, safe_name
+from historical_pack import unpack_files
 
 VERSIONS = (41, 50, 51, 54, 56, 57, 60)
+ALL_VERSIONS = (41, 42, 44, 45, 50, 51, 54, 56, 57, 60)
 # Counts refer to the same path with identical bytes, a changed payload, additions and removals.
 DELTAS = {
-    50: (576, 6, 0, 0),
+    42: (579, 3, 0, 0),
+    44: (579, 3, 0, 0),
+    45: (578, 4, 0, 0),
+    50: (577, 5, 0, 0),
     51: (578, 4, 1, 0),
     54: (244, 234, 214, 105),
     56: (690, 2, 0, 0),
@@ -30,48 +42,9 @@ EXT = "Graphwar.gdextension"
 
 
 def directory(data, v):
-    """v2 stores its directory before the payloads. v4 puts it last."""
-    old = v < 54
-    *head, base, table = HEADER.unpack_from(data)
-    if old:
-        require(head == [b"GDPC", 2, 4, 2, 2, 0] and not any(data[32:96]), "v2 header")
-        table = 96
-    else:
-        require(
-            head == [b"GDPC", 4, 4, 7, 0, 2] and base == 112 and not any(data[40:112]),
-            "v4 header",
-        )
-    require(96 <= table <= len(data) - 4, "table position")
-    (count,) = unpack_from("<I", data, table)
-    require(count == (582 + (v == 51) if old else 692), "file count")
-    pos = table + 4
-    files, spans, seen = {}, [], set()
-    for _ in range(count):
-        (n,) = unpack_from("<I", data, pos)
-        pos += 4
-        require(0 < n <= 1024 and n % 4 == 0, "path length")
-        raw = data[pos : pos + n].rstrip(b"\0").decode()
-        require(raw.startswith("res://") == old, "path prefix")
-        key = safe_name(raw.removeprefix("res://"))
-        pos += n
-        off, size, digest, flags = RECORD.unpack_from(data, pos)
-        pos += RECORD.size
-        start, end = base + off, base + off + size
-        require(
-            not flags and start < end <= len(data) and key.casefold() not in seen,
-            "pack entry",
-        )
-        seen.add(key.casefold())
-        payload = data[start:end]
-        require(md5(payload, usedforsecurity=False).digest() == digest, "entry checksum")
-        files[key] = payload
-        spans.append((start, end))
-    require((pos <= base if old else pos == len(data)), "directory end")
-    cursor, limit = (pos, len(data)) if old else (base, table)
-    for a, b in sorted(spans) + [(limit, limit)]:
-        require(0 <= a - cursor < 16 and not any(data[cursor:a]), "overlap or padding")
-        cursor = b
-    return files
+    if v < 54:
+        return unpack_files(data, (4, 2, 2), 582 + (v == 51))
+    return unpack_files(data, (4, 7, 0), 692)
 
 
 def metadata(z, v):
@@ -84,7 +57,9 @@ def metadata(z, v):
     if not old:
         sides.append("UIInterfaceOrientationLandscapeRight")
     for suffix in ("", "~ipad"):
-        require(info["UISupportedInterfaceOrientations" + suffix] == sides, "orientation")
+        require(
+            info["UISupportedInterfaceOrientations" + suffix] == sides, "orientation"
+        )
     for name, kind in ((APP + "Graphwar", 2), (RUST + "libgraphwarrust", 6)):
         with z.open(name) as stream:
             read_image(
@@ -121,11 +96,14 @@ def check_scenes(files, v):
             require(bool(files[script]), "missing holder")
         else:
             require(
-                files[script + ".remap"] == f'[remap]\n\npath="res://{script}c"\n'.encode()
+                files[script + ".remap"]
+                == f'[remap]\n\npath="res://{script}c"\n'.encode()
                 and files[script + "c"].startswith(b"GDSC"),
                 "script remap",
             )
-    require(("Android_mediastore_holder.gd" in files) == (v == 51), "legacy Android script")
+    require(
+        ("Android_mediastore_holder.gd" in files) == (v == 51), "legacy Android script"
+    )
     check_input_scene(scene(files, "play_screen"), legacy=old)
 
 
@@ -134,19 +112,24 @@ def diff(previous, v, left, right):
     add, remove = right.keys() - shared, left.keys() - shared
     changed = {k for k in shared if left[k] != right[k]}
     counts = len(shared) - len(changed), len(changed), len(add), len(remove)
-    require(counts == DELTAS[v], "adjacent counts")
+    initial_pair = (previous, v) == (41, 50)
+    expected = (576, 6, 0, 0) if initial_pair else DELTAS[v]
+    require(counts == expected, "adjacent counts")
     same = version_neutral(left[PROJECT], f"2.0.{previous}") == version_neutral(
         right[PROJECT], f"2.0.{v}"
     )
-    require(same == (v not in (50, 54)), "project settings after version")
-    if v in (50, 51):
-        changes = {
-            "game_menu_icon_theme.res",
-            "campaign_button_theme_2.res",
-            "play_screen.scn" if v == 50 else "main.scn",
-        }
+    require(
+        same == (not initial_pair and v not in (45, 54)),
+        "project settings after version",
+    )
+    if v <= 51:
+        changes = {"game_menu_icon_theme.res", "campaign_button_theme_2.res"}
+        if v == 45 or initial_pair:
+            changes.add("android_iap.gd")
         if v == 50:
-            changes.update((EXT, "android_iap.gd"))
+            changes.update((EXT, "play_screen.scn"))
+        if v == 51:
+            changes.add("main.scn")
         require(
             {k.rsplit("-", 1)[-1] for k in changed} == changes | {PROJECT},
             "legacy differences",
@@ -221,15 +204,17 @@ def negatives(files):
     for label, offset, before, after, reason in trials:
         [key] = [k for k in files if k.endswith("-" + label + ".scn")]
         data = files[key]
-        require(data[offset : offset + 4] == pack("<I", before), "wrong control position")
+        require(
+            data[offset : offset + 4] == pack("<I", before), "wrong control position"
+        )
         changed = data[:offset] + pack("<I", after) + data[offset + 4 :]
         reject(f"unexpected {label}.scn {reason}", {**files, key: changed})
     print("Rejected", 2 + len(trials), "project, scene, input and script changes")
 
 
-def check(root, negative):
+def check(root, negative, versions=VERSIONS):
     prev = left = None
-    for v in VERSIONS:
+    for v in versions:
         with ZipFile(root / f"2.0.{v}" / "gw2.ipa") as z:
             metadata(z, v)
             data = z.read(APP + "Graphwar.pck")
@@ -251,8 +236,9 @@ def check(root, negative):
         if negative and v == 51:
             negatives(files)
         prev, left = v, files
+    old = "/".join(str(v) for v in versions if v < 54)
     print(
-        "Static samples only. 41/50/51: iOS 12, left. 54/56/57/60: iOS 14, left/right. Rust deployment: 12."
+        f"Static samples only. {old}: iOS 12, left. 54/56/57/60: iOS 14, left/right. Rust deployment: 12."
     )
 
 
@@ -261,5 +247,10 @@ if __name__ == "__main__":
     p.add_argument("--check", action="store_true", required=True)
     p.add_argument("--negative", action="store_true")
     p.add_argument("--root", type=Path, default=IPA.parents[1])
+    p.add_argument(
+        "--all-versions",
+        action="store_true",
+        help="add 2.0.42, .44 and .45 to the original seven",
+    )
     args = p.parse_args()
-    check(args.root, args.negative)
+    check(args.root, args.negative, ALL_VERSIONS if args.all_versions else VERSIONS)
