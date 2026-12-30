@@ -11323,7 +11323,7 @@ done
 
 〔观测〕后三行为静态检查。Android 在写长度后还有向量元素的写入。Linux [读写跟踪](../tools/replay_record_order.py)依次送入状态 2、字符串事件、状态 6、6、1。原件和复原端都在长度更新后读原标签 5 次、原状态 4 次。首次进入 `EndingGame` 保存并清空，再次收到它时保留，返回 `Setup` 时清空后才写入状态 1。`9d8211e3` 把克隆值交给 `record`，追加后没有这些原事件读取。〔未知〕相同的输入最终存盘相同，尚无仅由这项读取顺序造成的玩家可见差异。
 
-〔观测〕玩家版的 `save_event` 通过事件订阅接收引用。本节实验时，用于注入存储的构造与调用位于[研究区的存储接口](../scaffold/replay_store.rs)，[离线模型](../scaffold/replay_recorder_model.rs)另提供独立构造和缓冲检查。〔未知〕本节实现中的共用步骤 `register`、`append`、`write_game` 在原版内部是否有相同的函数边界仍待证。后来去掉了 `register` 和专供测试的订阅回调，见[§657](#657-录制器从客户端开始订阅)。
+〔观测〕玩家版的 `save_event` 通过事件订阅接收引用。本节实验时，用于注入存储的构造与调用位于[研究区的存储接口](../scaffold/replay_store.rs)，[离线模型](../scaffold/replay_recorder_model.rs)另提供独立构造和缓冲检查。〔未知〕本节实现中的共用步骤 `register`、`append`、`write_game` 在原版内部是否有相同的函数边界仍待证。后来去掉了 `register` 和专供测试的订阅回调，见[§657](#657-录制器从客户端开始订阅)。独立构造和 `append` 的后续处理见[§836](#836-录制器在何时归还时钟)。
 
 ## 415. 自动保存时的路径和文件生命周期
 
@@ -20598,4 +20598,37 @@ wine "$PYTHON_EXE" -I -B 're\tools\windows_pow_rounding.py' --check \
 "$P" -B re/tools/windows_math_routes.py --check --negative --rounding \
   --portable "$F64" --portable "$SECOND" --adapter "$ADAPTER" \
   --adapter-ucrt "$CROSS" --dual "$DUAL" --ucrt "$UCRT"
+```
+
+## 836. 录制器在何时归还时钟
+
+〔观测〕[录制探针](../tools/recorder_previous.py)在 [§568](#568-录制器何时读取上一状态) 的九乘九组合中同时跟踪时钟和传入的事件。用预分配向量和不含堆对象的事件，替代模块查找和 `save_game`，实际执行回调和克隆。下表列出每份 2.0.60 原件读取时钟借用计数、读取 tick、首次读取事件内存、写回时钟强引用计数的指令。Windows 用映像 VA。
+
+| 原件 | 借用计数 | tick | 事件首读 | 强引用减一 |
+|---|---|---|---|---|
+| Linux | 0x3d502e | 0x3d5038 | 0x3e8a75 | 0x3d5145 |
+| Android | 0x3d7bc8 | 0x3d7bdc | 0x3ee840 | 0x3d7cb8 |
+| Windows | 0x18018cc0e | 0x18018cc18 | 0x1801a5b04 | 0x18018cd25 |
+| macOS Intel | 0x4c628 | 0x4c632 | 0x56f4a | 0x4c6d9 |
+| macOS ARM64 | 0xef73c | 0xef74c | 0xf9fbc | 0xef828 |
+
+〔观测〕五份原件均从录制器偏移 40 传入模块容器弱引用。查找替身返回强计数 4、借用计数 0 的时钟，读取到 123 并写到新事件中。更新向量长度后，只有 `Setup` 和 `EndingGame` 读取上次状态。首次进入 `EndingGame` 时，先写新状态，再到达保存入口，此时两个计数仍为 4 和 0。返回后强计数降到 3。未保存的路径也在处理事件后才归还强引用。每库 81 例共读旧状态 18 次，写状态 72 次，调用保存 8 次，清空向量 1 次。保存替身不清空，单次清空发生在 `EndingGame → Setup`。
+
+〔观测〕在 Linux x86-64 和 Android ARM64 各用 Rust 1.96.0、1.99.1 编译变更前后普通玩家库，另测 1.96.0 两端仅主 crate 指定 v0 符号的变更后库及本机普通、录像玩家库。12 份均符合上述时序。对照 `d39dda96` 的 Linux 普通库仍读旧状态 72 次，交叉指定新旧角色会被拒绝。将 `save_event` 中取时钟和借用读 tick 合并为一个语句，四种平台与编译器组合各重建一份反例。四份都通过只查旧状态的旧探针，新探针均检出在首次读取事件前已归还强引用。
+
+〔逐位〕[Linux 存储对照](../tools/replay_storage_pair.py)在普通、录像、1.96.0 默认符号与仅主 crate 指定 v0 的四份库中各复核 20 份 gzip 输出，另由[连续两次开局](../tools/room_recorder_pair.py)逐库比较正常结算后重开（两份各 109、78 行）与全员投票跳图后重开（一份 188 行）的输出。〔观测〕存储对照各执行 72 组状态转换和 3 条注入失败路径。混合符号构建通过实际调用边确认 `store_buffer`、`close` 和 `unreference`，不能按主 crate 的符号格式猜测依赖的格式。
+
+〔推断〕沿用 [§414](#414-录像器在追加后读取哪个事件) 的引用和 [§657](#657-录制器从客户端开始订阅) 的订阅入口，保留独立的时钟绑定，把追加、状态和保存判断合回 `save_event`。删除研究区专用的空录制器和绕过订阅的 `record`。结构测试改用客户端事件队列，分开测构造时排队的 `Connecting`、未订阅的请求和正常状态事件。〔未知〕这些观测不足以区分原作者是否写过被内联的辅助方法，也未验证存储内部的所有局部量寿命。
+
+复核时 `P` 取本地验证环境的 Python。`OLD` 为上述历史库，`LINUX`、`VIDEO`、`LEGACY`、`MIXED` 对应四份 Linux 库，`ARM` 为 Android 玩家库。普通库用 `cargo rustc --locked --offline --release -p gw2-rebuild --lib --no-default-features --features player-build`，混合库追加 `-- -Csymbol-mangling-version=v0`，录像库使用默认特性。Android 指定 `--target aarch64-linux-android`，两版编译器分别配 NDK r27-beta2、r27c 的 API 29 链接器。`--player` 可重复传入。
+
+```sh
+"$P" -B re/tools/recorder_previous.py --check --previous "$OLD" --player "$LINUX" \
+  --player "$VIDEO" --player "$LEGACY" --player "$MIXED" --player "$ARM"
+for so in "$LINUX" "$VIDEO" "$LEGACY" "$MIXED"; do
+  "$P" -B re/tools/replay_storage_pair.py --check --player "$so" || exit 1
+done
+"$P" -B re/tools/room_recorder_pair.py --check --player "$LINUX" --player "$VIDEO" \
+  --player "$LEGACY" --player "$MIXED"
+PYTHONPATH=re/tools "$P" -B -m unittest test_recorder_boundaries test_replay_storage_pair
 ```

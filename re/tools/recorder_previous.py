@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""When does the recorder consult its prior state?
+"""Track the recorder clock and prior state in the subscribed callback.
 
 Use synthetic preallocated recorder/clock objects and only heapless input events.
 Run the original or rebuilt event handler, including event clone and vector clear.
@@ -7,15 +7,17 @@ Stub clock lookup and save_game. No files, engine, or room are involved.
 """
 
 import argparse
-from struct import pack
 from collections import Counter
+from functools import partial
 from itertools import product
 from pathlib import Path
+from struct import pack
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+from capstone import Cs, CS_ARCH_X86, CS_MODE_64, CS_ARCH_ARM64, CS_MODE_ARM
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 from unicorn import arm64_const as arm, x86_const as x86
 
+from crossarch_emu import A64
 from macos_machine import MachMachine
 from macos_symbols import images
 from module_container_oracle import AndroidOracle
@@ -52,24 +54,94 @@ def initial_x86(m, ctor, expected=None):
     return init
 
 
-def linux(path):
-    m = Machine(path or REF, reference=path is None)
-    if not path:
-        return m, (0x3D4FA0, 0x46D040, 0x3D5740), True, initial_x86(m, 0x3D5260, 8)
-    rec = "<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>::"
-    clock = m.pick(
-        "::get_module_wk::<gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler>"
+class AndroidPlayer(A64):
+    arm = True
+    invoke = AndroidOracle.invoke
+
+
+def initial_arm(m, ctor, names):
+    """Run through the None write, substituting only the successful allocation."""
+    seq = Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm(m.rd(ctor, 160), ctor)
+    [store] = [
+        i for i in seq if i.mnemonic == "strb" and i.op_str.endswith(", [x0, #0x48]")
+    ]
+    [heap] = {pc for pc, n in names if n == "__rustc::__rust_alloc"}
+    block = m.alloc(80)
+    m.wr(block, b"\xaa" * 80)
+    allocations = []
+
+    def allocate(u, *_):
+        allocations.append(
+            (u.reg_read(arm.UC_ARM64_REG_X0), u.reg_read(arm.UC_ARM64_REG_X1))
+        )
+        u.reg_write(arm.UC_ARM64_REG_X0, block)
+        u.reg_write(arm.UC_ARM64_REG_PC, u.reg_read(arm.UC_ARM64_REG_LR))
+
+    handle = m.uc.hook_add(UC_HOOK_CODE, allocate, begin=heap, end=heap)
+    try:
+        m.call(ctor, (m.alloc(64), 8, 8), max_steps=150, stop_at=store.address + 4)
+        check(
+            m.uc.reg_read(arm.UC_ARM64_REG_PC) == store.address + 4
+            and allocations == [(80, 8)],
+            "recorder allocation",
+        )
+    finally:
+        m.uc.hook_del(handle)
+    init = m.rd(block + 72, 1)[0]
+    check(init in (8, 255), "initial recorder state")
+    print("initial", hex(store.address), init)
+    return init
+
+
+def check_clock(names, clock):
+    registry = "gw2_rebuild::graphwar_module_container::GraphwarModuleContainer"
+    getter = registry + "::get_module_wk"
+    typed = f"<{registry}>::get_module_wk::<gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler>"
+    check(
+        any(pc == clock and n in (getter, typed) for pc, n in names),
+        "wrong clock target",
     )
-    return (
-        m,
-        (m.one(rec + "save_event"), clock, m.one(rec + "save_game")),
-        False,
-        initial_x86(m, m.one(rec + "new")),
-    )
+
+
+def player(path, machine):
+    if machine == 183:
+        from android_grid import symbols
+
+        m = AndroidPlayer(path)
+        check(".note.android.ident" in m.secmap, "expected Android")
+        names = [(pc, n) for pc, _, n in symbols(m)]
+        init = partial(initial_arm, names=names)
+        dis, call = Cs(CS_ARCH_ARM64, CS_MODE_ARM), "bl"
+    else:
+        check(machine == 62, "expected Linux x86-64")
+        m = Machine(path)
+        names = m.symbols
+        init = initial_x86
+        dis, call = Cs(CS_ARCH_X86, CS_MODE_64), "call"
+
+    owner = "gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder"
+
+    def method(name):
+        [pc] = {
+            pc for pc, n in names if n in (owner + "::" + name, f"<{owner}>::{name}")
+        }
+        return pc
+
+    entry = method("save_event")
+    # Legacy symbols erase the specialization. Resolve the actual first
+    # call, then check the receiver and the returned clock's tick at runtime.
+    first = next(i for i in dis.disasm(m.rd(entry, 96), entry) if i.mnemonic == call)
+    clock = int(first.op_str.removeprefix("#"), 16)
+    check_clock(names, clock)
+    return m, (entry, clock, method("save_game")), False, init(m, method("new"))
 
 
 def originals():
-    yield "Linux", linux(None)
+    m = Machine(REF, reference=True)
+    yield (
+        "Linux",
+        (m, (0x3D4FA0, 0x46D040, 0x3D5740), True, initial_x86(m, 0x3D5260, 8)),
+    )
     ad = AndroidOracle()
     check(
         ad.rd(0x3D7E74, 4) == pack("<I", 0x52800117)
@@ -118,6 +190,22 @@ def originals():
         yield "Mac " + arch, (m, sites, False, 255)
 
 
+def check_trace(label, log, prior, state, previous):
+    clear = state == 1 and prior == 6
+    saving = state == 6 and prior != 6
+    expected = ["clock", "guard", "tick", "payload", ("length", 2)]
+    if state is not None:
+        if previous or state in (1, 6):
+            expected.append("prior")
+        if clear:
+            expected.append(("length", 0))
+        expected.append(("write", state))
+        if saving:
+            expected.append("save")
+    expected.extend(("strong", "release"))
+    check(log == expected, (label, prior, state, log, expected))
+
+
 def compare(label, spec, previous=False):
     m, (entry, get_clock, save), closure, none = spec
     is_arm = isinstance(m, AndroidOracle) or getattr(m, "arm", False)
@@ -134,6 +222,26 @@ def compare(label, spec, previous=False):
     last = body + 48
     length = body + 16
     log, access = [], Counter()
+    sites = {}
+
+    def clock_access(u, op, address, width, value, _):
+        field = address - tick, width, op == UC_MEM_READ
+        kind = {
+            (16, 8, True): "guard",
+            (88, 4, True): "tick",
+            (0, 8, True): "strong",
+            (0, 8, False): "release",
+        }.get(field)
+        check(kind is not None, ("unexpected clock access", field))
+        if kind == "release":
+            check(value == 3, "unexpected clock count")
+        sites.setdefault(kind, set()).add(u.reg_read(pc))
+        log.append(kind)
+
+    def event_read(u, *_):
+        if "payload" not in log:
+            sites.setdefault("payload", set()).add(u.reg_read(pc))
+            log.append("payload")
 
     def stub(u, address, *_):
         if address == get_clock:
@@ -142,6 +250,7 @@ def compare(label, spec, previous=False):
             u.reg_write(arm.UC_ARM64_REG_X0 if is_arm else x86.UC_X86_REG_RAX, tick)
         else:
             check(u.reg_read(arg) == body and m.rq(length) == 2, "save_game")
+            check(m.rq(tick) == 4 and m.rq(tick + 16) == 0, "clock lifetime at save")
             log.append("save")
         if is_arm:
             u.reg_write(pc, u.reg_read(arm.UC_ARM64_REG_LR))
@@ -171,6 +280,10 @@ def compare(label, spec, previous=False):
     for address in (get_clock, save):
         m.uc.hook_add(UC_HOOK_CODE, stub, begin=address, end=address)
     m.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, trace, begin=body, end=last)
+    m.uc.hook_add(
+        UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, clock_access, begin=tick, end=tick + 95
+    )
+    m.uc.hook_add(UC_HOOK_MEM_READ, event_read, begin=event, end=event + 71)
     m.uc.ctl_flush_tb()
     counts = Counter()
     outputs = []
@@ -193,17 +306,8 @@ def compare(label, spec, previous=False):
         )
         check(m.rd(vector + 152, 4) == words(123)[:4], "recorded tick")
         clear = state == 1 and prior == 6
-        saving = state == 6 and prior != 6
-        expected = ["clock", ("length", 2)]
-        if state is not None:
-            if previous or state in (1, 6):
-                expected.append("prior")
-            if clear:
-                expected.append(("length", 0))
-            expected.append(("write", state))
-            if saving:
-                expected.append("save")
-        check(log == expected, (label, prior, state, log, expected))
+        check(m.rq(tick) == 3 and m.rq(tick + 16) == 0, "clock lifetime at return")
+        check_trace(label, log, prior, state, previous)
         check(m.rq(length) == (0 if clear else 2), "final length")
         after = m.rd(last, 1)[0]
         check(after == (before if state is None else state), "final state")
@@ -228,6 +332,7 @@ def compare(label, spec, previous=False):
         len(outputs),
         dict(counts),
         {hex(a): v for a, v in access.items()},
+        {k: list(map(hex, sorted(v))) for k, v in sites.items()},
     )
     return outputs
 
@@ -239,11 +344,8 @@ def main():
     ap.add_argument("--previous", type=Path, action="append", default=[])
     args = ap.parse_args()
     if not __debug__ or not (args.player or args.previous):
-        ap.error("enable assertions and specify a Linux player library")
-    check(
-        set(player_elf_machines(args.previous, args.player).values()) == {62},
-        "expected x86-64 ELF",
-    )
+        ap.error("enable assertions and specify a Linux or Android player library")
+    images_by_path = player_elf_machines(args.previous, args.player)
     expected = None
     seen = set()
     for label, spec in originals():
@@ -256,7 +358,10 @@ def main():
     check(seen == PRIOR.keys(), "reference set")
     for paths, previous in ((args.player, False), (args.previous, True)):
         for path in paths:
-            check(compare(path, linux(path), previous) == expected, "outputs differ")
+            check(
+                compare(path, player(path, images_by_path[path]), previous) == expected,
+                "outputs differ",
+            )
 
 
 if __name__ == "__main__":

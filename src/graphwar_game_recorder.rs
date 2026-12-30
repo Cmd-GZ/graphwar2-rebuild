@@ -125,12 +125,6 @@ impl GraphwarGameRecorder {
             GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.module_container)
                 .unwrap();
         let tick = clock.borrow().current_tick;
-        if self.append(tick, event) {
-            self.save_game();
-        }
-    }
-
-    fn append(&mut self, tick: u32, event: &GraphwarEvent) -> bool {
         self.events.push(EventInfo {
             event: event.clone(),
             tick,
@@ -146,9 +140,10 @@ impl GraphwarGameRecorder {
                 _ => false,
             };
             self.last_state = Some(state);
-            return save;
+            if save {
+                self.save_game();
+            }
         }
-        false
     }
 
     pub fn save_game_text(&self) -> String {

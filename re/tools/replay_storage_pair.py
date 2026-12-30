@@ -83,6 +83,16 @@ def recorder_drop_site(symbols, producer_targets, save_targets, drop_name):
     return producer.pop()
 
 
+def godot_method(symbols, targets, owner, method, *, legacy_dependency):
+    """A v0 game crate may still link a legacy godot-core dependency."""
+    names = {f"<{owner}>::{method}"}
+    if legacy_dependency:
+        names.add(f"{owner}::{method}")
+    hits = {pc for pc, name in symbols if name in names and pc in targets}
+    check(len(hits) == 1, ("expected one Godot target", owner, method, hits))
+    return hits.pop()
+
+
 def player_sites(vm, path=None):
     """Resolve each build independently, including duplicated drop and RTTI symbols."""
     cs = Cs(CS_ARCH_X86, CS_MODE_64)
@@ -287,6 +297,9 @@ def player_sites(vm, path=None):
         invoke = call_site(encoder, status) if writer != encoder else write
         create, created = encoder_init(encoder, invoke, finish)
         inline = (text, create, created, cmp_.address)
+    def io_method(owner, method):
+        return godot_method(vm.symbols, targets(io), owner, method, legacy_dependency=old)
+
     return SimpleNamespace(
         rustc_196=old,
         new=new,
@@ -314,7 +327,7 @@ def player_sites(vm, path=None):
             if any(n == ref_rtti and p in targets(io) for p, n in vm.symbols)
             else None
         ),
-        unref=called(io, f"<{ref_counted}>::unreference"),
+        unref=io_method(ref_counted, "unreference"),
         panic=called(line, "core::result::unwrap_failed"),
         pack=pack,
         inline_pack=inline_pack,
@@ -325,8 +338,8 @@ def player_sites(vm, path=None):
         size=called(array_ops, elem + "op_size") if owned else None,
         empty=called(array_ops, elem + "op_is_empty") if owned else None,
         destroy=called(io, elem + "ffi_destroy"),
-        store=called(io, f"<{file}>::store_buffer"),
-        close=called(io, f"<{file}>::close"),
+        store=io_method(file, "store_buffer"),
+        close=io_method(file, "close"),
         serde_return=serde_return,
         write=write,
         inline=inline,

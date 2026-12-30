@@ -45,9 +45,9 @@
 
     #[test]
     fn client_get_returns_the_registered_module_and_releases_its_borrow() {
-        let client = after_initial_state();
-        let recorder = Rc::new(RefCell::new(GraphwarGameRecorder::detached()));
-        client.modules.borrow_mut().add_module(recorder.clone());
+        let mut client = after_initial_state();
+        client.start_game_recorder();
+        let recorder = client.modules.borrow().get_module::<GraphwarGameRecorder>().unwrap();
         let clock = client.modules.borrow().get_module::<GraphwarTickHandler>().unwrap();
         let counts = (Rc::strong_count(&recorder), Rc::strong_count(&clock));
         {

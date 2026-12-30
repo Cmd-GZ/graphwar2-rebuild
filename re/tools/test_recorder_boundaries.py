@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from history_recording_pair import REGISTRY, arm_owner
+from recorder_previous import check_clock, check_trace
 from replay_removal_chain import (
     frame,
     phases,
@@ -15,6 +16,42 @@ from replay_removal_chain import (
     selected,
 )
 from room_recorder_pair import RecorderSymbols, legacy_connection_getter
+
+
+class ClockTests(unittest.TestCase):
+    def test_only_the_called_getter(self):
+        owner = "gw2_rebuild::graphwar_module_container::GraphwarModuleContainer"
+        legacy = owner + "::get_module_wk"
+        typed = f"<{owner}>::get_module_wk::<gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler>"
+        symbols = [(1, legacy), (2, typed), (3, typed.replace("TickHandler", "Client"))]
+        for address in (1, 2):
+            check_clock(symbols, address)
+        for wrong in (3, 4):
+            with self.assertRaises(AssertionError):
+                check_clock(symbols, wrong)
+
+    def test_save_precedes_release_and_follows_state_write(self):
+        start = ["clock", "guard", "tick"]
+        event = ["payload", ("length", 2), "prior", ("write", 6)]
+        end = ["strong", "release"]
+        trace = start + event + ["save"] + end
+        check_trace("case", trace, 1, 6, False)
+        for bad in (
+            start + end + event + ["save"],
+            start + event + end + ["save"],
+            start + event[:-1] + ["save", event[-1]] + end,
+            *(trace[:i] + trace[i + 1:] for i in range(len(trace))),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                check_trace("case", bad, 1, 6, False)
+
+    def test_ordinary_transition_distinguishes_previous_build(self):
+        start = ["clock", "guard", "tick", "payload", ("length", 2)]
+        end = [("write", 3), "strong", "release"]
+        for old, middle in ((False, []), (True, ["prior"])):
+            check_trace("case", start + middle + end, 6, 3, old)
+            with self.assertRaises(AssertionError):
+                check_trace("case", start + middle + end, 6, 3, not old)
 
 
 class Boundaries(unittest.TestCase):

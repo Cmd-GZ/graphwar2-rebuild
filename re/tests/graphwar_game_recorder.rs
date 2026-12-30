@@ -1,13 +1,17 @@
 //! Structural checks. The original callback and gzip results live in
 //! game_recorder_truth.rs, obtained independently from the supplied ELF.
 
+use gw2_rebuild::_scaffold::events;
 use gw2_rebuild::_scaffold::re_meta::graphwar_game_recorder::{STATE_ENDING_GAME, STATE_SETUP};
 use gw2_rebuild::_scaffold::replay_store::replay_path;
-use gw2_rebuild::_scaffold::events;
 
-use gw2_rebuild::graphwar_event_handler;
 use gw2_rebuild::_scaffold::turnstate;
+use gw2_rebuild::graphwar_event_handler;
+use gw2_rebuild::graphwar_game_client::GraphwarGameClient;
 use gw2_rebuild::graphwar_game_recorder;
+use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use events::Event;
 use graphwar_game_recorder::*;
@@ -68,38 +72,99 @@ fn state(game_state: GameState) -> GraphwarEvent {
     GraphwarEvent::GameStateInfo(gw2_rebuild::graphwar_event::GameStateInfoEvent { game_state })
 }
 
+fn client_with_recorder() -> (GraphwarGameClient, Rc<RefCell<GraphwarGameRecorder>>) {
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    // Isolate later transitions from the Connecting event queued at construction.
+    client.event_handler.process_events();
+    client.start_game_recorder();
+    let recorder = client.get_module::<GraphwarGameRecorder>();
+    assert!(Rc::ptr_eq(
+        &recorder.borrow().module_container().upgrade().unwrap(),
+        &client.modules,
+    ));
+    (client, recorder)
+}
+
+fn dispatch(client: &mut GraphwarGameClient, tick: u32, event: GraphwarEvent) {
+    client
+        .get_module::<GraphwarTickHandler>()
+        .borrow_mut()
+        .current_tick = tick;
+    client.event_queue.borrow_mut().add_event(event);
+    client.event_handler.process_events();
+}
+
+#[test]
+fn queued_before_subscription_is_recorded_at_dispatch() {
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    client.start_game_recorder();
+    let recorder = client.get_module::<GraphwarGameRecorder>();
+    assert!(recorder.borrow().is_empty());
+    dispatch(&mut client, 9, state(GameState::Setup));
+    let expected = [
+        EventInfo {
+            tick: 9,
+            event: state(GameState::Connecting),
+        },
+        EventInfo {
+            tick: 9,
+            event: state(GameState::Setup),
+        },
+    ];
+    assert_eq!(recorder.borrow().events(), &expected);
+    let weak = recorder.borrow().self_weak().clone();
+    drop(client);
+    assert!(recorder.borrow().module_container().upgrade().is_none());
+    drop(recorder);
+    assert!(weak.upgrade().is_none());
+}
+
 #[test]
 fn save_on_ending_game_rising_edge() {
-    let mut r = GraphwarGameRecorder::detached();
-    r.record(100, state(GameState::ExecutingResults));
-    assert_eq!(r.len(), 1);
-    r.record(110, state(GameState::EndingGame));
-    assert_eq!(r.last_state(), STATE_ENDING_GAME);
-    assert!(r.is_empty());
-    r.record(111, state(GameState::EndingGame));
-    assert_eq!(r.len(), 1);
-    assert_eq!(r.events()[0].tick, 111);
-    r.record(112, state(GameState::ExecutingResults));
-    r.record(113, state(GameState::EndingGame));
-    assert!(r.is_empty());
+    let (mut client, r) = client_with_recorder();
+    dispatch(&mut client, 100, state(GameState::ExecutingResults));
+    assert_eq!(r.borrow().len(), 1);
+    dispatch(&mut client, 110, state(GameState::EndingGame));
+    assert_eq!(r.borrow().last_state(), STATE_ENDING_GAME);
+    assert!(r.borrow().is_empty());
+    dispatch(&mut client, 111, state(GameState::EndingGame));
+    assert_eq!(r.borrow().len(), 1);
+    assert_eq!(r.borrow().events()[0].tick, 111);
+    dispatch(&mut client, 112, state(GameState::ExecutingResults));
+    dispatch(&mut client, 113, state(GameState::EndingGame));
+    assert!(r.borrow().is_empty());
 }
 
 #[test]
 fn setup_after_ending_clears_the_buffer() {
-    let mut r = GraphwarGameRecorder::detached();
-    r.record(1, state(GameState::Setup));
-    r.record(2, state(GameState::EndingGame));
-    assert!(r.is_empty());
-    r.record(
+    let (mut client, r) = client_with_recorder();
+    dispatch(&mut client, 1, state(GameState::Setup));
+    dispatch(&mut client, 2, state(GameState::EndingGame));
+    assert!(r.borrow().is_empty());
+    dispatch(
+        &mut client,
         3,
         GraphwarEvent::GameStartRequest(gw2_rebuild::graphwar_event::GameStartRequestEvent {}),
     );
-    assert_eq!(r.len(), 1);
-    r.record(4, state(GameState::Setup));
-    assert_eq!(r.last_state(), STATE_SETUP);
-    assert!(r.is_empty());
-    r.record(5, state(GameState::Setup));
-    assert_eq!(r.len(), 1);
+    // Requests are forwarded but do not belong in a replay.
+    assert!(r.borrow().is_empty());
+    assert_eq!(r.borrow().last_state(), STATE_ENDING_GAME);
+    dispatch(
+        &mut client,
+        3,
+        GraphwarEvent::TurnInfo(gw2_rebuild::graphwar_event::TurnInfoEvent {
+            player_id: 1,
+            soldier_id: 7,
+        }),
+    );
+    assert_eq!(r.borrow().len(), 1);
+    assert_eq!(r.borrow().events()[0].tick, 3);
+    assert_eq!(r.borrow().last_state(), STATE_ENDING_GAME);
+    dispatch(&mut client, 4, state(GameState::Setup));
+    assert_eq!(r.borrow().last_state(), STATE_SETUP);
+    assert!(r.borrow().is_empty());
+    dispatch(&mut client, 5, state(GameState::Setup));
+    assert_eq!(r.borrow().len(), 1);
 }
 
 #[test]
@@ -111,17 +176,18 @@ fn path_is_dir_plus_unix_seconds() {
 
 #[test]
 fn one_line_json_has_event_before_tick() {
-    let mut r = GraphwarGameRecorder::detached();
-    r.record(
+    let (mut client, r) = client_with_recorder();
+    dispatch(
+        &mut client,
         9,
         GraphwarEvent::TurnInfo(gw2_rebuild::graphwar_event::TurnInfoEvent {
             player_id: 1,
             soldier_id: 7,
         }),
     );
-    r.record(10, state(GameState::Setup));
+    dispatch(&mut client, 10, state(GameState::Setup));
     assert_eq!(
-        r.save_game_text(),
+        r.borrow().save_game_text(),
         concat!(
             r#"{"event":{"TurnInfo":{"player_id":1,"soldier_id":7}},"tick":9}"#,
             "\n",
@@ -154,8 +220,7 @@ fn event_info_is_80_bytes() {
 #[test]
 fn new_subscribes_all_32_into_a_real_handler() {
     use gw2_rebuild::graphwar_event_queue::GraphwarEventQueue;
-    use std::cell::RefCell;
-    use std::rc::{Rc, Weak};
+    use std::rc::Weak;
 
     let mut handler = graphwar_event_handler::GraphwarEventHandler::default();
     let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
@@ -172,13 +237,8 @@ fn new_subscribes_all_32_into_a_real_handler() {
         &rec.borrow().self_weak().upgrade().unwrap(),
         &rec
     ));
-    // `detached()` 是自造入口 ⇒ 它的 Weak 必须是空的（不许假装接了容器）
-    assert!(GraphwarGameRecorder::detached()
-        .self_weak()
-        .upgrade()
-        .is_none());
-    assert!(GraphwarGameRecorder::detached()
-        .module_container()
-        .upgrade()
-        .is_none());
+    assert!(rec.borrow().module_container().upgrade().is_none());
+    let weak = rec.borrow().self_weak().clone();
+    drop(rec);
+    assert!(weak.upgrade().is_none());
 }

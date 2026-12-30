@@ -1,7 +1,22 @@
 """Pin both destructor edges, independently of the symbol selected by codegen."""
 import unittest
 
-from replay_storage_pair import recorder_drop_site
+from replay_storage_pair import godot_method, recorder_drop_site
+
+
+class GodotMethodTests(unittest.TestCase):
+    def test_linked_dependency_and_actual_io_edges(self):
+        owner = "godot_core::gen::classes::file_access::re_export::FileAccess"
+        symbols = [(1, f"<{owner}>::close"), (2, f"{owner}::close"), (3, "FileAccess::close")]
+
+        def choose(calls, legacy):
+            return godot_method(symbols, calls, owner, "close", legacy_dependency=legacy)
+
+        self.assertEqual(choose({1, 3}, False), 1)
+        self.assertEqual(choose({2, 3}, True), 2)
+        for edges, legacy in (({1, 2}, True), ({2}, False), ({3}, True), (set(), True)):
+            with self.subTest(edges=edges), self.assertRaises(AssertionError):
+                choose(edges, legacy)
 
 
 def fixture(name="drop_glue"):
