@@ -52,7 +52,7 @@ NATIVE = dict(draw=0x4e1520, runtime=48, backend=0x4e1695, size=0x4e16fe, team=0
               transform=0x4e17c0, lookup=0x4e17f7, clock=0x4e1805, circle=0x4e1a23,
               polygon=0x4e1d8f, line=0x4e2104)
 
-TRIANGLES = r'''    var results = []
+TRIANGLE_QUERY = r'''    var results = []
     for bits in JSON.parse_string(OS.get_environment("GW2_TRIANGLES")):
         var bytes = PackedByteArray()
         bytes.resize(24)
@@ -64,10 +64,12 @@ TRIANGLES = r'''    var results = []
         var shifted = PackedVector2Array()
         for v in points:
             shifted.append(v-points[0])
-        results.append([Geometry2D.triangulate_polygon(points).size(),
-            Geometry2D.triangulate_polygon(shifted).size()])
+        results.append([Geometry2D.triangulate_polygon(points){suffix},
+            Geometry2D.triangulate_polygon(shifted){suffix}])
     print("TRIANGLES ", JSON.stringify(results))
 '''
+
+TRIANGLES = TRIANGLE_QUERY.format(suffix=".size()")
 
 SCENE = REPLAY_READY + r'''
     button.emit_signal("pressed")

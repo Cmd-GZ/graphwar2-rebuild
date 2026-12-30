@@ -50,7 +50,7 @@ SCRIPT = (
 func _ready():
     print("VERSION ", Engine.get_version_info().string)
 """
-    + effects.TRIANGLES
+    + effects.TRIANGLE_QUERY
     + """    get_tree().quit(0)
 """
 )
@@ -63,7 +63,7 @@ def verify(words):
     return shifted
 
 
-def engine_indices(path, digest, version, home, batch):
+def engine_indices(path, digest, version, home, batch, *, ordered=False):
     """Use an empty project, including an empty global class list on the export template."""
     env = isolated_home(home)
     exe = home / "engine"
@@ -74,7 +74,7 @@ def engine_indices(path, digest, version, home, batch):
     for name, body in [
         ("project.godot", CONFIG),
         ("start.tscn", SCENE),
-        ("coords.gd", SCRIPT),
+        ("coords.gd", SCRIPT.format(suffix="" if ordered else ".size()")),
     ]:
         (home / name).write_text(body)
     env["GW2_TRIANGLES"] = json.dumps(batch)
