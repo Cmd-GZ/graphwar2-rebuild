@@ -114,7 +114,7 @@ def path(ops, jumps):
     return trace
 
 
-def verify(pe, symbols, ops):
+def verify(pe, symbols, ops, positions=None):
     def at(a, txt):
         check(ops[a].mnemonic + " " + ops[a].op_str == txt, hex(a))
 
@@ -236,6 +236,8 @@ def verify(pe, symbols, ops):
                     )
                 check(seq[k - len(args) : k] == args, ("arguments", hex(route[k].address)))
             if entry != miss:
+                if positions is not None:
+                    positions[team, new] = (sites, [route[k].address for k in copies])
                 logs.append((team, "new" if new else "kept", [hex(i) for i in sites]))
     check(len(clones) == 20, "clones")
     return logs

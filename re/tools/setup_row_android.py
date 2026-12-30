@@ -120,7 +120,7 @@ def new_row(m, path, team):
     return find + 12, make
 
 
-def check(m, c):
+def check(m, c, positions=None):
     seq(c, 0x4D00CC, "mov x19, x0")
     eq(m.rd(address(c, 0x4D0134, "x2"), 16), b"GraphwarRootNode", "root")
     seq(c, 0x4D018C, "ldr x8, [x1, #0x1668]", "str x8, [sp, #0x40]")
@@ -189,6 +189,8 @@ def check(m, c):
             if new or i:
                 seq(path, p - 16, f"sub x0, x29, #{'0xa0' if new else '0x60'}")
         clones.update(copies)
+        if positions is not None:
+            positions[team, new] = (pcs, copies)
         left, right = ("x28", "x27") if new else ("x27", "x28")
         for i, p in enumerate(pcs):
             args = ["ldur x8, [x29, #-8]", "ldr x3, [x8, #0x238]"]

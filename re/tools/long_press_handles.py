@@ -15,7 +15,7 @@ from unicorn import UC_HOOK_CODE
 
 from gdext_layout import linux_player_layout
 from long_press_oracle import APIS, OUT, STOPPED, Oracle
-from player_machine import CX, DI, DX, R8, SI, Machine
+from player_machine import CX, DI, DX, R8, SI, Machine, rustc_196
 from ready_copies import REF, eq, pack, target
 
 OWNER = "::GraphwarLongPressAnimation as "
@@ -32,7 +32,7 @@ class Draw(Machine):
     def __init__(self, path=None, previous=False, mutation=None):
         super().__init__(path or REF, reference=not path)
         self.previous = previous
-        self.none = STOPPED if not path else 0xFFFFFFFF
+        self.none = STOPPED if not path or rustc_196(path) else 0xFFFFFFFF
         self.anim = self.alloc(40)
         self.wr(self.anim, pack(1, *ANIM))
 

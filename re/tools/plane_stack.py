@@ -170,12 +170,24 @@ def inline_layout(m, process, end):
         return mem.disp
 
     # The parent stored just before texture/sprite tests feeds get_size.
-    tag = find("cmp ", "je ", "cmp byte ptr [r", "je ", "mov edx, 0xa", "lea rdi, [rsp")
+    # The recording build reloads a saved register between the second test
+    # and branch. MOV preserves the flags, but the target and stack still matter.
+    shapes = []
+    for i in range(2, len(code) - 6):
+        if (text[i].startswith("cmp ") and text[i + 1].startswith("je ")
+                and text[i + 2].startswith("cmp byte ptr [r")):
+            branch = i + 3 + int(text[i + 3].startswith("mov r13, qword ptr [rsp"))
+            if (text[branch].startswith("je ") and text[branch + 1] == "mov edx, 0xa"
+                    and text[branch + 2].startswith("lea rdi, [rsp")):
+                shapes.append((i, branch))
+    check(len(shapes) == 1, ("parent and texture tests", shapes))
+    tag, branch = shapes[0]
+    reload_r13 = branch != tag + 3
     base = code[tag].reg_name(code[tag].operands[0].mem.base)
     check(text[tag] in (f"cmp byte ptr [{base}], 0", f"cmp qword ptr [{base}], 0")
           and text[tag + 2] == f"cmp byte ptr [{base} + 0x18], 0")
     drawer = getattr(x86_const, "UC_X86_REG_" + base.upper())
-    parent = slot(tag + 5, 1)
+    parent = slot(branch + 2, 1)
     check(slot(tag - 2, 0) == parent and slot(tag - 1, 0) == parent + 8)
 
     # Read the scale selector and the Rc base used to access client.modules.
@@ -185,6 +197,7 @@ def inline_layout(m, process, end):
     # Others load it separately in the two branches.
     hoisted = text[tag - 3] == "mov r15, qword ptr [rax + 0x238]"
     if hoisted:
+        check(not reload_r13)
         owner = tag - 4
         check(text[owner].startswith("mov rax, qword ptr [rsp"))
         check([i for i, op in enumerate(text) if op.endswith("[rax + 0x238]")] == [owner + 1])
@@ -197,12 +210,25 @@ def inline_layout(m, process, end):
             check(text[i + 7].startswith("call 0x"))
         check(text[warm + 7] == text[cold + 7], "inconsistent module calls")
     else:
-        owners = [i - 1 for i, op in enumerate(text) if op == "mov rbx, qword ptr [rax + 0x238]"]
+        owners = [i - 1 for i, op in enumerate(text) if op.endswith("[rax + 0x238]")]
         check(len(owners) == 2 and all(text[i].startswith("mov rax, qword ptr [rsp") for i in owners))
         warm, cold = owners
         check(slot(warm, 1) == slot(cold, 1))
         owner = warm
-    check(tag < flip < warm < cold and code[tag + 3].operands[0].imm == code[warm].address)
+        if reload_r13:
+            check(base == "r15" and slot(tag + 3, 1) + 8 == parent)
+            check(code[tag + 1].operands[0].imm in {op.address for op in code[warm + 1:cold]})
+            for i, reg in zip(owners, ("rbx", "r14"), strict=True):
+                check(text[i + 1:i + 4] == [f"mov {reg}, qword ptr [rax + 0x238]",
+                      f"mov rax, qword ptr [{reg} + 0x10]", "cmp rax, r12"])
+                check(text[i + 4].startswith("jae ") and text[i + 5:i + 8] == [
+                      "inc rax", f"mov qword ptr [{reg} + 0x10], rax", f"lea rdi, [{reg} + 0x18]"])
+                check(text[i + 8].startswith("call 0x") and
+                      f"dec qword ptr [{reg} + 0x10]" in text[i + 9:i + 13])
+            check(text[warm + 8] == text[cold + 8], "inconsistent module calls")
+        else:
+            check(all(text[i + 1] == "mov rbx, qword ptr [rax + 0x238]" for i in owners))
+    check(tag < flip < warm < cold and code[branch].operands[0].imm == code[warm].address)
     backend = slot(owner, 1)
 
     # Follow Vec::iter from ptr + (len << 4) to the common clear on exhaustion.
@@ -218,7 +244,7 @@ def inline_layout(m, process, end):
     done = code[length + 2].operands[0].imm
     if done != code[clear].address:
         # The cleanup may first reload the Rc and its borrow counter.
-        borrow = "rcx" if hoisted else "rdi"
+        borrow = "rcx" if hoisted or reload_r13 else "rdi"
         check(done == code[clear - 2].address
               and text[clear - 2].startswith("mov rax, qword ptr [rsp")
               and text[clear - 1].startswith(f"mov {borrow}, qword ptr [rsp")

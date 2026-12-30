@@ -12,15 +12,27 @@ from unittest.mock import patch
 
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
+from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
+from unicorn.x86_const import UC_X86_REG_RIP as IP
 from unicorn.x86_const import UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI, UC_X86_REG_RDX as DX
 
 import gdext_registration as gd
 from gdext_layout import linux_player_layout
 from linux_oracle import REF_DIR, _require as check, emu
+from player_machine import player_elf_machines, rustc_196
 
 BUTTON, ANIMATION, LAN = 'GraphwarButton', 'GraphwarLongPressAnimation', 'GraphwarLanVBox'
 LAYOUT = {BUTTON: (0x98, 0x70), ANIMATION: (0x28, 0), LAN: (0x70, 0x20)}
 UTF8, DEFAULT = 0x250, 0x11d0
+
+
+def init_entry(symbols, cls, interface):
+    """In cdylib-only builds, init may survive only in the GodotDefault method."""
+    suffix = (f'::{interface}>::init', '::GodotDefault>::__godot_user_init')
+    hits = {pc for pc, name in symbols if f'::{cls} as ' in name
+            and name.startswith('<gw2_rebuild::') and name.endswith(suffix)}
+    check(len(hits) == 1, (cls, suffix, hits))
+    return hits.pop()
 
 
 def instructions(v, pc, size):
@@ -58,7 +70,7 @@ def player_tls(t, init):
     return slots[0]
 
 
-def run(path=None, previous=False):
+def run(path=None, previous=False, copies=False):
     if path is None:
         with patch.object(emu, 'SO', str(REF_DIR / 'game/libgraphwarrust.so')):
             t = next(gd.targets(None, []))
@@ -87,8 +99,8 @@ def run(path=None, previous=False):
         validity = one('::InstanceId>::lookup_validity')
         empty = one('::GString>::is_empty')
         utf8 = one('::GString as core::convert::From<&str>>::from')
-        init = {BUTTON: one('::GraphwarButton as ', '::IButton>::init'),
-                LAN: one('::GraphwarLanVBox as ', '::IVBoxContainer>::init')}
+        init = {cls: init_entry(((p, name) for name, pcs in t.symbols.items() for p in pcs), cls, interface)
+                for cls, interface in [(BUTTON, 'IButton'), (LAN, 'IVBoxContainer')]}
         process = one('::GraphwarButton as ', '::IButton>::process')
         draw = one('::GraphwarLongPressAnimation as ', '::IControl>::draw')
         tls = player_tls(t, init[LAN])
@@ -96,7 +108,8 @@ def run(path=None, previous=False):
     rows, _ = gd.initialize(t, t.initializers())
     inactive, consume, skip = time_guard(v, process)
     tag, paint, done = time_guard(v, draw)
-    check(inactive == tag == (0x3b9aca00 if path is None else 0xffffffff))
+    expected_tag = 10**9 if path is None or rustc_196(path) else 0xffffffff
+    check(inactive == tag == expected_tag, (inactive, tag, expected_tag))
     kind = 'previous' if previous else t.system
     print(kind, hashlib.sha256(v.data).hexdigest(), 'button init', hex(init[BUTTON]),
           'UTF-8 wrapper', hex(utf8), 'inactive', hex(inactive))
@@ -146,10 +159,27 @@ def run(path=None, previous=False):
         strings, entered = [], []
         check(v.invoke(default) == 0xa1101 and strings == [DEFAULT] and entered == [default])
 
+    if copies:
+        def mark(u, pc):
+            nonlocal watch
+            check(watch is None)
+            watch = u.reg_read(DI) + 0x60
+            v.wr(watch, marker)
+
+        def access(u, kind, addr, width, value, action):
+            if watch is not None and not bound and addr < watch + 16 and addr + width > watch:
+                accesses.append((action, addr - watch, width, u.reg_read(IP)))
+
+        v.trace(init[BUTTON], mark)
+        for hook_kind, action in [(UC_HOOK_MEM_READ, 'R'), (UC_HOOK_MEM_WRITE, 'W')]:
+            v.uc.hook_add(hook_kind, access, action)
+
     channels = set()
     for cls, (size, offset) in LAYOUT.items():
         for mode in ('create', 'recreate'):
             strings, bound, states, entered = [], [], [], []
+            watch, accesses = None, []
+            marker = bytes(range(16)) if mode == 'create' else bytes(range(0xf0, 0x100))
             pc = rows[cls][mode]
             ret = v.invoke(pc, 0, 0 if mode == 'create' else obj)
             check(len(bound) == 2, (kind, cls, mode, bound))
@@ -177,6 +207,18 @@ def run(path=None, previous=False):
                 check(v.rd(st + 0x50, 12) == pack('<QI', 0, 500_000_000))
                 check(v.rd(st + 0x68, 4) == pack('<I', inactive))
                 check(v.rd(st + 0x88, 16) == pack('<QQ', 0xa1101, 0xa1102))
+                if copies:
+                    check(watch is not None and watch != st + 0x60)
+                    check(v.rd(st + 0x60, 16) == marker[:8] + pack('<I', inactive) + marker[12:])
+                    # The two unaligned vector loads each touch eight bytes of this field.
+                    check([a[:3] for a in accesses] == [('W', 8, 4), ('R', 8, 8), ('R', 0, 8)], accesses)
+                    if path is None:
+                        check([a[3] for a in accesses] == [0x4e3e8e, 0x420cef, 0x420cfb], accesses)
+                    for _, _, _, addr in accesses[1:]:
+                        ins = next(instructions(v, addr, 15))
+                        check(ins.mnemonic == 'movups' and ins.operands[1].type == X86_OP_MEM
+                              and ins.operands[1].size == 16, (hex(addr), ins.mnemonic))
+                    print(mode, 'timestamp copy PCs', [hex(a[3]) for a in accesses])
                 # Force nonempty input to test the time guard separately.
                 v.hook(empty, lambda u: 0)
                 v.invoke(process, st, xmm=[1/60])
@@ -211,9 +253,14 @@ if __name__ == '__main__':
     parser.add_argument('--check', action='store_true', required=True)
     parser.add_argument('--previous', type=Path, help='expect two default string calls')
     parser.add_argument('--player', type=Path, help='expect two empty UTF-8 string calls')
+    parser.add_argument('--copies', action='store_true', help='track inactive time through the registration copies')
     args = parser.parse_args()
-    run()
+    if not __debug__:
+        raise RuntimeError("Run without -O")
+    paths = [p for p in (args.previous, args.player) if p]
+    check(all(m == 62 for m in player_elf_machines(paths).values()), 'expected Linux x86-64')
+    run(copies=args.copies)
     if args.previous:
-        run(args.previous, previous=True)
+        run(args.previous, previous=True, copies=args.copies)
     if args.player:
-        run(args.player)
+        run(args.player, copies=args.copies)

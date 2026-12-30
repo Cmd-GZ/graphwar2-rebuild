@@ -294,8 +294,19 @@ class Renderer:
                 f"<godot_core::gen::classes::node::ExAddChild>::new::<&{gd}<{line}>>",
             }
             if not m.legacy:
-                [start] = {pc for pc, name in m.symbols if name in wrappers}
                 cast = m.one(f"<godot_core::obj::raw_gd::RawGd<{line}>>::owned_cast::<{node}>")
+                sites = {pc for pc, name in m.symbols if name in wrappers}
+                if sites:
+                    [start] = sites
+                else:
+                    # Both wrappers can be folded into the caller. Require a
+                    # single Line2D cast followed immediately by the attach call.
+                    start = m.pick("::FunctionDrawer>::update_function")
+                    targets = [dst for _, _, dst in calls(m, start)]
+                    attach = m.pick("::Node>::add_child_full")
+                    check(targets.count(cast) == targets.count(attach) == 1
+                          and targets.index(attach) == targets.index(cast) + 1,
+                          "inlined Line2D child argument")
             end = min(pc for pc, _ in m.symbols if pc > start)
             (self.cast_return,) = (
                 pc + size
@@ -400,6 +411,11 @@ class Renderer:
             hits = [k for k, op in enumerate(ops) if op == seq[0] and ops[k : k + len(seq)] == list(seq)]
             check(len(hits) == 1, ("inline drawer", seq, hits))
             return hits[0]
+
+        if "mov r14, qword ptr [rsi - 0x20]" in ops:
+            check(ops.count("mov r14, qword ptr [rsi - 0x20]") == 1
+                  and "mov rax, qword ptr [rsi - 0x20]" not in ops, "ambiguous drawer layout")
+            return self.inline_r14_drawer(code, ops, locate)
 
         def slot(offset):
             return f"[rsp + {offset:#x}]" if offset else "[rsp]"
@@ -520,6 +536,86 @@ class Renderer:
             self.record_update(sid, path, n, count, color)
 
         for index, hook in [(prefix, snapshot), (update, line), (fade, lambda u, *_: self.fade(u, BP))]:
+            pc = code[index].address
+            m.uc.hook_add(UC_HOOK_CODE, hook, begin=pc, end=pc)
+        print("inline drawer prefix, update, fade", *(hex(code[i].address) for i in (prefix, update, fade)))
+
+    def inline_r14_drawer(self, code, ops, locate):
+        """1.96 saves the path after a second lookup and reuses r13 for RGB."""
+        m = self.m
+        check(rustc_196(m.binary_file), "unverified r14 drawer compiler")
+        key_hash = f"call {m.pick('::hash_one::<&u32>'):#x}"
+        tick = locate("mov dword ptr [rsp + 0x124], ebx", "mov qword ptr [rsp + 0x18], r13")
+        owner = locate("mov dword ptr [rsp + 8], ebp", "mov dword ptr [rsp + 0x30], ebp")
+        ptr = locate(
+            "mov r14, qword ptr [rsi - 0x20]", "mov rax, qword ptr [rsi - 0x18]",
+            "mov qword ptr [rsp + 0xd0], rax", "mov eax, dword ptr [rsp + 8]",
+            "mov dword ptr [rsp + 0x30], eax", "mov rdi, r15", "lea rsi, [rsp + 0x30]", key_hash,
+        )
+        saved = locate("mov qword ptr [rsp + 0x158], r14", "add rbp, rsi", "cmp byte ptr [rbp - 8], 0")
+        prefix = locate(
+            "mov rax, qword ptr [rsp + 0xd0]", "cmp rax, r13", "cmovb r13, rax",
+            "mov ebp, dword ptr [rsp + 8]", "mov dword ptr [rsp + 0x30], ebp",
+            "mov r14, qword ptr [rsp + 0x18]", "cmp qword ptr [r14 + 0x48], 0",
+            "mov qword ptr [rsp + 0xd0], r13",
+        ) + 3
+        sentinel = "movabs r14, 0x7fffffffffffffff"
+        update = locate(
+            sentinel, "mov ebp, dword ptr [rsp + 8]", "mov dword ptr [rsp + 0x30], ebp",
+            "mov rdi, qword ptr [rsp + 0x118]", "lea rsi, [rsp + 0x30]", key_hash,
+        ) + 2
+        # Missing owner mapping keeps ebp; missing color must reload it.
+        no_owner = locate("mov r13d, 0xff", sentinel, f"jmp {code[update].address:#x}")
+        no_color = locate("mov r13d, 0xff", f"jmp {code[update - 2].address:#x}")
+        check(ops[prefix + 5 : prefix + 9] == [
+            f"je {code[no_owner].address:#x}", "mov rdi, qword ptr [rsp + 0x150]",
+            "lea rsi, [rsp + 0x30]", key_hash,
+        ], "owner lookup")
+        check(ops[no_owner + 3 : no_owner + 11] == [
+            "neg r8", "mov ebp, dword ptr [rcx + r8*8 - 4]", "mov dword ptr [rsp + 0x30], ebp",
+            "cmp qword ptr [r14 + 0x48], 0", f"je {code[no_color].address:#x}",
+            "mov rdi, qword ptr [rsp + 0x140]", "lea rsi, [rsp + 0x30]", key_hash,
+        ], "color lookup")
+        rgb = locate(
+            "neg r8", "movzx eax, word ptr [rcx + r8*8 - 4]", "movzx r13d, byte ptr [rcx + r8*8 - 2]",
+            "shl r13d, 0x10", "or r13d, eax",
+        )
+        check(no_color + 2 == rgb and rgb + 5 == update - 2, "packed RGB")
+        path = locate(
+            "shl r14, 4", "mov rax, qword ptr [rsp + 0x158]", "add r14, rax", "shl r13, 4", "add r13, rax",
+        )
+        args = locate(
+            "mov rax, qword ptr [rsp + 0xd0]", "mov qword ptr [rbp - 8], rax", sentinel,
+            "lea rdi, [rbx + 0x18]", "mov esi, dword ptr [rsp + 8]",
+            "mov edx, dword ptr [rsp + 0x124]", "mov ebp, dword ptr [rsp + 0x28]",
+        ) + 3
+        fade = locate(
+            "mov eax, dword ptr [rsp + 8]", "mov dword ptr [rsp + 0x70], eax",
+            "mov rax, qword ptr [rsp]", "cmp qword ptr [rax + 0x98], 0",
+        ) + 1
+        check(tick < owner < ptr < saved < prefix < no_owner < no_color < update < path < args,
+              "r14 draw order")
+        call = code[fade - 2]
+        check(args + 4 == fade - 2 and ops[fade - 2].startswith("call qword ptr [rip ")
+              and m.rq(call.address + call.size + call.disp)
+              == m.pick("::GraphwarFunctionData>::get_function_fade_on_tick"), "alpha source")
+
+        pending = []
+
+        def snapshot(u, *_):
+            sp = u.reg_read(SP)
+            check(not pending, "unfinished line update")
+            n = u.reg_read(AX)
+            check((u.reg_read(R14), n) == (m.rq(sp + 0x158), m.rq(sp + 0xD0)), "path and length")
+            pending.append((m.u32(sp + 8), u.reg_read(R14), n, u.reg_read(R13)))
+
+        def line(u, *_):
+            sp = u.reg_read(SP)
+            sid, ptr, n, count = pending.pop()
+            check((sid, ptr, count) == (u.reg_read(BP), m.rq(sp + 0x158), m.rq(sp + 0xD0)), "line arguments")
+            self.record_update(sid, ptr, n, count, u.reg_read(R13))
+
+        for index, hook in [(prefix, snapshot), (update, line), (fade, lambda u, *_: self.fade(u, AX))]:
             pc = code[index].address
             m.uc.hook_add(UC_HOOK_CODE, hook, begin=pc, end=pc)
         print("inline drawer prefix, update, fade", *(hex(code[i].address) for i in (prefix, update, fade)))

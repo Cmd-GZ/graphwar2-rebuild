@@ -14,15 +14,15 @@ use crate::{graphwar_long_press_animation::GraphwarLongPressAnimation, graphwar_
 #[class(base = Button)]
 pub struct GraphwarButton {
     base: Base<Button>,
-    animation_rect: Option<Gd<ColorRect>>,
-    long_press_animation: Option<Gd<GraphwarLongPressAnimation>>,
     subscribers: Vec<Box<dyn FnMut(&str)>>,
-    long_press_duration: Duration,
-    pressed_at: Option<Instant>,
     #[export]
     input_text: GString,
     #[export]
     long_press_input_text: GString,
+    pressed_at: Option<Instant>,
+    long_press_duration: Duration,
+    animation_rect: Option<Gd<ColorRect>>,
+    long_press_animation: Option<Gd<GraphwarLongPressAnimation>>,
 }
 
 /// Default hold duration initialized on button construction (`0.5` seconds).
@@ -110,13 +110,13 @@ impl IButton for GraphwarButton {
     fn init(base: Base<Button>) -> Self {
         Self {
             base,
-            animation_rect: None,
-            long_press_animation: None,
             subscribers: Vec::new(),
-            long_press_duration: Duration::new(0, LONG_PRESS_HOLD_NANOS),
-            pressed_at: None,
             input_text: GString::from(""),
             long_press_input_text: GString::from(""),
+            pressed_at: None,
+            long_press_duration: Duration::new(0, LONG_PRESS_HOLD_NANOS),
+            animation_rect: None,
+            long_press_animation: None,
         }
     }
 

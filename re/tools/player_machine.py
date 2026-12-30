@@ -439,6 +439,8 @@ class Machine(MiniEmu):
 
     def base_guard_drop(self, method):
         """Find the actual guard destructor even if several types share one body."""
+        from re import fullmatch
+
         from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 
         end = min(pc for pc, _ in self.symbols if pc > method)
@@ -446,7 +448,11 @@ class Machine(MiniEmu):
             pc
             for pc, name in self.symbols
             if "godot_cell::guards::InaccessibleGuard<gw2_rebuild::" in name
-            and (name.endswith(" as core::ops::drop::Drop>::drop") or name.startswith("core::ptr::drop_glue::<"))
+            and (
+                name.endswith(" as core::ops::drop::Drop>::drop")
+                or name.startswith("core::ptr::drop_glue::<")
+                or fullmatch(r"core::ptr::drop_in_place::<godot_cell::guards::InaccessibleGuard<gw2_rebuild::\w+::\w+>>", name)
+            )
         }
         cs = Cs(CS_ARCH_X86, CS_MODE_64)
         hits = {

@@ -1,31 +1,104 @@
 """Compare local GraphwarButton clock and dispatch lifetimes. Run from repository root."""
 
 import argparse
-from linux_oracle import REF_DIR
 from pathlib import Path
 from struct import pack, unpack
 from collections import Counter
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
+from gdext_button_initial import BUTTON, init_entry
 from graphwar_button_oracle import METHODS
+from linux_oracle import REF_DIR
 from button_subscription import q, eq, MUT
-from player_machine import Machine, DI, SI, DX, IP, XMM0
+from player_machine import Machine, DI, SI, DX, IP, XMM0, player_elf_machines, rustc_196
 
 if not __debug__:
     raise RuntimeError("Run without -O")
 
 
-def run(path=None):
+# The two 16-byte stores are split by Unicorn. These are memory events, not instruction counts.
+HEAD = (0x80, 0x70, 0x78)
+VECTOR = (0x38, 0x40, 0x48)
+TEXT = (0x88, 0x90)
+DURATION = (0x50, 0x58)
+ANIMATION = (0, 0x18)
+ORIGINAL = HEAD + VECTOR + TEXT + (0x68,) + DURATION + ANIMATION
+EARLIER = HEAD + ANIMATION + VECTOR + DURATION + (0x68,) + TEXT
+
+
+def payload(vm, pc, button, base, props, log, subs, absent, order):
+    """Observe the complete button object, independently of the simulated property and subscriber."""
+    sites = {}
+
+    def event(u, kind, addr, width, value, mode):
+        offset = addr - button
+        log.append((mode, offset, width))
+        sites.setdefault((mode, offset), set()).add(u.reg_read(IP))
+
+    hooks = [vm.uc.hook_add(kind, event, mode, begin=button, end=button + 151)
+             for kind, mode in ((UC_HOOK_MEM_READ, "R"), (UC_HOOK_MEM_WRITE, "W"))]
+    check = ("R", 0x68, 4)
+    reset = ("W", 0x68, 4)
+    scan = [("R", 0x48, 8), ("R", 0x40, 8)]
+    text = ("empty?", False)
+    fmt = [("format", 0x90), ("subscriber", 1, "hold", None),
+           ("format", 0x90), ("subscriber", 2, "hold", None)]
+    tap = [("format", 0x88), ("subscriber", 1, "tap", None),
+           ("format", 0x88), ("subscriber", 2, "tap", None)]
+
+    def visit(name, expected):
+        log.clear()
+        vm.invoke(pc[name], button)
+        eq(log, expected)
+        assert not vm.blocks
+
+    for fill in (0, 0x55, 0xAA, 0xFF):
+        before = bytes([fill]) * 152
+        vm.wr(button, before)
+        log.clear()
+        vm.invoke(pc["init"], button, base)
+        eq(log, [("W", offset, 4 if offset in (0x58, 0x68) else 8) for offset in order])
+        eq(vm.rd(button + 0x50, 12), pack("<QI", 0, 500_000_000))
+        eq(vm.u32(button + 0x68), absent)
+        vm.wr(button + 0x38, q(2, subs, 2))
+        props[0x90] = ""
+        visit("process", [("empty?", True)])
+        props[0x90] = "hold"
+        visit("process", [text, check])
+        visit("pressed", scan + tap)
+        visit("up", [reset, ("R", 0x18, 4)])
+        eq(vm.u32(button + 0x68), absent)
+        eq(vm.rd(button + 0x60, 8), before[0x60:0x68])
+        # Positive control: retain the first word and padding, change only the tag.
+        vm.wr(button + 0x68, pack("<I", 0))
+        props[0x90] = ""
+        visit("process", [("empty?", True)])
+        eq(vm.u32(button + 0x68), 0)
+        props[0x90] = "hold"
+        visit("process", [text, check, reset] + scan + fmt)
+        visit("process", [text, check])
+        eq(vm.u32(button + 0x68), absent)
+        eq(vm.rd(button + 0x60, 8), before[0x60:0x68])
+    for handle in hooks:
+        vm.uc.hook_del(handle)
+    log.clear()
+    print("4 fills, init offsets", " ".join(f"{x:02x}" for x in order))
+    print("timestamps", {mode + hex(k): sorted(map(hex, v)) for (mode, k), v in sites.items()
+                        if 0x50 <= k < 0x70})
+
+
+def run(path=None, *, order=None):
     ref = path is None
     vm = Machine(REF_DIR / "game/libgraphwarrust.so" if ref else path, reference=ref)
     defs = {
-        "init": "::IButton>::init",
         "down": "::GraphwarButton>::button_down",
         "up": "::GraphwarButton>::button_up",
         "pressed": "::GraphwarButton>::pressed",
         "process": "::IButton>::process",
     }
     pc = {k: METHODS[k] if ref else vm.pick(v) for k, v in defs.items()}
+    pc["init"] = METHODS["init"] if ref else init_entry(vm.symbols, BUTTON, "IButton")
+    old = ref or rustc_196(path)
     print("methods", {k: hex(v) for k, v in pc.items()})
     button, base = vm.alloc(152), vm.alloc(24)
     anim, guard = vm.alloc(40), vm.alloc(32)
@@ -82,7 +155,7 @@ def run(path=None):
 
     def release(u):
         eq(u.reg_read(SI), guard + 16)
-        vm.wr(u.reg_read(DI), q(3 if ref else MUT))
+        vm.wr(u.reg_read(DI), q(3 if old else MUT))
         log.append(("unbind",))
 
     def redraw(u):
@@ -116,10 +189,12 @@ def run(path=None):
     )
     hook(0x8CA920, "::BorrowState>::decrement_mut", release)
 
+    absent = 1_000_000_000 if old else 0xFFFFFFFF
+    if order:
+        payload(vm, pc, button, base, props, log, subs, absent, order)
     vm.invoke(pc["init"], button, base)
     eq(vm.rd(button + 0x50, 12), pack("<QI", 0, 500_000_000))
-    absent = vm.u32(button + 0x68)
-    eq(absent, 1_000_000_000 if ref else 0xFFFFFFFF)
+    eq(vm.u32(button + 0x68), absent)
     print("None", hex(absent), "duration", unpack("<QI", vm.rd(button + 0x50, 12)))
 
     def memory(u, kind, addr, n, value, mode):
@@ -203,12 +278,21 @@ def run(path=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
-    parser.add_argument("--player", type=Path, action="append", default=[])
+    parser.add_argument("--player", type=Path, action="append", default=[],
+                        help="compare clock and dispatch only, without checking the store sequence")
+    parser.add_argument("--earlier-init", type=Path, action="append", default=[],
+                        help="also check the button with the earlier store sequence")
+    parser.add_argument("--same-init", type=Path, action="append", default=[],
+                        help="also check the button with the original store sequence")
     args = parser.parse_args()
-    original = run()
+    assert all(m == 62 for m in player_elf_machines(args.player, args.earlier_init, args.same_init).values())
+    original = run(order=ORIGINAL)
     eq(len(original), 88)
-    for path in args.player:
-        actual = run(path)
+    cases = [(p, None) for p in args.player]
+    cases += [(p, EARLIER) for p in args.earlier_init]
+    cases += [(p, ORIGINAL) for p in args.same_init]
+    for path, order in cases:
+        actual = run(path, order=order)
         for a, b in zip(original, actual, strict=True):
             eq(a, b)
         print("Matched button clocks and callbacks after normalizing the inactive timestamp.")

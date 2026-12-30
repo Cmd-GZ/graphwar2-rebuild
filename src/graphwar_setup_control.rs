@@ -17,7 +17,7 @@ use std::{
 use crate::{
     graphwar_button::GraphwarButton,
     graphwar_client_connection_handler::GraphwarClientConnectionHandler,
-    graphwar_color_manager::GraphwarColorManager,
+    graphwar_color_manager::{GraphwarColor, GraphwarColorManager},
     graphwar_event::{self as ge, GraphwarEvent},
     graphwar_game_state_manager::GraphwarGameStateManager,
     graphwar_graphics_manager::GraphwarGraphicsManager,
@@ -354,13 +354,14 @@ impl GraphwarSetupControl {
             GraphwarTeam::Team2 => Team::Two,
         });
         let owned = soldiers.get_soldiers_from_owner(player_id);
+        let count = owned.len();
         let container = GraphwarNodes::get_node_by_name_rec::<HBoxContainer>(
             row.clone().upcast(),
             "SoldierIconContainer",
         )
         .unwrap();
         let slots = container.get_children();
-        for (slot, visible) in slots.iter_shared().zip(soldier_slots(team, owned.len())) {
+        for (slot, visible) in slots.iter_shared().zip(soldier_slots(team, count)) {
             let mut skin =
                 GraphwarNodes::get_node_by_name_rec::<Control>(slot.clone().upcast(), "SkinIcon").unwrap();
             skin.set_visible(visible);
@@ -985,8 +986,6 @@ impl IControl for GraphwarSetupControl {
                     let players_mod = client.get_module::<GraphwarPlayerManager>();
                     let names_mod = client.get_module::<GraphwarNameManager>();
                     let colors_mod = client.get_module::<GraphwarColorManager>();
-                    let players = players_mod.borrow();
-                    let names = names_mod.borrow();
                     let colors = colors_mod.borrow();
                     let outline_color = Color::from_rgba(
                         CHAT_OUTLINE_COLOR[0],
@@ -1000,31 +999,31 @@ impl IControl for GraphwarSetupControl {
                         CHAT_BODY_COLOR[2],
                         CHAT_BODY_COLOR[3],
                     );
+                    const FALLBACK: GraphwarColor = {
+                        let [r, g, b] = CHAT_FALLBACK_SENDER_RGB;
+                        GraphwarColor::new(r, g, b)
+                    };
                     for (sender, (cached_name, text)) in self.chat_messages.iter_mut().rev() {
-                        let min_pid = players
-                            .get_players_from_connection(*sender)
-                            .into_iter()
-                            .min();
-                        let sender_rgb = match min_pid {
-                            None => Some(CHAT_FALLBACK_SENDER_RGB),
-                            Some(pid) => {
+                        let player_ids = players_mod.borrow().get_players_from_connection(*sender);
+                        let sender_rgb = match player_ids.iter().min() {
+                            None => Some(&FALLBACK),
+                            Some(&pid) => {
                                 if cached_name.is_none() {
-                                    *cached_name = names.get_name(pid);
+                                    *cached_name = names_mod.borrow().get_name(pid);
                                 }
-                                colors.get_color(pid).map(|c| [c.r, c.g, c.b])
+                                colors.get_color(pid)
                             }
                         };
                         if let (Some(rgb), Some(name)) = (sender_rgb, cached_name.as_deref()) {
-                            let sender_color = Color::from_rgba(
-                                rgb[0] as f32 / 255.0,
-                                rgb[1] as f32 / 255.0,
-                                rgb[2] as f32 / 255.0,
-                                1.0,
-                            );
                             chat_box.push_font_size(font_size);
                             chat_box.push_outline_size(CHAT_OUTLINE_SIZE);
                             chat_box.push_outline_color(outline_color);
-                            chat_box.push_color(sender_color);
+                            chat_box.push_color(Color::from_rgba(
+                                rgb.r as f32 / 255.0,
+                                rgb.g as f32 / 255.0,
+                                rgb.b as f32 / 255.0,
+                                1.0,
+                            ));
                             chat_box.append_text(&format!("{name}: "));
                             chat_box.pop();
                             chat_box.push_color(body_color);
@@ -1041,17 +1040,18 @@ impl IControl for GraphwarSetupControl {
 
             // An external popup close resets both icons.
             let loader = texture_loader.borrow();
-            if self.chat_pop_up.as_ref().is_some_and(|p| !p.is_visible())
-                && self.chat_icon_state == ChatIconState::Open
-            {
-                let closed = ChatIconState::ClosedNoUnread;
-                if let Some(btn) = self.chat_button_setup.as_mut() {
-                    btn.set_button_icon(&loader.get_chat_texture(closed));
+            if let Some(popup) = self.chat_pop_up.as_ref() {
+                let visible = popup.is_visible();
+                if self.chat_icon_state == ChatIconState::Open && !visible {
+                    let closed = ChatIconState::ClosedNoUnread;
+                    if let Some(btn) = self.chat_button_setup.as_mut() {
+                        btn.set_button_icon(&loader.get_chat_texture(closed));
+                    }
+                    if let Some(btn) = self.chat_button_play.as_mut() {
+                        btn.set_button_icon(&loader.get_chat_texture(closed));
+                    }
+                    self.chat_icon_state = closed;
                 }
-                if let Some(btn) = self.chat_button_play.as_mut() {
-                    btn.set_button_icon(&loader.get_chat_texture(closed));
-                }
-                self.chat_icon_state = closed;
             }
         }
 

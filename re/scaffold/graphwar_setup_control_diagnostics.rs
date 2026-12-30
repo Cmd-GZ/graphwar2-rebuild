@@ -8,7 +8,6 @@ use godot::builtin::{VarArray, VarDictionary};
 
 use crate::graphwar_backend::GraphwarBackend;
 use crate::graphwar_campaign_control::GraphwarCampaignControl;
-use crate::graphwar_color_manager::GraphwarColor;
 use crate::graphwar_computer_player_manager::GraphwarComputerPlayerManager;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::_scaffold::re_meta::graphwar_remote_event_handler::INITIAL_PLAYER_SOLDIERS;
