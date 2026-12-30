@@ -208,6 +208,17 @@ def elf(path, tag, previous=False, token_probe=None):
     (token_probe or execute)(tag, u, pcs, a64=a64, previous=previous)
 
 
+def pe_machine(dll):
+    base = dll.image_base
+    sections = [s for s in dll.sections if s["rawsize"]]
+    end = max(s["vaddr"] + s["rawsize"] for s in sections)
+    u = machine(False)
+    u.mem_map(base, (end + 4095) & -4096)
+    for s in sections:
+        u.mem_write(base + s["vaddr"], dll.data[s["rawptr"] : s["rawptr"] + s["rawsize"]])
+    return u
+
+
 def windows(path, version, previous=False, token_probe=None, *, xy_only=False):
     dll = PE(path)
     if version in WIN:
@@ -220,12 +231,7 @@ def windows(path, version, previous=False, token_probe=None, *, xy_only=False):
     pcs = methods(names, "12graphwarrust" if version in WIN else "11gw2_rebuild", token_probe is not None)
     if version in WIN:
         windows_calls(dll, version, pcs, dict(found))
-    sections = [s for s in dll.sections if s["rawsize"]]
-    end = max(s["vaddr"] + s["rawsize"] for s in sections)
-    u = machine(False)
-    u.mem_map(base, (end + 4095) & -4096)
-    for s in sections:
-        u.mem_write(base + s["vaddr"], dll.data[s["rawptr"] : s["rawptr"] + s["rawsize"]])
+    u = pe_machine(dll)
     if xy_only:
         check(token_probe is None and not previous and version not in WIN, version)
         execute(version, u, pcs, win=True, xy_only=True)
@@ -256,7 +262,7 @@ def q(*words):
     return struct.pack(f"<{len(words)}Q", *words)
 
 
-def execute(tag, u, pcs, *, win=False, a64=False, previous=False, xy_only=False):
+def execute(tag, u, pcs, *, win=False, a64=False, previous=False, xy_only=False, historical_full=False):
     # Give the slice, Vec and index separate locations. Track reads instead of
     # relying on a faulty address to cause an emulation failure.
     vec, data, cur, end = (0x10000000 + n for n in (0, 64, 32, 0x2000))
@@ -292,16 +298,23 @@ def execute(tag, u, pcs, *, win=False, a64=False, previous=False, xy_only=False)
 
     def old_call(uc, *_):
         t = uc.reg_read(args[0])
-        current = uc.reg_read(x86.UC_X86_REG_RSP)
-        check(uc.mem_read(current, 8) == q(0x1800944C1), "early caller")
         check(bytes(uc.mem_read(t, 8)) == q(tags[(t - data) // 16]))
-        check(tuple(uc.reg_read(fp + n) & size for n in (1, 2, 3)) == xyz, "early x/y/dy")
-        calls.append((tags[(t - data) // 16], *struct.unpack("<QQ", uc.mem_read(current + 40, 16))))
+        values = tuple(uc.reg_read(fp + int(win) + n) & size for n in range(5))
+        check(values[:3] == xyz, "early x/y/dy")
+        if win:
+            current = uc.reg_read(x86.UC_X86_REG_RSP)
+            site = 0x1800944C1 if tag == "early2026" else pcs[EVAL] + 0xE1
+            check(uc.mem_read(current, 8) == q(site), "early caller")
+            operands = struct.unpack("<QQ", uc.mem_read(current + 40, 16))
+        else:
+            operands = values[3:]
+        calls.append((tags[(t - data) // 16], *operands))
 
     start = pcs[EVAL]
     u.hook_add(UC_HOOK_CODE, entry, begin=start, end=start)
     u.hook_add(UC_HOOK_MEM_READ, access, begin=vec, end=vec + 23)
-    old = tag == "early2026"
+    check(not historical_full or not (previous or xy_only), tag)
+    old = tag == "early2026" or historical_full
     if TOKEN in pcs and not old:
 
         def unexpected(*args):
@@ -309,7 +322,8 @@ def execute(tag, u, pcs, *, win=False, a64=False, previous=False, xy_only=False)
 
         handle = u.hook_add(UC_HOOK_CODE, unexpected, begin=pcs[TOKEN], end=pcs[TOKEN])
     if old:
-        check(pcs[TOKEN] == 0x1800944E0)
+        if tag == "early2026":
+            check(pcs[TOKEN] == 0x1800944E0)
         handle = u.hook_add(UC_HOOK_CODE, old_call, begin=pcs[TOKEN], end=pcs[TOKEN])
     if TOKEN in pcs:
         print(tag, "symbols" if tag != "linux" else "entries", *(f"{name}={pc:#x}" for name, pc in pcs.items()))
@@ -392,9 +406,12 @@ def execute(tag, u, pcs, *, win=False, a64=False, previous=False, xy_only=False)
             else:
                 u.reg_write(x86.UC_X86_REG_RSP, sp)
                 u.mem_write(sp, q(end))
+            doubles = raw(9), raw(3), raw(8)
             if old:
-                u.mem_write(sp + 40, q(raw(9), raw(3)))
-            for j, v in enumerate(xyz if old else (raw(9), raw(3), raw(8)), int(win)):
+                if win:
+                    u.mem_write(sp + 40, q(*doubles[:2]))
+                doubles = xyz if win else (*xyz, *doubles[:2])
+            for j, v in enumerate(doubles, int(win)):
                 u.reg_write(fp + j, v)
             u.emu_start(pcs[TOKEN], end, count=300)
             check(u.reg_read(arm.UC_ARM64_REG_PC if a64 else x86.UC_X86_REG_RIP) == end)

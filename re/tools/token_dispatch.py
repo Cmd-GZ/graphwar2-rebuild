@@ -9,6 +9,9 @@ import parser_boundaries as pb
 from parser_boundaries import REF, raw, q, check
 
 
+END = 0x10002000
+
+
 def qw(data):
     return struct.unpack("<Q", data)[0]
 
@@ -44,10 +47,12 @@ def windows_token_drops(path):
 
 
 def execute(
-    tag, u, pcs, *, win=False, a64=False, previous=False, control=False, x0_out=False, fold_full=False
+    tag, u, pcs, *, win=False, a64=False, previous=False, control=False, x0_out=False, fold_full=False,
+    historical_full=False,
 ):
     tok, ev, fold = pcs["evaluate_token"], pcs["evaluate_recursive"], pcs["simplify_recursive"]
-    vec, data, cur, out, end = (0x10000000 + n for n in (0, 128, 32, 48, 0x2000))
+    vec, data, cur, out = (0x10000000 + n for n in (0, 128, 32, 48))
+    end = END
     u.mem_map(vec, 0x20000)
     sp = vec + 0x1F000 - (0 if a64 else 8)
     mask = (1 << 64) - 1
@@ -93,8 +98,9 @@ def execute(
         wd(cur, q(0))
         wd(out, q(0, 0, 0))
 
-    old = tag == "early2026"
+    old = tag == "early2026" or historical_full
     player = str(tag).endswith((".so", ".dll"))
+    check(not historical_full or not (player or previous or control or x0_out or fold_full), tag)
     check(not fold_full or (player and win and not (control or previous or a64 or x0_out)), tag)
     check(not control or (player and not previous), tag)
     check(not x0_out or (player and a64 and not previous and not control), tag)
@@ -203,7 +209,7 @@ def execute(
     check([n for n, _, _ in bi] == [3, 4, 6, 7], (tag, bi))
     check(all(ds == ((0, 0, 0, 9, 3) if direct == full else (9, 3)) for _, ds, _ in bi), (tag, bi))
     check(len({where for _, _, where in bi}) == 1, (tag, bi))
-    if old:
+    if tag == "early2026":
         check(
             {where for _, _, where in rec} == {"0x1800944c1"}
             and {where for _, _, where in bi} == {"0x180094899"},
@@ -234,6 +240,8 @@ def execute(
     else:
         check(not rec, (tag, rec))
     print(tag, hex(tok), mode, len(rec), len(un), len(bi), "binary return", sorted({ret for _, _, ret in bi}))
+
+    return tuple(direct), tuple(rec), tuple(un), tuple(bi)
 
 
 def main():

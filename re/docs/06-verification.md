@@ -12893,6 +12893,8 @@ unshare --user --map-root-user --net --mount --fork bash -ec '
 
 ## 514. 递归求值器和单词元调用
 
+本节沿用当时的 12 个原件。`early2026` 是旧文件名，摘要对应 Steam Windows 2.0.50。31 份桌面包的复核见[§906](#906-桌面各版何时进入独立求值器)。
+
 〔观测〕[入口与游标](../tools/parser_boundaries.py)复核 §512 的共享位置。Linux `0x4eb9d0` 读 `RDI+16` 的长度及 `RDI+8` 的数据指针，`RSI` 指向游标。Windows 2.0.60 `0x18002cbd0` 读 `RCX` 指向的三字向量，坐标在 `XMM1..3`，游标地址在入口 `RSP+40`。每次递归都复用游标。〔逐位〕每库九例含越界、负零、只消费一棵树和右操作数不足，12 原件与六新库的结果位型、最终游标均同。旧库传切片和单独长度，结果仍同。〔推断〕改成 `&self` 和末尾 `&mut usize`。单凭三字布局不能区分接收者和 `&Vec<FunctionToken>`。
 
 〔逐位〕[算子独立对照](../tools/token_dispatch.py)依次调用 `X Y DY ADD SUBTRACT`。给五个数 `9, 3, 4, 1, 2`，早期 Windows `0x1800944e0` 返回 `9, 3, 4, 3, -1`。其余 11 份原件只用头两个操作数，返回 `0, 0, 0, 12, 6`。〔观测〕下表数的是**进入独立算子**的次数。递归样本为 `(x-y)+dy`，折叠样本为负号、平方根、绝对值各一式和加减乘除各一式。
@@ -22788,4 +22790,31 @@ for t in long_press_oracle long_press_callbacks function_button_oracle keypad_di
     "$P" -B "re/tools/$t.py" --check || exit 1
 done
 "$P" -B re/tools/test_windows_controls.py
+```
+
+## 906. 桌面各版何时进入独立求值器
+
+〔观测〕[逐切片台账](../fixtures/desktop_token_history.tsv)覆盖[已取得的 31 份桌面包](../fixtures/desktop_history.tsv)。Linux 11 份、Windows 10 份、Mac 10 份。Mac 2.0.45 的 Rust 库只有 Intel，另外九版另有 ARM64。两份 2.0.53 分开。每个入口取映像虚拟地址，Windows 含首选基址 `0x180000000`。仅在 Unicorn 中执行数学方法，折叠时替代向量扩容与释放。
+
+按[§514](#514-递归求值器和单词元调用)的顺序，T 是单词元求值，R 是递归求值，S 是常量折叠。给 T 依次送 `X Y DY ADD SUBTRACT`，五个数值槽为 `9,3,4,1,2`。次数三列只统计进入独立 T 的次数，分别对应 R 求 `(x-y)+dy`、S 折叠三个一元式、S 折叠四个二元式。
+
+| 版本范围 | 切片 | T 的五个结果 | R | S 一元 | S 二元 | R 到 T 的路径 |
+|---|---:|---|---:|---:|---:|---|
+| 45 至 50 | 16 | `9,3,4,3,-1` | 5 | 0 | 4 | Windows 4 个 `call`、Linux 5 个和 Intel Mac 4 个 `jmp`、ARM Mac 3 个 `b` |
+| 两份 53 及其后 | 24 | `0,0,0,12,6` | 0 | 0 | 4 | 受测递归未进入 T |
+
+〔逐位〕各组独立 T 的结果位型符合上表。完整 R 均得 `10`，消耗五个词元。七个 S 输出的标签、常量值和游标逐项吻合，另九例含负零、游标越界和缺右操作数。给每片强套另一组参数布局，40 次都在独立 T 的返回值检查处被拒绝。
+
+〔观测〕四份早期 Windows 从 R 的同一调用点进入 T。另十二个早期切片由尾跳进入，T 的返回地址依次是 R 处理左、右、左、右子式的返回点和外层调用者。每片二元折叠四次都返回该片 S 的同一处。一元折叠即使在早期也不进入独立 T。Linux 57 的 S 返回位置为 `S+0x1fc`，另五份后期 Linux 为 `S+0x208`。
+
+〔观测〕Windows 和前五份 Linux 按符号及展开范围定位，Mac 核对符号和函数起点表，Intel 另剥离同一范围内的跳表并检查每个表项。后六份 Linux 从 `src/math_function.rs:184:24` 的重定位和指令边界找到三个入口。T 无自调用，R、S 各有三个自调用，只有 S 另直调 T。再以实参、结果及返回点核对归属。
+
+〔推断〕两组可由[同一份六参源码](../../src/math_function.rs)经不同内联和实参消除形成。〔未知〕无法由此决定原作者确切声明、编译参数或首次变化版本。未执行平台三角函数、幂和对数，不改变 C-12 的历史数值结论，C-36 仍须分构建检查。
+
+```bash
+P=.reference/venv/bin/python
+for t in parser_boundaries token_dispatch desktop_token_history; do
+    "$P" -B "re/tools/$t.py" --check || exit 1
+done
+"$P" -B re/tools/test_desktop_token_history.py
 ```
