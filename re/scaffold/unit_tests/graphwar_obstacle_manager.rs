@@ -83,7 +83,7 @@
         let weak = Rc::downgrade(&m);
         assert!(m.borrow().self_weak.ptr_eq(&weak));
         assert_eq!(handler.subscriber_count("tick_event"), 1);
-        assert_eq!(GraphwarObstacleManager::SIZE, 80);
+        assert_eq!(std::mem::size_of_val(&*m.borrow()), 80);
         m.borrow_mut().queue_destroy_obstacle([0.0, 0.0], 0.85, 12);
         drop(m);
         assert!(weak.upgrade().is_none());

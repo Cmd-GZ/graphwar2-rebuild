@@ -1,8 +1,64 @@
 use crate::graphwar_plane::{CANVAS_H, CANVAS_W};
 use crate::obstacle_drawer::{
-    BYTES_PER_PIXEL, IMAGE_FORMAT_LA8, ObstacleUpdateData, fill_pixels, sprite_transform,
-    update_alpha,
+    OBSTACLE_LUMA, ObstacleUpdateData, alpha_of, sprite_transform, update_alpha,
 };
+use std::ops::{Index, IndexMut};
+
+impl ObstacleUpdateData {
+    /// Horizontal endpoint distance. A nonempty inclusive span covers one more pixel.
+    pub const fn width(self) -> i32 {
+        self.max_x.wrapping_sub(self.min_x)
+    }
+    /// Vertical endpoint distance, before clipping.
+    pub const fn height(self) -> i32 {
+        self.max_y.wrapping_sub(self.min_y)
+    }
+}
+
+pub const IMAGE_FORMAT_LA8: i64 = 1;
+
+/// Number of bytes per `LA8` pixel (luminance + alpha).
+pub const BYTES_PER_PIXEL: usize = 2;
+
+/// Total byte count of a full `1000 x 600` `LA8` obstacle image (`1,200,000` bytes).
+pub const IMAGE_BYTES: usize = CANVAS_W as usize * CANVAS_H as usize * BYTES_PER_PIXEL;
+
+/// Encodes an entire obstacle mask into an `LA8` byte buffer where every pixel is `(0, !m)`.
+pub fn fill_pixels(mask: &[u8], out: &mut Vec<u8>) {
+    out.clear();
+    out.reserve(mask.len() * BYTES_PER_PIXEL);
+    for &m in mask {
+        out.push(OBSTACLE_LUMA);
+        out.push(alpha_of(m));
+    }
+}
+
+/// Count actual mutable pixel lookups without instrumenting the player's inner loop.
+struct Writes<'a> {
+    bytes: &'a mut [u8],
+    count: usize,
+}
+
+impl Index<usize> for Writes<'_> {
+    type Output = u8;
+
+    fn index(&self, index: usize) -> &u8 {
+        &self.bytes[index]
+    }
+}
+
+impl IndexMut<usize> for Writes<'_> {
+    fn index_mut(&mut self, index: usize) -> &mut u8 {
+        self.count += 1;
+        &mut self.bytes[index]
+    }
+}
+
+fn count_updates(mask: &[u8], bytes: &mut [u8], rect: &ObstacleUpdateData) -> usize {
+    let mut pixels = Writes { bytes, count: 0 };
+    update_alpha(mask, &mut pixels, rect);
+    pixels.count
+}
 
 /// Host abstraction bridging [`ObstacleDrawerCore`] to Godot texture/sprite APIs or test recorders.
 pub trait ObstacleDrawerHost {
@@ -89,13 +145,13 @@ impl ObstacleDrawerCore {
             );
             return mask.len();
         }
-        let updated = update_alpha(mask, &mut self.pixels, &rect);
+        let updated = count_updates(mask, &mut self.pixels, &rect);
         self.upload(size, flip_x, host);
         updated
     }
 
     fn upload(&mut self, size: (f32, f32), flip_x: bool, host: &mut dyn ObstacleDrawerHost) {
-        let (position, scale) = sprite_transform(size, flip_x);
+        let (position, scale) = sprite_transform(size, size.0, flip_x);
         self.last_position = position;
         self.last_scale = scale;
         host.update_texture_and_sprite(
@@ -122,7 +178,7 @@ impl ObstacleDrawerCore {
         }
         let data = table.get_data();
         let mask = data.lock().unwrap();
-        let updated = update_alpha(&mask.cells, &mut self.pixels, &rect);
+        let updated = count_updates(&mask.cells, &mut self.pixels, &rect);
         self.upload(size, flip_x, host);
         updated
     }

@@ -12,6 +12,7 @@ use gw2_rebuild::_scaffold::graphwar_plane_model::{self as model, PixelRect, Pla
 use gw2_rebuild::graphwar_plane::self as gp;
 use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
+use gw2_rebuild::_scaffold::obstacle_drawer_model::fill_pixels;
 use gw2_rebuild::obstacle_drawer as od;
 use serde::Deserialize;
 use std::rc::Rc;
@@ -274,7 +275,7 @@ fn obstacle_la8_builder_and_clipped_alpha_writes_match_native() {
         let row: Row = serde_json::from_str(line).unwrap();
         if let Some(initial) = row.initial {
             let mut pixels = Vec::new();
-            od::fill_pixels(&mask[..256], &mut pixels);
+            fill_pixels(&mask[..256], &mut pixels);
             let hex: String = pixels.iter().map(|b| format!("{b:02x}")).collect();
             assert_eq!(hex, initial);
             continue;
@@ -295,16 +296,12 @@ fn obstacle_la8_builder_and_clipped_alpha_writes_match_native() {
         for &(index, byte) in &writes {
             expected[index] = byte;
         }
-        assert_eq!(
-            od::update_alpha(&mask, &mut pixels, &rect),
-            writes.len(),
-            "{}",
-            row.case
-        );
+        od::update_alpha(&mask, &mut pixels, &rect);
+        assert_eq!(pixels.indices.len(), writes.len(), "{}", row.case);
         assert!(pixels.indices.iter().copied().eq(writes.iter().map(|w| w.0)), "{}", row.case);
         assert!(pixels.bytes == expected, "{} changed unexpected pixels", row.case);
         if row.sprite {
-            let ((x, y), (sx, sy)) = od::sprite_transform(row.dims.into(), row.flip);
+            let ((x, y), (sx, sy)) = od::sprite_transform(row.dims.into(), row.dims[0], row.flip);
             assert_eq!(
                 row.transform,
                 [[x.to_bits(), y.to_bits()], [sx.to_bits(), sy.to_bits()]],

@@ -12,25 +12,8 @@ pub struct ObstacleUpdateData {
     pub max_y: i32,
 }
 
-impl ObstacleUpdateData {
-    /// Width in pixels.
-    pub const fn width(self) -> i32 {
-        self.max_x.wrapping_sub(self.min_x)
-    }
-    /// Height in pixels.
-    pub const fn height(self) -> i32 {
-        self.max_y.wrapping_sub(self.min_y)
-    }
-}
-
-/// Godot 4 `Image::Format::LA8` discriminant (`L8 = 0`, `LA8 = 1`).
-pub const IMAGE_FORMAT_LA8: i64 = 1;
-
 /// Luminance byte for solid obstacle pixels (black).
 pub const OBSTACLE_LUMA: u8 = 0;
-
-/// Luminance byte for empty pixels.
-pub const EMPTY_LUMA: u8 = 0;
 
 /// Maps an obstacle mask byte to its `LA8` alpha channel via bitwise inversion (`!mask_byte`),
 /// turning solid mask byte `0` into opaque `255` and empty mask byte `255` into transparent `0`.
@@ -45,48 +28,32 @@ pub const SPRITE_POSITION_FACTOR: f32 = 0.5;
 /// Horizontal canvas pixel divisor used to compute `Sprite2D` scale (`size.x / 1000.0`).
 pub const SCALE_DIVISOR: f32 = 1000.0;
 
-/// Number of bytes per `LA8` pixel (luminance + alpha).
-pub const BYTES_PER_PIXEL: usize = 2;
-
-/// Total byte count of a full `1000 x 600` `LA8` obstacle image (`1,200,000` bytes).
-pub const IMAGE_BYTES: usize = CANVAS_W as usize * CANVAS_H as usize * BYTES_PER_PIXEL;
-
-/// Encodes an entire obstacle mask into an `LA8` byte buffer where every pixel is `(0, !m)`.
-pub fn fill_pixels(mask: &[u8], out: &mut Vec<u8>) {
-    out.clear();
-    out.reserve(mask.len() * BYTES_PER_PIXEL);
-    for &m in mask {
-        out.push(OBSTACLE_LUMA);
-        out.push(alpha_of(m));
-    }
-}
-
 /// Updates only the alpha channel bytes within the inclusive intersection of `rect` and the
 /// `1000 x 600` canvas, leaving luminance and out-of-rect bytes untouched.
 pub fn update_alpha<P: std::ops::IndexMut<usize, Output = u8> + ?Sized>(
     mask: &[u8],
     pixels: &mut P,
     rect: &ObstacleUpdateData,
-) -> usize {
+) {
     let w = CANVAS_W as i32;
     let h = CANVAS_H as i32;
     let x0 = rect.min_x.max(0);
     let x1 = rect.max_x.min(w - 1);
-    let mut count = 0;
     for y in rect.min_y.max(0)..=rect.max_y.min(h - 1) {
         for x in x0..=x1 {
             let i = (y * w + x) as usize;
             pixels[2 * i + 1] = alpha_of(mask[i]);
-            count += 1;
         }
     }
-    count
 }
 
-/// Computes the `(position, scale)` transform for the obstacle `Sprite2D` given the board
-/// control `size` and horizontal mirror flag `flip_x`.
-pub fn sprite_transform(size: (f32, f32), flip_x: bool) -> ((f32, f32), (f32, f32)) {
-    let k = size.0 / SCALE_DIVISOR;
+/// Position uses the first size read. Scale uses the width of the second.
+pub fn sprite_transform(
+    size: (f32, f32),
+    width: f32,
+    flip_x: bool,
+) -> ((f32, f32), (f32, f32)) {
+    let k = width / SCALE_DIVISOR;
     let position = (
         size.0 * SPRITE_POSITION_FACTOR,
         size.1 * SPRITE_POSITION_FACTOR,
@@ -143,9 +110,8 @@ impl ObstacleDrawer {
         if self.texture.is_some() {
             if let Some(sprite) = self.sprite.as_mut() {
                 let size = plane.get_size();
-                let (position, _) = sprite_transform((size.x, size.y), flip_x);
-                let size = plane.get_size();
-                let (_, scale) = sprite_transform((size.x, size.y), flip_x);
+                let width = plane.get_size().x;
+                let (position, scale) = sprite_transform((size.x, size.y), width, flip_x);
                 sprite.set_position(Vector2::new(position.0, position.1));
                 sprite.set_scale(Vector2::new(scale.0, scale.1));
             }

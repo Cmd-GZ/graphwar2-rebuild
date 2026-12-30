@@ -52,6 +52,8 @@ def originals():
 
 
 class Raster:
+    source = b"src/graphwar_obstacle_manager.rs"
+
     def __init__(self, m, draw, index, span=None):
         self.m = m
         self.draw = draw
@@ -72,7 +74,8 @@ class Raster:
         *pos, p = (uc.reg_read(reg) for reg in self.args[:count])
         ptr, n, line, column = unpack("<QQII", self.m.rd(p, 24))
         assert 0 < n < 256 and line and column
-        assert self.m.rd(ptr, n) == b"src/graphwar_obstacle_manager.rs"
+        path = bytes(self.m.rd(ptr, n))
+        assert path == self.source, (path, self.source, line, column)
         raise End(kind, tuple(pos), (line, column))
 
     def paint(self, before, x, y, r, fill):
@@ -129,7 +132,7 @@ def windows_player(path):
     return m, m.pe.data
 
 
-def player(path, seen):
+def player(path, seen, *, with_query=False):
     with path.open("rb") as src:
         win = src.read(2) == b"MZ"
     if win:
@@ -156,7 +159,7 @@ def player(path, seen):
         return addr
 
     print("Windows" if win else "Android", digest)
-    return Raster(
+    raster = Raster(
         m,
         one(
             (
@@ -167,6 +170,21 @@ def player(path, seen):
         one("core::panicking::panic_bounds_check"),
         one("core::slice::index::slice_index_fail"),
     )
+    if win:
+        # rustc uses the build host's separator, even for the same target.
+        # Determine it from independent modules, never from the failing location.
+        sep, = (
+            s for s in (b"/", b"\\")
+            if all(b"src" + s + module in data
+                   for module in (b"graphwar_plane.rs", b"graphwar_shot_calculator.rs"))
+        )
+        raster.source = b"src" + sep + b"graphwar_obstacle_manager.rs"
+        print("expected player source", raster.source)
+    if with_query:
+        return raster, one(
+            ("::GraphwarObstacleManager>::is_obstacle", "::GraphwarObstacleManager::is_obstacle")
+        )
+    return raster
 
 
 def main():

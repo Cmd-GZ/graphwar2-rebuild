@@ -63,8 +63,9 @@ use gw2_rebuild::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use gw2_rebuild::graphwar_texture_loader::TextureCatalog;
 use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
 use gw2_rebuild::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
-use gw2_rebuild::_scaffold::obstacle_drawer_model::{ObstacleDrawerCore, ObstacleDrawerHost};
-use gw2_rebuild::obstacle_drawer::{IMAGE_BYTES, IMAGE_FORMAT_LA8};
+use gw2_rebuild::_scaffold::obstacle_drawer_model::{
+    IMAGE_BYTES, IMAGE_FORMAT_LA8, ObstacleDrawerCore, ObstacleDrawerHost,
+};
 
 // ===========================================================================
 // 测试宿主记录器
@@ -1131,6 +1132,74 @@ fn obstacle_first_upload_and_reuse_match_linux_call_arguments() {
             assert_eq!(row["texture"], group[0]["texture"]);
         }
     }
+}
+
+#[test]
+fn obstacle_craters_blend_in_order_and_a_faint_rim_still_blocks() {
+    let probe = ObstacleTable::new();
+    let manager = probe.manager.borrow();
+    let carve = |first, second, radius, index: usize| {
+        manager.data.lock().unwrap().cells.fill(0);
+        manager.destroy_obstacle(first, radius);
+        let before = manager.data.lock().unwrap().cells[index];
+        manager.destroy_obstacle(second, radius);
+        let image = manager.get_image();
+        ((before, image[index]), image)
+    };
+    let a = [0.0, 0.0];
+    let b = [0.0, 0.05];
+    let (ab, mask_ab) = carve(a, b, 0.25, 302_505);
+    let (ba, mask_ba) = carve(b, a, 0.25, 302_505);
+    assert_eq!(ab, (156, 245));
+    assert_eq!(ba, (229, 244));
+    assert_eq!(mask_ab.iter().zip(&mask_ba).filter(|(x, y)| x != y).count(), 8);
+
+    let (rim, _) = carve(a, [1.5, 0.0], 0.75, 301_515);
+    assert_eq!(rim, (246, 254));
+    assert!(probe.is_obstacle(0.765625, 0.0625));
+    assert!(!probe.is_obstacle(0.765625, 0.0));
+    for byte in 0..=255 {
+        manager.data.lock().unwrap().cells[301_515] = byte;
+        assert_eq!(probe.is_obstacle(0.765625, 0.0625), byte != 255);
+    }
+
+    let (normal, cells) = carve(a, [1.0, 0.0], 0.5, 301_510);
+    assert_eq!(normal, (242, 254));
+    assert_eq!(cells[300_510], 255);
+    for (x, y, open) in [(0.5, 0.0, true), (0.515625, 0.0625, false)] {
+        assert_eq!(probe.is_obstacle(x, y), !open);
+        assert_eq!(gw2_rebuild::graphwar_shot_calculator::mask_allows(&cells, x, y), open);
+    }
+}
+
+#[test]
+fn obstacle_outside_left_edge_only_appears_on_the_next_full_refresh() {
+    use gw2_rebuild::graphwar_plane::obstacle_partial_update_rect;
+
+    let probe = ObstacleTable::new();
+    let manager = probe.manager.borrow();
+    let mut drawer = ObstacleDrawerCore::new();
+    let mut host = RecordingObstacleHost::default();
+    let size = (1000.0, 600.0);
+    let mut refresh = |drawer: &mut ObstacleDrawerCore, rect| {
+        drawer.update_from_table(size, &manager, rect, false, &mut host)
+    };
+    assert_eq!(refresh(&mut drawer, FULL_CANVAS_RECT), 600_000);
+    manager.add_obstacle([-26.5, 0.0], 1.0);
+    let rect = obstacle_partial_update_rect(-26.5, 0.0, 1.0);
+    assert_eq!((rect.min_x, rect.min_y, rect.max_x, rect.max_y), (-50, 280, -10, 320));
+    assert!(probe.is_obstacle(-25.0, 0.0));
+    assert!(!probe.is_obstacle(-24.935, 0.0));
+    let mut expected = vec![255; 600_000];
+    for row in 280..=320 {
+        expected[1000 * row] = 0;
+    }
+    assert_eq!(manager.get_image(), expected);
+    assert_eq!(refresh(&mut drawer, rect), 0);
+    assert!(drawer.pixels().iter().all(|&b| b == 0));
+    assert_eq!(refresh(&mut drawer, FULL_CANVAS_RECT), 600_000);
+    assert_eq!(host.updates.len(), 2);
+    assert!(drawer.pixels().chunks_exact(2).zip(expected).all(|(p, v)| p == [0, !v]));
 }
 
 #[test]

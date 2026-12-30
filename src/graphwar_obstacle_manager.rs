@@ -123,8 +123,6 @@ const _: () = assert!(std::mem::size_of::<GraphwarObstacleManager>() == 80);
 const _: () = assert!(std::mem::size_of::<GraphwarObstacleData>() == 24);
 
 impl GraphwarObstacleManager {
-    pub const SIZE: usize = std::mem::size_of::<GraphwarObstacleManager>();
-
     pub fn get_data(&self) -> Arc<Mutex<GraphwarObstacleData>> {
         Arc::clone(&self.data)
     }

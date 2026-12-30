@@ -20856,3 +20856,57 @@ P=.reference/venv/bin/python
 ```
 
 `--history` 另跑 macOS 2.0.53、54、57 双架构的事件布局与枚举对照。订阅分组和上述读区检测仅针对 2.0.60。
+
+## 844. 两个相切的弹坑能否穿过
+
+〔逐位〕在全实心的 1000 × 600 掩码上，以 `(0, 0)` 和 `(1, 0)` 为圆心，各挖一个半径 0.5 的洞。格点 `(510, 300)` 为 255。相邻的 `(510, 301)` 第一次变为 242，第二次变为 254，若更新到 LA8，alpha 为 1。五份原件在这一格分别写入 0–255 再查 `(0.515625, 0.0625)`，每次只读偏移 301510 的一个字节。只有 255 不挡弹。
+
+〔观测〕[发射结算对照](../tools/shot_crater_edges.py)直接装入上述掩码、单名射手和已校正的常数函数。射手从 `(0, h)` 向右，房主步长 0.01，开碰撞和挖洞，关计数。普通模式用 `y = h`，微分模式用 `y' = 0`。表内停点序号从 0 起算，均保留停点。第三行只在求解前改动一个掩码字节。
+
+| h | 301510 初值 | 停点序号 | 保留点数 | 停点 x 的 f64 位型 | 命中格点 |
+|---|---:|---:|---:|---|---|
+| 0 | 254 | 166 | 167 | `3ff8e66666666658` | (531, 300) |
+| 0.0625 | 254 | 54 | 55 | `3fe033333333333b` | (510, 301) |
+| 0.0625 | 255 | 160 | 161 | `3ff7fffffffffff4` | (530, 301) |
+
+〔逐位〕前两发在序号 54 各自读 `300510` 和 `301510`。第二、三发的前 55 点相同。逐点计算应查格点，与实际读取地址及宽度逐项比较。之后各有 58 次读取，单独在 Linux 原件以停点再画一个洞，逐项复现这 58 次读取和整张输出图。五份原件、四份 Linux 和两份 Android 玩家库的两种模式均得到相同的点列、停止事件、掩码读取序列和挖洞后掩码。输入人为设置，未通过房主输入校正，不据此断言自然对局中的出现频率。
+
+| 2.0.60 | 画圆 | 单点查询 | 发射结算 |
+|---|---|---|---|
+| Linux | `0x3f11e0` | `0x3f15b0` | `0x3c2bc0` |
+| Android | `0x4251e0` | `0x425474` | `0x3b5770` |
+| Windows RVA | `0x103320` | `0x1038d0` | `0x11d640` |
+| macOS x86_64 | `0x17f8b0` | `0x194e30` | `0xdeea0` |
+| macOS arm64 | `0x864dc` | `0x988e8` | `0x9dc00` |
+
+〔逐位〕[掩码与单点查询](../tools/obstacle_edges.py)另测顺序。在实心底上先后挖 `(0, 0)` 和 `(0, 0.05)`。半径 0.5 时偏移 295491 得 192，逆序得 193。半径 0.25 时偏移 302505 得 245，逆序得 244。两组各有八处字节不同，这些差异均未跨过通行阈值。半径 0.75 的相切对照中，偏移 301515 先为 246，再为 254。共 12 张图的串联 SHA-256 为 `320121ffa51fe5d29088948c7b4f126229c665a66bf800df10b6cdcfa2efe30e`。除上述映像外，§820 留存的三份 Windows 玩家库也通过 12 张图、8 次定点查询和 256 个字节的检查。未将这三份 DLL 计入发射结算对照。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/obstacle_edges.py --check --player "$PLAYER" --other-player "$ARM" --other-player "$DLL"
+"$P" -B re/tools/shot_crater_edges.py --check --player "$PLAYER" --player "$ARM"
+cargo test --offline --test plane_drawers_slice2_truth obstacle_craters_blend_in_order_and_a_faint_rim_still_blocks -- --exact
+```
+
+## 845. 越界圆的掩码和局部重画
+
+〔观测〕Linux 2.0.60，先排空初始化矩形，提供已有贴图、空掩码和透明的 LA8 缓冲。单发 `AddObstacle(-26.5, 0, 1)`。原件从管理器 `0x3f17a0` 经事件分发 `0x3d3630` 到场景，再由 `GraphwarPlane::process`（`0x4b83f0`）调用 `ObstacleDrawer::update`（`0x3ee190`）。画圆时每行的两个端点分别截到边界。局部刷新时求矩形与画布的交集。
+
+〔逐位〕第 0 列第 280–320 行共 41 格已写成实心。待刷矩形 `(-50, 280, -10, 320)` 完全在画布外，实际写入 alpha 0 次，仍上传一次，1,200,000 字节全为零。调用 `on_resized`（`0x4bddb0`）后排入 `(0, 0, 1000, 600)`，写 600,000 个 alpha，再上传一次，恰有 41 格 alpha 为 255。每次核对可变索引、实际写入顺序和上传内容。若同帧先清图再加圆，队列为全图、越界矩形。另加 `DestroyObstacle(0.25, 0, 0.25)` 后再排入 `(485, 280, 525, 320)`，可区分先把世界半径向上取整与直接换算像素。
+
+〔观测〕四份 Linux 玩家库分别执行掩码函数、取得场景绑定后的回调片段与缩放回调末段，再将各自的矩形和掩码交给实际绘制循环。调用宿主的 `ceil`，核对入参 1 和 0.25。两次上传与原件逐字节相同。Godot 方法用桩，未测 GPU，也未在玩家库中贯通事件订阅至绑定场景的整条路径。该例不支持推断每次关卡生成都会漏画边缘。
+
+〔观测〕玩家端仍在两次尺寸读取后设置精灵位置和缩放，分别取第一次的宽高和第二次的宽度。初次建图仍对 `PackedByteArray` 每格追加两字节。将端点差、模型用整图打包和更新次数统计放在[研究侧](../scaffold/obstacle_drawer_model.rs)，逐格索引仍由同一更新循环产生。`get_send_data` 另有电脑玩家调用，保留。
+
+〔逐位〕Windows 玩家库的 20 个短行检查曾在路径断言停止。针对玩家 PE，先从另两个模块确定构建主机的路径分隔符，再逐字节检查障碍模块路径。§820 三份 DLL 均给出 `src\graphwar_obstacle_manager.rs`。其余原件仍按正斜杠检查。三份 DLL 的 50 张全图和 20 个短行输入均与 Linux 对照相符，跨版本不要求行号相同。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/obstacle_edges.py --check --uploads --player "$PLAYER" --player "$VIDEO"
+"$P" -B re/tools/obstacle_queue_oracle.py --check --cross --player "$PLAYER"
+"$P" -B re/tools/obstacle_texture_retry.py --check --player "$PLAYER"
+"$P" -B re/tools/obstacle_raster_platforms.py --check --player "$ARM" --player "$DLL"
+cargo test --offline --test plane_drawers_slice2_truth obstacle_outside_left_edge_only_appears_on_the_next_full_refresh -- --exact
+```
+
+两节的玩家库均保留符号。Linux 常规、录像构建之外的四份库按 §842 的 Linux 和 Android 两套工具链构建。以 `6020eac1` 为起点，替换 `src/obstacle_drawer.rs` 和 `src/graphwar_obstacle_manager.rs`。每个独立目录内回退和重放分别复现同输入的 ELF 字节。同一基线在别的目录重建时文件内含不同路径，整库哈希不同，跨目录按上面的执行结果比较。

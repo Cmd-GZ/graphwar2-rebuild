@@ -81,6 +81,7 @@ def edit(m, data):
 
 def start(flip):
     m = PlaneOracle()
+    m.rectangles = RECTS
     m.setup(m.owner + 0x1F8, [11 if flip else 7], [(7, 0), (11, 1)], [], [7], 0)
     m.manager = m.invoke(0x3F2360, m.handler, m.queue, m.container)
     m.obstacles = m.manager + 24
@@ -193,7 +194,7 @@ def enter(m, u):
     check(u.reg_read(DI) == m.scene and u.reg_read(CX) == m.client)
     check(m.rq(u.reg_read(SP)) - 5 == (0x4B8649 if m.bound else 0x4B867F))
     check(u.reg_read(R9) == int(m.flip))
-    check(m.rq(m.scene + 0x60) == len(RECTS))
+    check(m.rq(m.scene + 0x60) == len(m.rectangles))
     check(m.rq(m.owner + 16) == 1 and m.rq(m.manager + 16) == 0)
     m.seen.append(ptr - m.rq(m.scene + 88))
     m.ops.append("update")
@@ -238,7 +239,7 @@ def upload(m, u):
     check(m.rq(m.arc) == 2)
     m.ops.append("upload")
     i = len(m.images)
-    expected = order(RECTS[i])
+    expected = order(m.rectangles[i])
     check(m.indices == m.writes == expected, (i, len(m.indices), len(m.writes), len(expected)))
     for k in expected:
         m.expect[k] = 255 - m.mask[k // 2]
@@ -442,6 +443,7 @@ class Player(MiniEmu):
     In the latter case the parent and cursor are live locals, not an ABI.
     """
 
+    rectangles = RECTS
     HEAP_SIZE = 0x400000
 
     def __init__(self, path, previous):
@@ -858,8 +860,8 @@ class Player(MiniEmu):
 
     def record(self, ptr, mirror):
         check(mirror & 1 == int(self.flip))
-        check(self.rq(self.scene + 96) == len(RECTS))
-        check(self.rd(ptr, 16) == struct.pack("<4i", *RECTS[len(self.seen)]))
+        check(self.rq(self.scene + 96) == len(self.rectangles))
+        check(self.rd(ptr, 16) == struct.pack("<4i", *self.rectangles[len(self.seen)]))
         self.seen.append(ptr - self.vec)
         self.ops.append("update")
         self.size_reads, self.writes, self.indices = [], [], []
@@ -882,7 +884,7 @@ class Player(MiniEmu):
             check(self.rd(u.reg_read(SI), 16) == struct.pack("<2Q", 402, 403))
         self.ops.append("upload")
         self.images.append(self.rd(self.pixels, 1200000))
-        check(self.writes == order(RECTS[len(self.images) - 1]))
+        check(self.writes == order(self.rectangles[len(self.images) - 1]))
         expected = [0] if self.previous else self.writes
         check(
             self.indices == expected,
@@ -895,23 +897,28 @@ class Player(MiniEmu):
         self.uc.reg_write(SP, sp)
         self.uc.reg_write(DI, self.scene)
         self.uc.reg_write(X0, int.from_bytes(struct.pack("<d", 0.016), "little"))
-        self.uc.emu_start(self.process, self.RET_SENTINEL, count=3000000)
+        if FULL in self.rectangles:
+            self.uc.emu_start(self.process, self.RET_SENTINEL, timeout=180_000_000)
+        else:
+            self.uc.emu_start(self.process, self.RET_SENTINEL, count=3000000)
         check(self.uc.reg_read(IP) == self.RET_SENTINEL)
         if self.gdext.mode == "lazy" and self.method_binds is not None:
             check(self.pending_key is None, "unused Scene cache hit")
 
-    def run(self, original, previous):
+    def run(self, original, previous, *, pixels=SENTINEL):
+        self.rectangles = original.rectangles
+        check(0 < len(self.rectangles) <= 8 and len(pixels) == 1_200_000)
         self.previous = previous
         self.clones.clear()
         self.overview_calls = []
         self.ops, self.seen, self.images = [], [], []
-        self.wr(self.scene + 80, struct.pack("<3Q", 8, self.vec, len(RECTS)))
+        self.wr(self.scene + 80, struct.pack("<3Q", 8, self.vec, len(self.rectangles)))
         self.flip = original.flip
         self.wr(self.cells, original.mask)
-        self.wr(self.pixels, b"\xa5\x5a" * 600000)
+        self.wr(self.pixels, pixels)
         self.wr(self.vec, original.queue_bytes)
         self.process_once()
-        self.drops.finish([402] * len(RECTS))
+        self.drops.finish([402] * len(self.rectangles))
         check(len(self.overview_calls) == 1, ("overview count", self.overview_calls))
         pc, ret = self.overview_calls[0]
         print(f"player: flip={int(self.flip)} overview entry={pc:#x} return={ret:#x}")
@@ -928,9 +935,9 @@ class Player(MiniEmu):
         if previous:
             # The old player passes the same stack copy, sets the position
             # before its second size read and borrows the mask without an Arc clone.
-            check(len(self.seen) == len(RECTS) and len(set(self.seen)) == 1)
+            check(len(self.seen) == len(self.rectangles) and len(set(self.seen)) == 1)
             check(self.STACK_BASE <= self.vec + self.seen[0] < self.STACK_BASE + self.STACK_SIZE)
-            check(self.ops == ["backend=1"] + OLD * len(RECTS) + ["len=0", "backend=0"], self.ops)
+            check(self.ops == ["backend=1"] + OLD * len(self.rectangles) + ["len=0", "backend=0"], self.ops)
             print(
                 "previous: pixels matched, detected stack copy, size order, Arc count and slice access"
             )
@@ -938,11 +945,11 @@ class Player(MiniEmu):
             check(self.seen == original.seen, ("not consuming the original vector in place", self.seen))
             check(self.ops == original.ops, ("access order", self.ops))
             if self.by_value or self.inline_update:
-                check(self.clones == [0, *range(len(RECTS))], self.clones)
+                check(self.clones == [0, *range(len(self.rectangles))], self.clones)
                 print("player: Control cloned once for the queue and once per rectangle")
             else:
                 print("player: detected legacy borrowed Control argument")
-            print("player: seven pixel buffers, queue offsets, size order and lifetimes matched")
+            print(f"player: {len(self.images)} uploads matched with queue offsets, size order and lifetimes")
 
     def cold_start(self, path, expected):
         """Run the first upload with a short synthetic mask and mocked engine calls."""
