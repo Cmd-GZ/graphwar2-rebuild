@@ -1240,7 +1240,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 ## 63. 回放列表（S2）行结构按原版重做：五段
 
 - **结论**：一行 = **[录制时间(带秒·UTC)] [关卡名] [4 个模式图标] [▶]**；整屏做到 **0 像素差**。
-- 〔观测〕列表左侧的 UTC 时间来自**文件名**，对局名来自最后一条 `GameNameInfo`。后者缺席或为空就不建行。现由 `GraphwarReplayScreenControl` 从读取器的 `EventInfo` 中提取，见[回放列表与点击回读](06-verification.md#32-回放列表与点击回读)。
+- 〔观测〕列表左侧的 UTC 时间来自**文件名**，对局名来自最后一条 `GameNameInfo`。后者缺席或为空就不建行。现由 `GraphwarReplayScreenControl` 从读取器的 `EventInfo` 中提取，见[回放列表与点击回读](06-verification.md#32-回放列表与点击回读)。队首文件名如何分别交给读取器和条目，见[历史版本与复制路径](06-verification.md#894-回放列表何时取队首和读文件)。
 - 〔观测〕首次打开时若目录尚未建立，`get_files_at` 会输出一次无法打开目录的错误，仍可进入空列表。目录存在且为空时没有这条错误。两个文件即使局名相同也能分别显示，见[回放目录刷新验证](06-verification.md#217-回放目录刷新与文件名生命周期)。
 - **证据**：真帧（正版二进制）；`re/tools/frame_capture.py --flow replay --seed-replays`。
 - **档位**：观测（行结构、像素差）。

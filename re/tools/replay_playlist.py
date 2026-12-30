@@ -368,6 +368,10 @@ class Built(Shared, Browser):
                     expected.append("clear-icon")
             eq(self.calls, expected)
 
+    def copy_slice(self, src, dest, n):
+        eq(self.ctx, "pump")
+        self.copies.append(self.rd(src, n).decode())
+
     def copy(self, u, *_):
         self.copies.append(self.string(u.reg_read(SI)))
 

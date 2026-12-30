@@ -17564,7 +17564,7 @@ P=.reference/venv/bin/python
 
 〔观测〕[重试循环](../tools/level_retry_order.py)保留 `generate_level_custom` 的管理器检索、借用、锁、位置清表和事件队列，替换两项回调及 `place_entity`。分别执行 Linux `0x466d20`、Android `0x3dc29c`、Windows、两种 macOS 的 2.0.60 原件，以及六份现版和六份 `840109e8`。每份 19 案含 8 次正常返回和 11 次停在 panic 入口，逐个核对 291 份快照、1,074 次选定状态变化。Windows 读一字节锁状态，Linux 和 Android 读四字节，Darwin 记录 pthread 调用。比较的是相应状态。
 
-〔观测〕位置锁已中毒时，五份原件的 `Result::unwrap` 一致指向 `src/graphwar_plane_pos_manager.rs:124:26`，旧库落在生成器 `58:56`。现将清表移回位置管理器的 `clear_positions`，六份新库到 `129:26`。先解锁，再归还独占借用和位置管理器引用。到第六次才通过时，前一地形五轮的标记均已清掉。最终发送与关闭缓冲各有一次独占借用，在后者制造冲突时事件已入主队，暂存已空，缓冲标记仍开。
+〔观测〕位置锁已中毒时，五份原件的 `Result::unwrap` 一致指向 `src/graphwar_plane_pos_manager.rs:124:26`，旧库落在生成器 `58:56`。本节当时把清表移回位置管理器的 `clear_positions`，六份新库到 `129:26`。后据历史方法名改为 `clear_all_positions`，见 [§893](#893-清空位置表的方法属于谁)。先解锁，再归还独占借用和位置管理器引用。到第六次才通过时，前一地形五轮的标记均已清掉。最终发送与关闭缓冲各有一次独占借用，在后者制造冲突时事件已入主队，暂存已空，缓冲标记仍开。
 
 〔观测〕与[§714](#714-普通房的两次分配和路径行短路)及 §716 合看，生成器四个起点有 26 处可定位的本模块记录。布点占 9 处，普通验收占 5 处，本次验收行差为 −13。重试占 10 处，四个队列位置为 `49:26 54:30 86:26 87:26`，原件三个管理器分别在 `174:108 175:21`、`184:111 185:47` 和 `196:109 197:45`。余下两处由地形方法的指令独立引用，Linux `0x466cc3 / 0x466cd2` 指向 `179:108 / 180:26`。新库 26 处的列号均相同。前述位置锁属于另一文件。源码行距、源码拼写和未触达的分支仍有缺口。
 
@@ -22352,3 +22352,48 @@ GW2_REPLAY_DIR=.reference/replays/gw2-replays-snapshot/replays "$p" -B re/tools/
 〔观测〕上一批 `acb06eb7` 的首次自检在真人交出回合和 Bot 接手两条断言上失败，读到 `start=1 turns=1 state=Setup`。同库完整复跑通过。另在本地独立房间检查 144 次开局，82 次真人先手，62 次 Bot 先手，均观察到真人可发射。单独检查到首次真人回合为止，没有覆盖整轮自测的交接。〔未知〕首次失败是否因结算或同步时序引起。
 
 〔观测〕本批开发库首次整端检查，24 份检查脚本和 34 组 783 条断言全过，严格检查因 7 次三角剖分报错失败。首条在第 36 行，前后组尾为 `level_rules` 与 `fire_fx`。未取得该次绘制顶点及调用者。独立目录完整复跑通过。按 [§808](#808-绘制来源不明时保留哪些现场) 另做一次普通诊断和两次观察，均未复现。两次观察分别记录 67,234 和 63,479 次提交。保留 C-35。
+
+## 893. 清空位置表的方法属于谁
+
+〔逐位，限库文件摘要〕[桌面清单](../fixtures/desktop_history.tsv)按平台和 Steam 清单号区分已有的 31 包，Linux 11、Windows 10、macOS 10。各平台的两份 2.0.53 记作 `53a` 和 `53b`。[核对脚本](../tools/desktop_history.py)在仓库根读取 `.reference/steam/history/<depot>/<manifest>/` 下的 Rust 库。表内另有 PCK 摘要，两者分开核。这里不计没有原件的 9 份测试清单。
+
+〔观测〕[位置表](../tools/plane_clear_history.py)比较 Windows 的 2.0.53a、53b、54、56、57 和 60。前五份的 `GraphwarPlanePosManager::clear_all_positions` 各有具名代码。每份的独立方法和 `generate_level_custom` 内部清表段都引用同一个 `src/graphwar_plane_pos_manager.rs:124:26`。以 2.0.57 为例，入口 `0x180161190` 和 `0x1800b0360` 在各自 `+0xec` 和 `+0x4f4` 取 `0x1814e4fd0`。在已查的相对调用、跳转、取址和 DIR64 指针中未找到对这五个独立副本的直接引用。每份均能检出两处布点调用和该定位槽，不排除其他间接路径。
+
+〔逐位，限归一化指令〕六段生成器各 1,949 字节，五段独立方法各 350 字节。只遮去 RIP 相对位移和去往段外的调用、分支位移，每段各遮 55 或 13 个字段，组内摘要一致。另验实际填充目标、锁中毒定位和管理器操作。把填充目标换成布点方法、把定位换到生成器、把填充长度减一，均能检出。2.0.60 Windows `0x1800d79a2`、Linux `0x466eaf` 的填充仍在生成器区间。
+
+〔推断〕沿用旧版位置管理器的 `clear_all_positions` 名称。生成器自己的 `clear_positions` 仍负责查模块和取独占借用。保持 [§717](#717-重排何时清表与释放回调) 的锁与清表次序。〔未知〕2.0.60 源文件中的可见性、接收者以及这两个方法的确切拼写。没有给 Linux 另加起点。
+
+〔观测〕用 `level_retry_order.py` 原门槛复跑五份 2.0.60 原件与 Linux 1.96.0、Linux 1.99.1、Windows GNU 1.99.1、Android ARM64 1.99.1 四库。各 19 案、291 次观察、1,074 次选定变化，含 11 条停在异常入口的路径。另测 Windows GNU 1.96.0 的旧式符号被该工具拒绝，未执行该库的循环。Android 1.96.0 配 NDK r27-beta2 在两条写指令的次序上未通过。改动前已能复现。保留严格检查的失败记录，另核代码生成。
+
+## 894. 回放列表何时取队首和读文件
+
+〔观测〕[回放行](../tools/replay_row_history.py)逐份检查 21 个 Linux 和 Windows 发行库。Linux 2.0.45 在 `0x5a65b5 / 0x5a65bc` 写队首和长度，`0x5a6610` 调 `GraphwarReplayScreenControl::load_entry_info 0x5a25c0`，后者从 `0x5a26fc` 调读取器。Windows 2.0.45、47、48 的读取方法分别在 `0x1800eff10 / 0x180174560 / 0x18012f730`。四份库都能分辨返回地址、文件名的指针和长度，以及原样交给读取器的地址。回写 88 字节，调用者随即判 `+64` 为零。把长度来源从 `+16` 改成 `+8`，四例都拒绝。
+
+〔观测〕以上四份同时保留 `update_replay_list` 下的闭包。Linux 2.0.47、48 有符号表，却在 `process` 中直接读文件。Windows 2.0.56、57 的 `process` 分别从 `0x180042b90 / 0x18012f4e0` 尾跳到 `update_replay_list 0x18003d350 / 0x180129ca0`。后者包含判空、取队首、读取和建行，根节点也直接调它。不能据名字出现在不同版本就判改名。
+
+〔观测〕2.0.60 Windows 根 `0x1801c6fd2` 调 `process 0x180176190`，Linux 根 `0x3a6b0b` 调 `0x4c6f40`。Linux 从场景字符串、展开区间、源码定位、按钮表和共同的读取目标核实。`0x4c6f85 / 0x4c6f8c` 更新队列，`0x4c70f2` 读单局，`0x4c7797` 开始复制 88 字节，`0x4c77ff` 判 `+64`。把比较错移到另一栈槽时，Linux 2.0.45 和 60 均拒绝。两个平台在 2.0.56、57、60 的八组源码行列一致。〔逐位〕三版中同一平台的根调用前 15 字节与后 8 字节分别相同。
+
+〔观测〕[Windows 文件名](../tools/replay_file_copies.py)在十份 DLL 的读文件调用前各见两次直接 `memcpy`，建行时各两次 `String::clone`。2.0.60 前两处为 `0x18017628f / 0x180176330`，后两处为 `0x180176dd6 / 0x180176f63`。Linux 原件在 `0x4c701d / 0x4c70c1` 各从同一队首缓冲复制一次，最后两次从条目的文件名复制。新版[寿命探针](../tools/replay_row_lifetime.py)分别跟踪调用者、源指针、复制长度、分配和交给读取器的对象。老探针只挂玩家库的 `String::clone`，因此漏记前两次直接复制，首次验收在读取器处失败。
+
+〔推断〕`process` 委托 `update_replay_list`，后者每次至多取一个文件名，交给 `load_entry_info` 构造行信息，保留已有的逐事件处理和按钮所有权。采用 `&str` 和读取器引用。〔未知〕2.0.60 的接收者、辅助函数是否单列及原始形参顺序。以下对照区分了复制路径，不能唯一确定写法。
+
+### 894.1. 怎样区分两条复制路径
+
+〔观测〕从 `bb05c35b` 和本次源码分别构建。对 Linux 1.96.0、1.99.1 与 Windows GNU 1.96.0，旧写法、只改清表名、只移动取队首，以及保留新边界但以 `&String` 调两次 `clone`，在读取前都调用两次 `String::clone`。只改回放、两项都改、改为 `&self` 读取，或在取队首后就地两次 `as_str().to_owned()`，受测路径均为直接复制。Windows GNU 1.99.1 另验两项都改。Linux 两版均能以旧写法通过 12 案 406 次逻辑观察，加 `--require-slice` 后拒绝旧写法。
+
+〔观测〕Linux 两份隔离发行库和工作区的普通、录像玩家库均与原件核对 24 步列表操作、标题归属、八个缺节点清理入口和按钮回调。复跑用仓库根的 `.reference/venv/bin/python` 和 GNU `nm`。`L`、`L0` 是同工具链的新旧 Linux 玩家库，`W`、`W0` 是新旧 Windows x64 GNU DLL，`A` 是 Android ARM64 玩家库。循环对拍用前节已列的工具链。隔离 ELF 构建用 `RUSTFLAGS=-Csymbol-mangling-version=v0`，其余使用各自默认符号。用 `cargo build --release --locked --offline -p gw2-rebuild --lib --no-default-features --features player-build`，交叉构建加目标及相应链接器。
+
+```bash
+p=.reference/venv/bin/python
+"$p" -B re/tools/desktop_history.py
+"$p" -B re/tools/plane_clear_history.py --negative
+"$p" -B re/tools/replay_row_history.py
+"$p" -B re/tools/replay_file_copies.py --player "$W" --previous "$W0"
+"$p" -B re/tools/replay_row_lifetime.py --check --player "$L0"
+"$p" -B re/tools/replay_row_lifetime.py --check --player "$L" --require-slice
+for task in replay_playlist replay_title_move replay_row_unwind replay_selection; do
+    "$p" -B "re/tools/$task.py" --check --player "$L"
+done
+"$p" -B re/tools/replay_capture_pair.py --check --player "$L" --negative
+"$p" -B re/tools/level_retry_order.py --check --negative --player "$L" --player "$A"
+```

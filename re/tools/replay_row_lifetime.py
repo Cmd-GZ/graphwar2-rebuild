@@ -454,6 +454,9 @@ class Browser(Player):
                 self.save = receiver_save(proc, index + 3, root_reg)
                 self.reload_root = True
                 self.start, self.stop = proc[first - 1].address, proc[index + 4].address
+        self.row_range = site, min(a for a, _ in self.symbols if a > site)
+        self.slice_copies = []
+        self.front = None
         self.watch(site, self.enter)
         self.update = self.pick("::GraphwarReplayScreenControl>::update")
 
@@ -588,7 +591,37 @@ class Browser(Player):
 
     def enter(self, u, *_):
         eq((u.reg_read(DI), u.reg_read(SI)), (self.ctrl, self.texture + 24))
+        self.front = None
+        if self.rq(self.ctrl + 64):
+            p = self.rq(self.ctrl + 48) + 24 * self.rq(self.ctrl + 56)
+            self.front = (self.rq(p + 8), self.rq(p + 16))
         self.record("enter")
+
+    def host(self, u, name):
+        # Only direct memcpy calls from the row body count here. A nested
+        # String::clone is observed separately, at its own entry.
+        if name == "memcpy" and getattr(self, "front", None):
+            caller = self.rq(u.reg_read(SP))
+            if self.row_range[0] < caller < self.row_range[1] and u.reg_read(SI) == self.front[0]:
+                src, n = self.front
+                dest = u.reg_read(DI)
+                eq(u.reg_read(DX), n)
+                eq(self.blocks.get(dest), (n, 1))
+                eq(self.blocks.get(src), (n, 1))
+                self.slice_copies.append((caller, src, dest))
+                self.copy_slice(src, dest, n)
+        return super().host(u, name)
+
+    def copy_slice(self, src, dest, n):
+        eq(self.rd(src, n), b"123")
+        if self.ordered[-1] == "enter":
+            self.pending_name, self.entry_name = src, dest
+            self.record("copy-entry")
+        else:
+            eq(self.ordered[-1], "copy-entry")
+            eq(src, self.pending_name)
+            self.reader_name = dest
+            self.record("copy-reader")
 
     def senders(self, n):
         eq(self.rq(self.rq(self.ctrl + 8) + 0x180), n)
@@ -599,6 +632,8 @@ class Browser(Player):
             other = self.rq(p + 8)
             eq(self.rd(other, self.rq(p + 16)), b"123")
             eq(len({self.pending_name, self.entry_name, other}), 3)
+            if self.slice_copies:
+                eq(other, self.reader_name)
         self.record("load")
         # The initial read supplies EventInfo(GameNameInfo, 1) and optionally
         # EventInfo(TurnLimitInfo(Some(5)), 1). Clicks use the actual gzip reader.
@@ -783,10 +818,13 @@ class Browser(Player):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true", required=True)
+    ap.add_argument("--require-slice", action="store_true", help="require both filename copies inside the player row body")
     builds = ap.add_mutually_exclusive_group()
     builds.add_argument("--player", type=Path)
     builds.add_argument("--previous-gstrings", type=Path, help="require earlier conversions and release order")
     args = ap.parse_args()
+    if args.require_slice and not args.player:
+        ap.error("--require-slice requires --player")
     if not __debug__:
         raise SystemExit("Run without -O to retain the imported oracle checks")
     cases = [(None, preset, limited) for preset in [False, True] for limited in [False, True]] + [
@@ -800,6 +838,9 @@ def main():
             m = Browser(args.player or args.previous_gstrings, previous_gstrings=bool(args.previous_gstrings))
             try:
                 eq(m.observe_case(*flags), expected)
+                if args.require_slice:
+                    eq(len(m.slice_copies), 2)
+                    eq(len({pc for pc, _, _ in m.slice_copies}), 2)
             except Exception:
                 print(hex(m.uc.reg_read(IP)), m.ordered)
                 raise

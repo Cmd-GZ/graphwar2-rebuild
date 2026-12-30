@@ -295,20 +295,34 @@ impl GraphwarReplayScreenControl {
 
     /// Populate one row per frame.
     pub fn process(&mut self, texture_loader: &GraphwarTextureLoader) {
-        if let Some(file_name) = self.pending_replays.pop_front() {
-            self.update_replay_list(texture_loader, file_name);
-        }
+        self.update_replay_list(texture_loader);
     }
 
-    fn update_replay_list(&mut self, textures: &GraphwarTextureLoader, file_name: String) {
+    fn load_entry_info(
+        file_name: &str,
+        reader: &GraphwarReplayReader,
+        #[cfg(not(feature = "player-build"))] directory: &diagnostics::Directory,
+    ) -> ReplayEntryInfo {
+        let info = ReplayEntryInfo::with_defaults(file_name.to_owned());
+        #[cfg(not(feature = "player-build"))]
+        let events = directory.load_game(reader, file_name);
+        #[cfg(feature = "player-build")]
+        let events = reader.load_game(file_name.to_owned());
+        replay_entry(info, file_name, events)
+    }
+
+    fn update_replay_list(&mut self, textures: &GraphwarTextureLoader) {
+        let Some(file_name) = self.pending_replays.pop_front() else {
+            return;
+        };
         #[cfg(not(feature = "player-build"))]
         let (directory, path_tx) = self.diag_paths();
-        let info = ReplayEntryInfo::with_defaults(file_name.clone());
-        #[cfg(not(feature = "player-build"))]
-        let events = directory.load_game(&self.replay_reader, &file_name);
-        #[cfg(feature = "player-build")]
-        let events = self.replay_reader.load_game(file_name.clone());
-        let info = replay_entry(info, &file_name, events);
+        let info = Self::load_entry_info(
+            &file_name,
+            &self.replay_reader,
+            #[cfg(not(feature = "player-build"))]
+            &directory,
+        );
         if info.game_name.is_empty() || self.entries.contains_key(&info.file_name) {
             return;
         }

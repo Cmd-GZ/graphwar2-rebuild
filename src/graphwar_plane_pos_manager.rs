@@ -125,7 +125,7 @@ impl GraphwarPlanePosManager {
         })
     }
 
-    pub(crate) fn clear_positions(&mut self) {
+    pub(crate) fn clear_all_positions(&mut self) {
         self.data.lock().unwrap().positions.clear();
     }
 

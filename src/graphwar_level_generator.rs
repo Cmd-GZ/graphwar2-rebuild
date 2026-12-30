@@ -135,7 +135,7 @@ impl GraphwarLevelGenerator {
 
     fn clear_positions(&self) {
         let pos_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.modules).unwrap();
-        pos_manager.borrow_mut().clear_positions();
+        pos_manager.borrow_mut().clear_all_positions();
     }
 
     /// Generates a terrain with at least `min_count` obstacles.
