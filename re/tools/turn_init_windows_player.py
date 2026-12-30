@@ -5,19 +5,21 @@ Use synthetic initialized TLS, heap and subscription boundaries. The marker in
 the inactive payload is a storage observation only, never a Rust value.
 """
 
-from argparse import ArgumentParser
-from pathlib import Path
 import re
-from struct import pack, unpack, unpack_from
 import subprocess
+from argparse import ArgumentParser
+from dataclasses import dataclass
+from itertools import product
+from pathlib import Path
+from struct import pack, unpack, unpack_from
 
 from capstone import CS_OP_IMM
-from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
-from unicorn.x86_const import UC_X86_REG_RIP as RIP
-
 from linux_history_contracts import normalized
 from linux_oracle import _require as check
 from turn_timer_init import instructions
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
+from unicorn.x86_const import UC_X86_REG_RIP as RIP
+from unicorn.x86_const import UC_X86_REG_RSP as RSP
 from windows_machine import WindowsMachine
 from windows_pe_check import ORIGINAL_SHA256, load_dll
 
@@ -159,6 +161,247 @@ def storage(m, method):
     return m.rq(load.address + load.size + load.disp)
 
 
+@dataclass(frozen=True)
+class Frame:
+    size: int
+    temp: int
+    # Tag, source read, payload store, mode, vector read and heap store.
+    sites: tuple
+
+    @classmethod
+    def select(cls, early, previous):
+        if early:
+            check(not previous, "explicit-zero control uses the player frame")
+            return cls(0xE8, 0x28, (0xAE, 0xB6, 0xBE, 0xE6, 0x143, 0x148))
+        if previous:
+            return cls(0xD8, 0x40, (0x68, None, 0x68, 0xCB, 0x12F, 0x134))
+        return cls(0xF8, 0x38, (0xB7, 0xBF, 0xC7, 0xF2, 0x153, 0x158))
+
+
+@dataclass(frozen=True)
+class Paint:
+    fill: int
+    marker: int | None
+    shift: int
+
+    def byte(self, mask=0):
+        return bytes([self.fill ^ mask])
+
+    def gaps(self):
+        return bytes(self.fill ^ i for i in range(1, 7)), bytes(
+            self.fill ^ i for i in range(7, 14)
+        )
+
+    def words(self, explicit_zero):
+        if explicit_zero:
+            return bytes(4), bytes(4)
+        if self.marker is not None and not self.shift:
+            return (pack("<I", self.marker),) * 2
+        return self.byte() * 4, self.byte(0x33) * 4
+
+    def expected(self, ctrl, keys, explicit_zero):
+        """Model assigned bytes and all untouched bytes, including both guards."""
+        prefix = pack("<4QI", 0, 4, 0, 0, 0)
+        tail = pack("<4Q", ctrl, 0, 0, 0) + keys + b"\0"
+        word, stack_word = self.words(explicit_zero)
+        sret = self.byte() * 16 + prefix + word + tail + self.byte() * 23
+        pad1, pad2 = self.gaps()
+        model = pack("<QQH", 1, 1, 0) + pad1 + prefix + stack_word + tail + pad2
+        guard = self.byte(0x0F) * 16
+        return sret, model, guard + model + guard
+
+
+def exercise(m, d, u, c, get, alloc, sub, *, early=False, old_tls=True, role="current"):
+    """Run the constructor pair with independently marked return, stack and heap."""
+    if not __debug__:
+        raise RuntimeError("run without -O")
+    # d/u/c are the data, outer manager and cyclic constructor entries.
+    tag = m.pe.sha256[:12]
+    previous = role == "zero"
+    late = role == "late"
+    assert role in ("current", "zero", "late") and (
+        not early or (old_tls and role == "current")
+    )
+    storage = m.alloc(32)
+    seed = storage + (16 if early else 0)
+    if early:
+        m.wq(storage + 8, 1)
+    else:
+        m.wr(storage + 16, pack("<I", 7))
+    handler, queue, weak = (m.alloc(32) for _ in range(3))
+    rc = m.alloc(56)
+    arc = m.alloc(152) + 16
+    boxes = [m.alloc(8), m.alloc(8)]
+    out = m.alloc(128) + 16
+    layout = Frame.select(early, previous)
+    frame = m.SP - 0x60 - layout.size
+    staging = frame + layout.temp
+    scratch = staging + (60 if previous else 124)
+    log, accesses = [], []
+
+    def get_ready(index, *_):
+        assert index == 7
+        log.append("tls")
+        return storage
+
+    def allocate(size, align, *_):
+        assert align == 8 and size == {1: 56, 3: 120, 4: 8, 6: 8}[len(log)]
+        log.append(size)
+        return next(blocks)
+
+    def subscribe(obj, ptr, length, capture):
+        assert obj == handler and length == 20 and m.rq(capture) == rc
+        assert capture == {5: boxes[0], 7: boxes[1]}[len(log)] and m.rq(rc + 16) == U64
+        log.append(m.rd(ptr, length))
+
+    def note_frame(uc, *_):
+        assert uc.reg_read(RSP) == frame
+        log.append("frame")
+
+    def watch(uc, op, p, n, *_):
+        accesses.append((op == UC_MEM_READ, p, n, uc.reg_read(RIP)))
+
+    def inside(p, n):
+        return [
+            (r, a - p, w, pc) for r, a, w, pc in accesses if a < p + n and p < a + w
+        ]
+
+    def check_bytes(p, n, read, wanted):
+        actual = sorted(
+            b for r, a, w, _ in inside(p, n) if r == read for b in range(a, a + w)
+        )
+        assert actual == list(wanted), (tag, hex(p), read, actual)
+
+    def expect(p, n, *wanted):
+        seq = inside(p, n)
+        assert all(a <= 0 and a + w >= n for r, a, w, pc in seq), seq
+        assert [(r, pc) for r, a, w, pc in seq] == list(wanted), (
+            tag,
+            hex(p),
+            seq,
+            wanted,
+        )
+
+    def invoke(pc, args, ret, events):
+        log.clear()
+        accesses.clear()
+        m.wr(seed, initial)
+        check(m.invoke(pc, *args)[0] == ret, ("result", hex(pc)))
+        assert m.rd(seed, 16) == advanced
+        assert log == events, (tag, log)
+        check(next(blocks, None) is None, "unused allocation")
+
+    m.hook(get, get_ready)
+    m.hook(alloc, allocate)
+    m.hook(sub, subscribe)
+    m.uc.hook_add(UC_HOOK_CODE, note_frame, begin=c + 12, end=c + 12)
+    m.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, watch)
+
+    # rustc 1.99 inlines the TLS access in the data constructor.
+    start = 0x4A if early else 0x51 if old_tls else 0x6C
+    mode = d + (0x74 if previous else start + 7 if late else start)
+    tag_pc = d + (0x4C if previous else start if late else start + 4)
+    cz, read, write, cm, load, copy = sites = tuple(
+        c + x if x is not None else None for x in layout.sites
+    )
+    cases = [(None, 0), *((k, 0) for k in MARKERS), (MARKERS[1], -4), (MARKERS[1], 4)]
+    words = []
+    seen = set()
+    for (k1, k2), fill, (marker, shift) in product(KEYS, (0xA5, 0x5A), cases):
+        initial = pack("<QQ", k1, k2)
+        advanced = pack("<QQ", (k1 + 1) & U64, k2)
+        # Deliberately unrelated backgrounds in sret, stack, and heap.
+        paint = Paint(fill, marker, shift)
+        heap_fill = paint.byte(0x0F)
+        pad1, pad2 = paint.gaps()
+        # Distinguish the scratch word from its destination and the 13 gaps.
+        temp_word = bytes(fill ^ i for i in range(14, 18))
+        assert temp_word != paint.words(previous)[1]
+        m.wr(out - 16, paint.byte() * 128)
+        if marker is not None:
+            m.wr(out + 36 + shift, pack("<I", marker))
+        blocks = iter(())
+        invoke(d, (out,), out, ["tls"])
+        # Include both guards and guarantee no reads of the entire return buffer.
+        check_bytes(out - 16, 128, True, [])
+        check_bytes(
+            out - 16, 128, False, [*range(16, 56 if previous else 52), *range(56, 105)]
+        )
+        stamps = [(False, 88, 1, mode), (False, 32, 8 if previous else 4, tag_pc)]
+        writes = inside(out, 96)
+        if previous:
+            assert stamps[1] in writes and stamps[0] == writes[-1]
+        else:
+            assert writes[-2:] == (stamps[::-1] if late else stamps)
+
+        ctrl = m.rq(out + 40)
+        assert m.rd(ctrl, 16) == b"\xff" * 16
+        sret, model, heap = paint.expected(ctrl, initial, previous)
+        check(m.rd(out - 16, 128) == sret, "return storage")
+
+        blocks = iter((rc, arc, *boxes))
+        m.wr(rc, heap_fill * 56)
+        for box in boxes:
+            m.wr(box, heap_fill * 8)
+        m.wr(arc - 16, heap_fill * 152)
+        m.wr(m.SP - 1024, paint.byte(0x33) * 1024)
+        m.wr(staging + 18, pad1)
+        m.wr(staging + 60, temp_word)
+        m.wr(staging + 113, pad2)
+        if marker is not None:
+            m.wr(scratch + shift, pack("<I", marker))
+        invoke(
+            u,
+            (handler, queue, weak),
+            rc,
+            ["frame", 56, "tls", 120, 8, EVENTS[0], 8, EVENTS[1]],
+        )
+        assert unpack("<7Q", m.rd(rc, 56)) == (1, 4, 0, rc, queue, weak, arc)
+        check_bytes(staging, 120, False, [*range(18), *range(24, 113)])
+        check_bytes(staging, 120, True, range(120))
+        check_bytes(arc - 16, 152, False, range(16, 136))
+        check_bytes(arc - 16, 152, True, [])
+        if not previous:
+            expect(scratch, 4, (True, read))
+        expect(staging + 56, 4, (False, cz), (True, load))
+        expect(staging + 60, 4, (False, write), (True, load))
+        for off in (56, 60):
+            expect(arc + off, 4, (False, copy))
+        assert inside(staging + 56, 4)[0][1:3] == (0, 8 if previous else 4)
+        assert inside(staging + 112, 1)[0] == (False, 0, 1, cm)
+        assert [
+            pc
+            for r, a, w, pc in accesses
+            if pc in {cz, read, write, cm, load, copy}
+            and (
+                a < staging + 64
+                and a + w > staging + 56
+                or a < scratch + 4
+                and a + w > scratch
+                or a == staging + 112
+                or a < arc + 64
+                and a + w > arc + 56
+            )
+        ] == ([cz, cm, load, copy] if previous else list(sites))
+        check(m.rd(arc - 16, 152) == heap, "Arc storage")
+        check(m.rd(staging, 120) == model, "temporary storage")
+        a, b = m.rd(out + 36, 4), m.rd(arc + 60, 4)
+        seen.add((k1, k2, fill, shift, a, b))
+        if marker is None:
+            words.append(f"{a.hex()}/{b.hex()}")
+    assert len(seen) == (12 if previous else 28)
+    assert (
+        words[:2]
+        == words[2:]
+        == (
+            ["00000000/00000000"] * 2
+            if previous
+            else ["a5a5a5a5/96969696", "5a5a5a5a/69696969"]
+        )
+    )
+    return (mode, tag_pc), sites, words[:2], len(KEYS) * 2 * len(cases)
+
+
 def run(m, role="current", reference=None):
     player = reference is not None
     previous = role == "zero"
@@ -199,136 +442,8 @@ def run(m, role="current", reference=None):
         and thunk.address + thunk.size + thunk.disp == m.pe.image_base + slot_rva,
         "TLS import",
     )
-    seed, handler, queue, weak = [m.alloc(32) for _ in range(4)]
-    rc, arc, box1, box2 = [m.alloc(size) for size in (56, 128, 8, 8)]
-    area = m.alloc(128)
-    out = area + 16
-    log = []
-
-    def tls(index, *_):
-        check(index == 7, "TLS index")
-        log.append("keys")
-        return seed
-
-    def allocate(size, align, *_):
-        check(align == 8, align)
-        log.append(size)
-        return next(allocations)
-
-    def subscribe(obj, name, length, capture):
-        check(obj == handler and length == 20 and m.rq(capture) == rc, "subscription")
-        check(m.rq(rc + 16) == U64, "turn manager borrow")
-        log.append(m.rd(name, length))
-
-    m.hook(get, tls)
     m.hook(shim, lambda *_: None)
-    m.hook(alloc, allocate)
-    m.hook(sub, subscribe)
-    frame = m.SP - 0x60 - (0xD8 if previous else 0xF8)
-    temp = frame + (0x78 if previous else 0x70)
-    source = temp + 4 if previous else frame + 0xB4
-    seen = set()
-    allocations = iter(())
-
-    # Within the original and current frames the same scratch value backs
-    # data+36. The earlier layout clears the entire pair in the temporary.
-    def one(pair, marker, shift):
-        nonlocal allocations
-        initial = pack("<QQ", *pair)
-        advanced = pack("<QQ", (pair[0] + 1) & U64, pair[1])
-        accesses = []
-
-        def observe(u, kind, addr, size, *_):
-            accesses.append((kind == UC_MEM_READ, addr, size, u.reg_read(RIP)))
-
-        def invoke(entry, *args):
-            log.clear()
-            accesses.clear()
-            m.wr(seed, initial)
-            trace = m.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, observe)
-            try:
-                result = m.invoke(entry, *args)[0]
-            finally:
-                m.uc.hook_del(trace)
-            check(m.rd(seed, 16) == advanced, "hash seed consumption")
-            return result
-
-        def touches(field):
-            records = []
-            for read, addr, width, pc in accesses:
-                if addr < field + 4 and field < addr + width:
-                    check(addr <= field and field + 4 <= addr + width, "split word")
-                    records.append((read, pc))
-            return records
-
-        allocations = iter(())
-        m.wr(area, b"\xa5" * 128)
-        m.wr(out + 36 + shift, pack("<I", marker))
-        check(invoke(data, out) == out and log == ["keys"], "direct result")
-        writes = []
-        for read, addr, width, pc in accesses:
-            if addr < area + 128 and area < addr + width:
-                check(not read, ("return buffer read", hex(pc)))
-                writes.extend(range(addr - out, addr - out + width))
-        check(
-            sorted(writes) == [*range(40 if previous else 36), *range(40, 89)],
-            ("direct coverage", writes),
-        )
-        # The TLS accessor in 1.96 is out of line. Check the order of the two
-        # final stores separately from the contents of the completed value.
-        start = 0x51 if old_tls else 0x6C
-        zero = data + (0x4C if previous else start if late else start + 4)
-        mode = data + (0x74 if previous else start + 7 if late else start)
-        check(
-            [pc for read, addr, _, pc in accesses if addr == out + 88] == [mode],
-            "mode store",
-        )
-        check(touches(out + 32) == [(False, zero)], "direct tag")
-        check(
-            touches(out + 36) == ([(False, zero)] if previous else []), "direct payload"
-        )
-        expected = 0 if previous else 0xA5A5A5A5 if shift else marker
-        check(
-            unpack("<4QII", m.rd(out, 40)) == (0, 4, 0, 0, 0, expected),
-            "rotation and timer",
-        )
-        ctrl = m.rq(out + 40)
-        check(m.rd(ctrl, 16) == b"\xff" * 16, "empty table")
-        check(m.rd(out + 48, 41) == bytes(24) + initial + b"\0", "table, keys and mode")
-        allocations = iter((rc, arc, box1, box2))
-        m.wr(rc, b"\x5c" * 56)
-        m.wr(arc, b"\x5c" * 128)
-        m.wr(m.SP - 1024, b"\xa5" * 1024)
-        m.wr(source + shift, pack("<I", marker))
-        check(invoke(outer, handler, queue, weak) == rc, "returned Rc")
-        check(log == [56, "keys", 120, 8, EVENTS[0], 8, EVENTS[1]], log)
-        check(
-            unpack("<7Q", m.rd(rc, 56)) == (1, 4, 0, rc, queue, weak, arc),
-            "manager state",
-        )
-        check(unpack("<QQH", m.rd(arc, 18)) == (1, 1, 0), "Arc and mutex")
-        check(m.rd(arc + 24, 89) == m.rd(out, 89), "independent and inline data")
-        if previous:
-            tag = payload = cyclic + 0x68
-            read, write = cyclic + 0x12F, cyclic + 0x134
-        else:
-            tag, payload = cyclic + 0xB7, cyclic + 0xC7
-            read, write = cyclic + 0x153, cyclic + 0x158
-            check(touches(source) == [(True, cyclic + 0xBF)], "stack source")
-        check(touches(temp) == [(False, tag), (True, read)], "temporary tag")
-        check(
-            touches(temp + 4) == [(False, payload), (True, read)], "temporary payload"
-        )
-        for off in (56, 60):
-            check(touches(arc + off) == [(False, write)], "Arc copy")
-        seen.add((pair, shift, expected))
-
-    for pair in KEYS:
-        for marker in MARKERS:
-            one(pair, marker, 0)
-        for shift in (-4, 4):
-            one(pair, MARKERS[1], shift)
-    check(len(seen) == (6 if previous else 12), "case coverage")
+    exercise(m, data, outer, cyclic, get, alloc, sub, old_tls=old_tls, role=role)
     if player:
         matches = [a == b for a, b in zip(bodies, reference, strict=True)]
         print("normalized lengths and matches", lengths, matches)
@@ -345,7 +460,7 @@ def run(m, role="current", reference=None):
     print(
         role if player else "reference",
         state,
-        "2 key pairs x (4 markers + 2 neighbors)",
+        "2 key pairs x 2 fills x (plain + 4 markers + 2 neighbors)",
     )
     return bodies
 

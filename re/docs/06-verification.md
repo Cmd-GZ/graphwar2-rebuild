@@ -22881,3 +22881,32 @@ for tool in backend_network_history backend_root_history backend_client_history;
 done
 "$P" -B -m unittest discover -s re/tools -p test_desktop_backend_history.py
 ```
+
+## 909. 哪些回合初值来自写入，哪些字节随栈复制
+
+〔观测〕[Windows 十份原件](../fixtures/windows_turn_history.tsv)各从 COFF 定位独立的数据构造 D 和管理器构造 U。U 内进入循环构造 C。表内地址为十六进制 RVA，基址 `0x180000000`。以 2.0.60 为例，D、U、C 分别在 `0x4a6f0`、`0x4b380`、`0x140380`。原件身份取[发行清单](../fixtures/desktop_history.tsv)的完整摘要。[历史对照](../tools/windows_turn_history.py)用已初始化的线程局部存储，替代系统查询、分配及两次订阅，核对捕获对象、独占状态、`new_connection_event` 在 `entity_removed_event` 之前。未运行系统初始化、回调或异常清理。
+
+| Windows 版本 | C 入口至建帧后栈指针差 | 临时体、标志、来源相对建帧后栈指针 | D、U、C 至首个返回的字节数 |
+|---|---|---|---|
+| .45、.47、.48、.50 | `0xe8` | `0x28 / 0x60 / 0xa4` | 94、250、390 |
+| 两份 .53、.54、.56、.57、.60 | `0xf8` | `0x38 / 0x70 / 0xb4` | 101、241、406 |
+
+〔逐位〕仅遮去 RIP 相对数据位移和直接调用的相对位移，三段分别在各组内完全相同。两组 C 的临时体都从 U 入口栈指针减 `0x120` 开始，来源均为该指针减 `0xa4`。以下为十进制字节偏移。
+
+〔观测〕D 只写返回区 `[0,36)` 和 `[40,89)`，末两次在 +88 写模式，再在 +32 写四字节零。C 先在临时体 +56 写零，再从临时体起点 +124 读出四字节，写到 +60。随后写模式。临时体只写 `[0,18)` 和 `[24,113)`，全部 120 B 都复制到堆。临时体 +56 与 +60 经同一次向量写到 `ArcInner` 对应位置。C 不调用 D。
+
+〔逐位〕每份 28 对调用，含两组散列键、两组底色及七种标记。D+36 与堆 +60 的底色分别跟随返回区和栈，第一组为 `a5 / 96`，第二组为 `5a / 69`。直接标记这两个来源时，四种值均原样保留，移到相邻字则不再跟随。临时体另外 13 个单独标记的间隙字节也随复制到堆。比较覆盖完整返回区、临时体、堆对象及两侧哨兵。
+
+〔逐位〕复跑 §745 的三份采用当前声明顺序的玩家库及四份控制库，再用 §907 的八份玩家库做同一组调用。§907 的八份均符合上述存储观察，U、C 归一化后与原件后组相同，D 为 129 B。§745 的显式清零库连 +36 一起写零，调换声明的三库先写标志再写模式。把两种控制库各当作当前玩家库运行均被拒绝。
+
+〔推断〕这些观察支持 §745 的声明顺序和可选截止时间。未启用时不能把 +36 解释成可读取的 Rust 值。〔未知〕`Option<u32>` 与同形自定义枚举仍未区分。C-38 保留。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/windows_turn_history.py --check
+"$P" -B -m unittest discover -s re/tools -p test_windows_turn_history.py
+# 另复跑 §745。WIN8 为 §907 表内八个 DLL 路径组成的 Bash 数组。
+args=()
+for dll in "${WIN8[@]}"; do args+=(--player "$dll"); done
+test "${#args[@]}" -eq 16 && "$P" -B re/tools/turn_init_windows_player.py --check "${args[@]}"
+```
