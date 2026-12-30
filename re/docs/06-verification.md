@@ -10382,7 +10382,7 @@ done
 
 〔观测〕以 `d45789c7` 的 Linux 开发库和无诊断调试玩家库分别与 2.0.60 比较，每端每条轨迹均先有三个空帧，暂停九帧，四次单发位于 20、101、150、176 tick。另在开发库对照两侧将挂接推迟 550 ms，仍有相同的三个空帧。仅在开发库让测试端一直不发放行标记，十秒后场景以 6 退出，未提交结果。
 
-〔逐位〕两对正常跟踪和一对延迟跟踪中，水平线每对共有 4,991 个立体声帧，斜线每对共有 10,879 个，公共前缀每声道相同。斜线复原侧分别有 11,007、11,007、12,415 帧，混音总长度有别。〔未知〕§357 首次异常发生时的线程和阶段仍无历史记录，C-32 保留。
+〔逐位〕两对正常跟踪和一对延迟跟踪中，水平线每对共有 4,991 个立体声帧，斜线每对共有 10,879 个，公共前缀每声道相同。斜线复原侧分别有 11,007、11,007、12,415 帧，混音总长度有别。〔未知〕§357 首次异常发生时的线程和阶段仍无历史记录，C-32 保留。改用场景帧号独立计数的回归见[§837](#837-由场景帧号核对音频回调)。
 
 从独立回环环境运行，两个目录各含已导入的场景与对应调试库。
 
@@ -20631,4 +20631,38 @@ done
 "$P" -B re/tools/room_recorder_pair.py --check --player "$LINUX" --player "$VIDEO" \
   --player "$LEGACY" --player "$MIXED"
 PYTHONPATH=re/tools "$P" -B -m unittest test_recorder_boundaries test_replay_storage_pair
+```
+
+## 837. 由场景帧号核对音频回调
+
+〔观测〕[逐帧检查](../tools/audio_frame_scene.py)在 [§370](#370-音频探针首帧和安装时机) 的合成回放中记录 Godot 放行、点击、暂停、恢复和清理时的 `Engine.get_process_frames()`。脚本在根节点处理前从 `process_frame` 恢复。请求清理的当帧仍会处理根节点。跟踪端在根帧退出后交付整帧，逐一核对连续序号、同一线程、一次音频进出和 PCM 所属帧。总数含首尾两帧。这样可以检出整个首帧或末帧的遗漏，单看成对的进出次数无法排除这两种遗漏。
+
+〔观测〕使用 `fd2693fe` 的 Linux 开发库、无诊断调试玩家库，与 2.0.60 Linux 原件各跑两条轨迹。每种组合另做一次安装前等待 550 ms 的对照。16 次独立运行各有三个无客户端帧、首次填充后连续九帧暂停、24 次弱回调，单发在 20、101、150、176 tick。按首次到达或越过的 tick 核对回调。首批 18 次来自预放到 20 的状态和士兵，随后到 21 有一次状态，22 有三次特效，176 有一次移除，211 有一次状态。同一帧的同类回调仍只核对次数、调用路径、事件指针沿用与引用变化，不据此区分同类事件的载荷。
+
+〔观测〕首批 14 个待播项先查询一次即启动一项，再逐项查询清理，仅留一项。后续每帧用上次留下的条数加本次入队数核对入口长度，未到期项不查询，遇到第一项新启动即结束首轮，清理仍查询全部已到期项。混音完成时刻可变，不固定每个 MP3 退出在哪一帧。
+
+〔逐位〕下表给出每对立体声 PCM 的公共前缀长度，每帧两个声道都比较原始位型。〔观测〕两端根帧总数各在 446 至 449 之间。一次斜线跟踪两端分别有 10,879、12,415 个立体声帧，表中不计多出的尾部。
+
+| 对照库 | 安装等待 | 水平线 | 斜线 |
+|---|---|---:|---:|
+| 开发 | 0 ms | 4,991 | 10,879 |
+| 开发 | 550 ms | 4,991 | 10,879 |
+| 调试玩家 | 0 ms | 3,583 | 10,879 |
+| 调试玩家 | 550 ms | 4,991 | 10,879 |
+
+〔观测〕另在两组库的两条轨迹两端分别抽掉首个空帧、首次有客户端帧、首次填充帧、暂停末帧和清理帧。也分别把从零起第 0、16、18、21、22、23 个回调移迟一帧。八次跟踪派生的 40 个缺帧、48 个移帧对照全部被拒绝。普通与录像优化库另做无挂钩的播放状态检查，不计为 PCM 对照。〔未知〕没有重现 [§357](#357-调试场景的三种差异) 首次失败的现场，不能认定旧例的原因，保留 C-32。
+
+沿用 §370 的独立回环与已导入目录。调试玩家库使用 `cargo build --offline --locked -p gw2-rebuild --lib --no-default-features --features player-build`。
+
+```sh
+for delay in 0 550; do
+  "$P" -B re/tools/audio_frame_scene.py --check --client "$DEBUG_CLIENT" --install-delay-ms "$delay" || exit 1
+  "$P" -B re/tools/audio_frame_scene.py --check --client "$PLAYER_DEBUG_CLIENT" --player --install-delay-ms "$delay" || exit 1
+done
+for client in "$PLAYER_CLIENT" "$VIDEO_CLIENT"; do
+  "$P" -B re/tools/audio_frame_scene.py --check --client "$client" --ui-only || exit 1
+done
+"$P" -B re/tools/audio_frame_scene.py --check --negative --client "$DEBUG_CLIENT" || exit 1
+"$P" -B re/tools/audio_frame_scene.py --check --negative --client "$PLAYER_DEBUG_CLIENT" --player || exit 1
+PYTHONPATH=re/tools "$P" -B -m unittest test_audio_frame_scene test_audio_mix_scene
 ```
