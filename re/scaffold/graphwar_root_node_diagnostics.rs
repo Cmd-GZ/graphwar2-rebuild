@@ -2061,7 +2061,7 @@ impl GraphwarRootNode {
             let turns = turns.borrow();
             let data = turns.data.lock().unwrap();
             match data.players.get(&pid) {
-                Some(entry) => entry.soldiers.len() as i64,
+                Some(entry) => entry.ids.len() as i64,
                 None => -1,
             }
         })

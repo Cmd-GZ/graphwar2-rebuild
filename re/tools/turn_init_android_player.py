@@ -137,10 +137,19 @@ class Constructor:
         self.alloc, self.shim = outer[0x68], outer[0x5C]
         prefix = owner + "::subscribe_to_events_event_handler::"
         self.callbacks = []
+        # Legacy names need sizes to distinguish the two entries. v0 also names the index.
+        allow_body = not legacy and rustc_196(path)
+        spans = []
         for i in range(2):
             cb = prefix + ("{{closure}}" if legacy else f"{{closure#{i}}}")
-            [entry] = [p for p, fs in table.items() if (cb, (44, 48)[i]) in fs]
+            if allow_body:
+                [(entry, size)] = [(p, k) for p, fs in table.items() for n, k in fs if n == cb]
+                spans.append(size)
+            else:
+                [entry] = [p for p, fs in table.items() if (cb, (44, 48)[i]) in fs]
             self.callbacks.append(entry)
+        if allow_body:
+            check(spans in ([44, 48], [324, 324]), ("v0 callback sizes", spans))
         print(
             sha256(self.m.data).hexdigest(),
             "legacy" if legacy else "v0",

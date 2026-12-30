@@ -176,7 +176,7 @@ struct GateManagers {
 
 impl GateManagers {
     fn use_sequential_fallback(&self, data: &crate::graphwar_turn_manager::GraphwarTurnData) -> bool {
-        self.sequential_fallback && data.mode.is_sequential() && data.rotation.0.is_empty()
+        self.sequential_fallback && data.mode.is_sequential() && data.rotation.ids.is_empty()
     }
 
     fn current_players(&self) -> Vec<u32> {
@@ -195,7 +195,7 @@ impl GateManagers {
             return data
                 .players
                 .values()
-                .filter_map(|holder| holder.soldiers.get(holder.current).copied())
+                .filter_map(|holder| holder.ids.get(holder.current).copied())
                 .collect();
         }
         data.get_current_turn_soldiers()
@@ -1423,7 +1423,7 @@ impl EntityDrawer {
         if let Some(gate) = gate {
             let turn = gate.turn.borrow();
             let data = turn.data.lock().unwrap();
-            for &id in &data.rotation.0 {
+            for &id in &data.rotation.ids {
                 out.push(i64::from(id));
             }
         }
@@ -1439,7 +1439,7 @@ impl EntityDrawer {
             Some(gate) => {
                 let turn = gate.turn.borrow();
                 let data = turn.data.lock().unwrap();
-                data.rotation.0.get(data.rotation.1).map_or(-1, |&id| i64::from(id))
+                data.rotation.ids.get(data.rotation.current).map_or(-1, |&id| i64::from(id))
             }
             None => -1,
         }
@@ -1454,7 +1454,7 @@ impl EntityDrawer {
             Some(gate) => {
                 let turn = gate.turn.borrow();
                 let data = turn.data.lock().unwrap();
-                data.mode.is_sequential() && data.rotation.0.get(data.rotation.1).is_some()
+                data.mode.is_sequential() && data.rotation.ids.get(data.rotation.current).is_some()
             }
             None => false,
         }
@@ -1534,7 +1534,7 @@ impl EntityDrawer {
             if ids.is_empty() {
                 data.players.remove(&pid);
             } else {
-                data.players.insert(pid, TurnHolder { soldiers: ids, current: 0 });
+                data.players.insert(pid, TurnHolder { ids, current: 0 });
             }
         }
         self.base_mut().queue_redraw();
@@ -1557,13 +1557,13 @@ impl EntityDrawer {
             let turn = gate.turn.borrow();
             let mut data = turn.data.lock().unwrap();
             data.players.get_mut(&pid).and_then(|holder| {
-                let n = holder.soldiers.len();
+                let n = holder.ids.len();
                 if n == 0 {
                     return None;
                 }
                 for _ in 0..n {
                     holder.current = holder.current.wrapping_add(1) % n;
-                    let sid = holder.soldiers[holder.current];
+                    let sid = holder.ids[holder.current];
                     if life.borrow().get_alive(sid) == Some(true) {
                         return Some(i64::from(sid));
                     }

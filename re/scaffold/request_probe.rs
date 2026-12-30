@@ -79,7 +79,7 @@ mod tests {
                 .data
                 .lock()
                 .unwrap()
-                .rotation.0
+                .rotation.ids
                 .push(7);
             let queue = client.event_queue.clone();
             let fire =

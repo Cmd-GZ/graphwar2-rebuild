@@ -380,8 +380,8 @@ fn one_crater_truncates_both_paths_for_the_same_shooter() {
         ..Default::default()
     };
     for player in [7, 8] {
-        turn.rotation.0.push(player);
-        turn.players.insert(player, TurnHolder { soldiers: vec![101], current: 0 });
+        turn.rotation.ids.push(player);
+        turn.players.insert(player, TurnHolder { ids: vec![101], current: 0 });
     }
     let cfg = GraphwarShotCalculator {
         step: 0.5,
@@ -490,11 +490,11 @@ fn phase5_guide05_settlement_5_rows_match_unicorn_hits_misses_paths() {
         let parsed = MathFunction::from_text(expr);
         for (idx, &shooter_id) in active.iter().enumerate() {
             let pid = 7 + idx as u32;
-            turn_data.rotation.0.push(pid);
+            turn_data.rotation.ids.push(pid);
             turn_data.players.insert(
                 pid,
                 TurnHolder {
-                    soldiers: vec![shooter_id],
+                    ids: vec![shooter_id],
                     current: 0,
                 },
             );
@@ -1058,7 +1058,7 @@ fn waved_mode_and_turn_manager_offsets_and_deltas_match_unicorn() {
     {
         let tm = turn_mgr.borrow();
         let data = tm.data.lock().unwrap();
-        assert_eq!(data.players[&pid].soldiers, soldier_order);
+        assert_eq!(data.players[&pid].ids, soldier_order);
         assert_eq!(
             data.players[&pid].current,
             p16["cursor_after_3_inserts"].as_u64().unwrap() as usize
@@ -1085,8 +1085,8 @@ fn waved_mode_and_turn_manager_offsets_and_deltas_match_unicorn() {
         let ft = fresh_turn.borrow();
         let data = ft.data.lock().unwrap();
         assert_eq!(data.players[&pid].current, 0);
-        assert_eq!(data.players[&pid].soldiers.len(), soldier_order.len());
-        let mut sorted_got = data.players[&pid].soldiers.clone();
+        assert_eq!(data.players[&pid].ids.len(), soldier_order.len());
+        let mut sorted_got = data.players[&pid].ids.clone();
         let mut sorted_exp = soldier_order.clone();
         sorted_got.sort_unstable();
         sorted_exp.sort_unstable();
@@ -1252,11 +1252,11 @@ fn waved_ai_mode_dispatch_and_manager_writeback_match_unicorn() {
                     .data
                     .clone();
                 let mut t = turn_arc.lock().unwrap();
-                t.rotation.0 = vec![7];
+                t.rotation.ids = vec![7];
                 t.players.insert(
                     7,
                     TurnHolder {
-                        soldiers: vec![101],
+                        ids: vec![101],
                         current: 0,
                     },
                 );
@@ -1655,11 +1655,11 @@ fn waved_ai_obstacles_passthrough_and_target_independence_match_unicorn() {
                     .data
                     .clone();
                 let mut t = turn_arc.lock().unwrap();
-                t.rotation.0 = vec![7];
+                t.rotation.ids = vec![7];
                 t.players.insert(
                     7,
                     TurnHolder {
-                        soldiers: vec![101],
+                        ids: vec![101],
                         current: 0,
                     },
                 );

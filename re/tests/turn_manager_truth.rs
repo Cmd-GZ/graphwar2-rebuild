@@ -24,12 +24,12 @@ struct State {
 
 impl State {
     fn verify(&self, data: &GraphwarTurnData) {
-        assert_eq!(data.rotation.0, self.order);
-        assert_eq!(data.rotation.1, self.current);
+        assert_eq!(data.rotation.ids, self.order);
+        assert_eq!(data.rotation.current, self.current);
         assert_eq!(data.players.len(), self.entries.len());
         for (pid, soldiers, index) in &self.entries {
             let entry = &data.players[pid];
-            assert_eq!(entry.soldiers, *soldiers);
+            assert_eq!(entry.ids, *soldiers);
             assert_eq!(entry.current, *index);
         }
     }
@@ -302,10 +302,10 @@ fn turn_lists_keep_empty_players_and_skip_their_soldiers() {
             .zip(data.players.keys().copied())
             .collect();
         let rename = |id: &u32| players.get(id).copied().unwrap_or(*id);
-        data.rotation.0 = state.order.iter().map(rename).collect();
-        data.rotation.1 = state.current;
+        data.rotation.ids = state.order.iter().map(rename).collect();
+        data.rotation.current = state.current;
         for (id, soldiers, current) in state.entries {
-            *data.players.get_mut(&rename(&id)).unwrap() = TurnHolder { soldiers, current };
+            *data.players.get_mut(&rename(&id)).unwrap() = TurnHolder { ids: soldiers, current };
         }
         *turns.data.lock().unwrap() = data;
         for (mode, lists) in results.into_iter().enumerate() {
@@ -545,7 +545,7 @@ fn nested_turn_draws_do_not_replace_the_enclosing_room_stream() {
         // Missing team assignments are checked by the bounded instruction probe.
         let mut turns = rig.turns.borrow_mut();
         ServerScope::with_turn_words(&rig.queue, || 0).during(|| turns.initialize_players_turns());
-        assert_eq!(turns.data.lock().unwrap().rotation.0, [1, 2]);
+        assert_eq!(turns.data.lock().unwrap().rotation.ids, [1, 2]);
         pm.borrow_mut().players.remove(&1);
         turns.initialize_players_turns();
         expected.next_u64();

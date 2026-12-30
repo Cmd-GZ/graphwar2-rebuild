@@ -424,11 +424,11 @@ impl Case {
         }
         {
             let mut t = turns.lock().unwrap();
-            t.rotation.0 = vec![7];
+            t.rotation.ids = vec![7];
             t.players.insert(
                 7,
                 TurnHolder {
-                    soldiers: vec![101],
+                    ids: vec![101],
                     current: 0,
                 },
             );

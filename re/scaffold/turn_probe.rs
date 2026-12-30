@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 impl TurnHolder {
     fn select(&mut self, alive: &mut impl FnMut(u32) -> bool) -> Option<u32> {
         // Advance the cursor before testing liveness; wraps back to the starting index if none are alive.
-        for _ in 0..self.soldiers.len() {
-            self.current = self.current.wrapping_add(1) % self.soldiers.len();
-            let id = self.soldiers[self.current];
+        for _ in 0..self.ids.len() {
+            self.current = self.current.wrapping_add(1) % self.ids.len();
+            let id = self.ids[self.current];
             if alive(id) {
                 return Some(id);
             }
@@ -34,9 +34,9 @@ impl GraphwarTurnData {
         match self.mode {
             TurnMode::SequentialTurns => {
                 // Skip removed players and players with no living soldiers, scanning at most one full cycle.
-                for _ in 0..self.rotation.0.len() {
-                    self.rotation.1 = self.rotation.1.wrapping_add(1) % self.rotation.0.len();
-                    let id = self.rotation.0[self.rotation.1];
+                for _ in 0..self.rotation.ids.len() {
+                    self.rotation.current = self.rotation.current.wrapping_add(1) % self.rotation.ids.len();
+                    let id = self.rotation.ids[self.rotation.current];
                     if let Some(sid) = self.players.get_mut(&id).and_then(|p| p.select(&mut alive))
                     {
                         announce(id, sid);

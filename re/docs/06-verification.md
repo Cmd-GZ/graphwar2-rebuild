@@ -18091,7 +18091,7 @@ L+=(--player "$LEGACY_SO")
 
 〔逐位〕每版在构造栈槽分别填 0、1、`0xa1b2c3d4`、`0xffffffff`。数据体 `+32` 为零，`+36` 跟着标记改变。只改前后相邻的字则保持底值 `0xa5a5a5a5`。六种模式各送入截止值 0、1、`u32::MAX`。18 例都写入所给值，无限时的读入口仍带出该字，发布时改用零。上述四次初建和 18 例入站分别检查两个调用者的分支，共 44 次。只执行来包分派后的片段，替代分配、哈希键初始化、模块查找及入队边界。不要在 Rust 中读取 `None` 的载荷。
 
-〔推断〕[玩家实现](../../src/graphwar_turn_manager.rs)采用 `(Vec<u32>, usize)` 保存出场顺序与游标，随后声明玩家表、模式和 `Option<u32>` 截止时间。按此顺序，自然布局的偏移为 0、24、40、88、32，总长 96 B。最初没有时间，轮换关闭时只撤去有效标志，接收关闭时仍可能带入第二个字。研究配置用[两个显式的字](../scaffold/turnstate.rs)记录这些状态和非规范标志，供原始字探针使用。合法值走同一组调用者，不能据研究配置的初始化推断玩家库的写入。
+〔推断〕本节当时的[玩家实现](../../src/graphwar_turn_manager.rs)采用 `(Vec<u32>, usize)` 保存出场顺序与游标（[§861](#861-玩家轮转和士兵轮转能否共用一种容器) 改为 `TurnHolder`），随后声明玩家表、模式和 `Option<u32>` 截止时间。按此顺序，自然布局的偏移为 0、24、40、88、32，总长 96 B。最初没有时间，轮换关闭时只撤去有效标志，接收关闭时仍可能带入第二个字。研究配置用[两个显式的字](../scaffold/turnstate.rs)记录这些状态和非规范标志，供原始字探针使用。合法值走同一组调用者，不能据研究配置的初始化推断玩家库的写入。
 
 〔逐位〕只遮去 RIP 相对寻址和直接调用的位移，2.0.54、2.0.60 的管理器构造、循环构造、读取、设置和房间 `handle_tick` 五段依次相同（345、552、273、457、813 B）。以 Rust 1.96.0、v0 符号编译的普通玩家库前四段也相同，另验构造和入队实际指向及六次栈标记试验。未据此认定房间整段、其余调用目标或整个二进制相同。
 
@@ -21466,4 +21466,42 @@ cargo test --locked --offline -p gw2-re --features player-build --test graphwar_
 "$P" -B re/tools/selftest_effect_sample.py --check --client "$DEBUG"
 "$P" -B re/tools/selftest_effect_sample.py --check --client "$DEBUG" \
     --capture-dir "$LEVEL_CAPTURE" --flow-capture-dir "$FLOW_CAPTURE"
+```
+
+## 861. 玩家轮转和士兵轮转能否共用一种容器
+
+〔观测〕[游标检查](../tools/turn_rotation_bounds.py)在 Linux 2.0.60 的 `0x4627c0` 和 `0x4628d0`、Android 的 `0x499c74` 和 `0x499d7c`、Windows 2.0.50 和 2.0.60、四版 macOS 的两个架构上分别执行取当前玩家与士兵的路径。12 份原件都能区分四处检查。玩家查询中的玩家下标来自 `80:75`，士兵查询中的玩家下标及顺序、同时两处士兵下标依次来自 `98:73`、`102:79`、`110:75`。
+
+〔逐位〕每份原件和改前改后共 10 份普通玩家库各做 12 次越界与 9 次成功对照，越界时停在边界检查入口。保留低 32 位、只改高位也能触发越界，传入的下标没有截断。两种轮转都使用 64 位游标。〔未知〕这些是合成表，不能推断正常对局能走到失败分支。仅靠下标宽度也不能区分元组和结构体。
+
+### 861.1. 用独立析构符号检验声明
+
+〔观测〕[Windows 比较](../tools/turn_rotation_symbols.py)区分玩家表里的 `TurnHolder` 和一个独立的析构入口。两份原件均保留 `drop_in_place<TurnHolder>`，地址为 `0x1800dfea0`、`0x180065620`。以同一 Windows GNU 工具链、rustc 1.96.0 和 `player-build` 交替编译两次旧声明和两次新声明。旧声明用 `(Vec<u32>, usize)` 表示玩家轮转，新声明复用士兵轮转的 `TurnHolder`，两者的玩家表值类型始终相同。每次都在 DLL 和相应的 `rlib` 里看到独立符号随玩家轮转类型切换，八个邻居的名字、种类和相对偏移相同。调换两份 `rlib` 会被拒绝。相同源码两次的 `rlib` 逐字节相同，DLL 只排除 COFF 时间戳。
+
+〔逐位〕独立析构的 28 字节只去掉尾跳的四字节位移即一致。每个独立入口和包含回合数据的 `ArcInner` 析构入口各跑 36 次，核对是否释放及所释放的地址、大小、对齐。外层没有调用该独立入口。只遮去 RIP 相对寻址和直接调用的位移，九个完整运行时函数区间在改动前后相同。数据、管理器及循环构造，截止读取、设置及 `send_all_info_events` 六段也与 2.0.60 相同。其余三段仍不同。
+
+| 区间 | Windows 2.0.60 字节 | 本次两种声明的字节 |
+|---|---:|---:|
+| `next_turn` | 2937 | 2985 |
+| `set_turn` | 1189 | 1146 |
+| 房间 `handle_tick` | 780 | 758 |
+
+〔推断〕在[轮转实现](../../src/graphwar_turn_manager.rs)中复用 `TurnHolder`。玩家与士兵的编号向量统一记为 `ids`，两个游标仍分开维护。独立符号随声明变化比同形指令更能区分候选。〔未知〕未证实该符号一定由原件的轮转字段产生。字段名、可见性、布局属性和截止字段的具体枚举仍不能唯一确定，C-38 继续开放。
+
+### 861.2. 构造与快照的反例
+
+〔观测〕[Android 构造检查](../tools/turn_init_android_player.py)在原有短回调之外，仅对有 rustc 1.96.0 标记和 v0 具名序号的两处回调另识别 324、324 字节组合。保留原来的 44、48 字节检查和存储缺失反例。四份 Android 玩家库分别通过四个栈标记及两个相邻字对照。未重跑旧的双字声明。Linux 1.96.0 两份快照都整字读取，1.99.1 两份都拆开读取，交叉指定宽度的四次运行均被拒绝，沿用 [§824](#824-回合轮转的释放与快照的读取宽度) 的分组。
+
+先用相同工具链构建本节改动前后的未剥离 release 玩家库。`OLD_DLL` 与 `NEW_DLL` 分别配对同次编译的 `rlib`。`SO96`、`SO99` 为两版 Linux 库，`ARM` 为 Android 库，`--player` 可重复传入。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/turn_rotation_bounds.py --check --negative \
+    --player "$SO96" --player "$SO99" --player "$ARM" --player "$NEW_DLL"
+"$P" -B re/tools/turn_rotation_symbols.py --check \
+    --previous "$OLD_DLL" "$OLD_RLIB" --player "$NEW_DLL" "$NEW_RLIB"
+"$P" -B re/tools/turn_init_android_player.py --check --negative --player "$ARM"
+"$P" -B re/tools/turn_init_windows_player.py --check --player "$NEW_DLL"
+"$P" -B re/tools/turn_getter_image.py --check --negative --player "$SO96" --player "$SO99"
+"$P" -B re/tools/turn_snapshot_words.py --check --negative --wide-player "$SO96" --split-player "$SO99"
 ```

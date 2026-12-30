@@ -98,7 +98,7 @@ fn request_receipts_only_count_new_events_on_the_attached_client() {
             assert_eq!((q.len(), q.staged_len()), (0, 0));
         }
         handler.borrow_mut().connection_id = Some(0);
-        turns.borrow().data.lock().unwrap().rotation.0.push(7);
+        turns.borrow().data.lock().unwrap().rotation.ids.push(7);
         assert!(live.send_add_bot(25));
         assert!(live.send_chat(""));
         assert!(live.send_function_update("x"));
@@ -106,7 +106,7 @@ fn request_receipts_only_count_new_events_on_the_attached_client() {
         handler.borrow_mut().connection_id = None;
         assert!(!live.send_add_bot(25));
         assert!(!live.send_chat(""));
-        turns.borrow().data.lock().unwrap().rotation.0.clear();
+        turns.borrow().data.lock().unwrap().rotation.ids.clear();
         assert!(!live.send_function_update("x"));
         assert!(!live.send_function_fire("x\0π"));
         {
@@ -142,7 +142,7 @@ fn request_receipts_only_count_new_events_on_the_attached_client() {
                 ]
             );
         }
-        turns.borrow().data.lock().unwrap().rotation.0.push(7);
+        turns.borrow().data.lock().unwrap().rotation.ids.push(7);
         bots.borrow_mut().add_computer_player(7, 0, 0, 0, 0);
         queue.borrow_mut().clear();
         assert!(!live.send_function_update("bot"));

@@ -73,11 +73,11 @@ impl TurnMode {
     }
 }
 
-/// Per-player soldier roster and active soldier cursor.
+/// A rotation over players or over one player's soldiers.
 #[repr(C)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TurnHolder {
-    pub soldiers: Vec<u32>,
+    pub ids: Vec<u32>,
     pub current: usize,
 }
 
@@ -90,7 +90,7 @@ use crate::_scaffold::turnstate::RawDeadline as Deadline;
 #[cfg_attr(not(feature = "player-build"), repr(C))]
 #[derive(Debug, Default, Clone)]
 pub struct GraphwarTurnData {
-    pub rotation: (Vec<u32>, usize),
+    pub rotation: TurnHolder,
     #[cfg(not(feature = "player-build"))]
     pub end_of_turn_tick: Deadline,
     pub players: HashMap<u32, TurnHolder>,
@@ -103,7 +103,7 @@ impl GraphwarTurnData {
     pub fn new() -> Self {
         Self {
             mode: TurnMode::SequentialTurns,
-            rotation: (Vec::new(), 0),
+            rotation: TurnHolder::default(),
             players: HashMap::new(),
             end_of_turn_tick: Deadline::default(),
         }
@@ -114,8 +114,8 @@ impl GraphwarTurnData {
         let mut players = Vec::new();
         match self.mode {
             TurnMode::SequentialTurns => {
-                if !self.rotation.0.is_empty() {
-                    players.push(self.rotation.0[self.rotation.1]);
+                if !self.rotation.ids.is_empty() {
+                    players.push(self.rotation.ids[self.rotation.current]);
                 }
             }
             TurnMode::SimultaneousTurns => {
@@ -130,20 +130,20 @@ impl GraphwarTurnData {
         let mut soldiers = Vec::new();
         match self.mode {
             TurnMode::SequentialTurns => {
-                if self.rotation.0.is_empty() {
+                if self.rotation.ids.is_empty() {
                     return soldiers;
                 }
-                let Some(player) = self.players.get(&self.rotation.0[self.rotation.1]) else {
+                let Some(player) = self.players.get(&self.rotation.ids[self.rotation.current]) else {
                     return soldiers;
                 };
-                if !player.soldiers.is_empty() {
-                    soldiers.push(player.soldiers[player.current]);
+                if !player.ids.is_empty() {
+                    soldiers.push(player.ids[player.current]);
                 }
             }
             TurnMode::SimultaneousTurns => {
                 for player in self.players.values() {
-                    if !player.soldiers.is_empty() {
-                        soldiers.push(player.soldiers[player.current]);
+                    if !player.ids.is_empty() {
+                        soldiers.push(player.ids[player.current]);
                     }
                 }
             }
@@ -152,12 +152,12 @@ impl GraphwarTurnData {
     }
 
     fn announce(&mut self, player_id: u32, soldier_id: u32) {
-        self.rotation.1 = find_or_append(&mut self.rotation.0, player_id);
+        self.rotation.current = find_or_append(&mut self.rotation.ids, player_id);
         if soldier_id == 0 {
             self.players.remove(&player_id);
         } else {
             let player = self.players.entry(player_id).or_default();
-            player.current = find_or_append(&mut player.soldiers, soldier_id);
+            player.current = find_or_append(&mut player.ids, soldier_id);
         }
     }
 }
@@ -187,8 +187,8 @@ const _: () = {
     assert!(std::mem::size_of::<TurnHolder>() == 32);
     assert!(std::mem::offset_of!(TurnHolder, current) == 0x18);
     assert!(std::mem::offset_of!(GraphwarTurnManager, data) == 0x18);
-    assert!(std::mem::offset_of!(GraphwarTurnData, rotation.0) == 0);
-    assert!(std::mem::offset_of!(GraphwarTurnData, rotation.1) == 0x18);
+    assert!(std::mem::offset_of!(GraphwarTurnData, rotation.ids) == 0);
+    assert!(std::mem::offset_of!(GraphwarTurnData, rotation.current) == 0x18);
     assert!(std::mem::offset_of!(GraphwarTurnData, end_of_turn_tick) == 0x20);
 
     assert!(std::mem::offset_of!(GraphwarTurnData, players) == 0x28);
@@ -266,16 +266,17 @@ impl GraphwarTurnManager {
             };
             match data.mode {
                 TurnMode::SequentialTurns => {
-                    'players: for _ in 0..data.rotation.0.len() {
+                    'players: for _ in 0..data.rotation.ids.len() {
                         let life = life.borrow();
-                        data.rotation.1 = data.rotation.1.wrapping_add(1) % data.rotation.0.len();
-                        let id = data.rotation.0[data.rotation.1];
+                        data.rotation.current =
+                            data.rotation.current.wrapping_add(1) % data.rotation.ids.len();
+                        let id = data.rotation.ids[data.rotation.current];
                         let Some(player) = data.players.get_mut(&id) else {
                             continue;
                         };
-                        for _ in 0..player.soldiers.len() {
-                            player.current = player.current.wrapping_add(1) % player.soldiers.len();
-                            let sid = player.soldiers[player.current];
+                        for _ in 0..player.ids.len() {
+                            player.current = player.current.wrapping_add(1) % player.ids.len();
+                            let sid = player.ids[player.current];
                             if life.get_alive(sid) == Some(true) {
                                 announce(id, sid);
                                 break 'players;
@@ -286,9 +287,9 @@ impl GraphwarTurnManager {
                 TurnMode::SimultaneousTurns => {
                     let mut removed = Vec::new();
                     'players: for (&id, player) in &mut data.players {
-                        for _ in 0..player.soldiers.len() {
-                            player.current = player.current.wrapping_add(1) % player.soldiers.len();
-                            let sid = player.soldiers[player.current];
+                        for _ in 0..player.ids.len() {
+                            player.current = player.current.wrapping_add(1) % player.ids.len();
+                            let sid = player.ids[player.current];
                             let life = life.borrow();
                             if life.get_alive(sid) == Some(true) {
                                 announce(id, sid);
@@ -402,7 +403,7 @@ impl GraphwarTurnManager {
         // Every registered player is expected to have a team. An unassigned
         // player stays in the list and is looked up again under the same lock.
         let mut data = self.data.lock().unwrap();
-        data.rotation.0.clear();
+        data.rotation.ids.clear();
         while !players.is_empty() {
             for side in [GraphwarTeam::Team1, GraphwarTeam::Team2] {
                 if let Some(i) = players.iter().position(|&pid| {
@@ -411,16 +412,16 @@ impl GraphwarTurnManager {
                     let team = teams.borrow().get_team(pid);
                     team == Some(side)
                 }) {
-                    data.rotation.0.push(players[i]);
+                    data.rotation.ids.push(players[i]);
                     players.remove(i);
                 }
             }
         }
 
-        let shift = (thread_rng().gen::<f64>() * data.rotation.0.len() as f64) as usize;
+        let shift = (thread_rng().gen::<f64>() * data.rotation.ids.len() as f64) as usize;
         for _ in 0..shift {
-            let player = data.rotation.0.remove(0);
-            data.rotation.0.push(player);
+            let player = data.rotation.ids.remove(0);
+            data.rotation.ids.push(player);
         }
     }
 
@@ -434,7 +435,7 @@ impl GraphwarTurnManager {
                 GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
             let soldiers = owners.borrow().get_soldiers_from_owner(pid);
             let mut data = self.data.lock().unwrap();
-            data.players.insert(pid, TurnHolder { soldiers, current: 0 });
+            data.players.insert(pid, TurnHolder { ids: soldiers, current: 0 });
         }
     }
 

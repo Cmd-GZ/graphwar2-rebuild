@@ -321,8 +321,8 @@ impl GraphwarFunctionEvolutionator {
             life.set(id, true, None);
         }
         let mut turn = GraphwarTurnData::default();
-        turn.rotation.0.push(owner);
-        turn.players.insert(owner, TurnHolder { soldiers: vec![owner], current: 0 });
+        turn.rotation.ids.push(owner);
+        turn.players.insert(owner, TurnHolder { ids: vec![owner], current: 0 });
         Self::new(
             ctx.mask.to_vec(),
             Arc::new(Mutex::new(pos)),

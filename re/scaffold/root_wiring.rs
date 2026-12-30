@@ -806,7 +806,7 @@ impl RootWiring {
                         .iter()
                         .filter_map(|&s| u32::try_from(s).ok())
                         .collect();
-                    data.players.insert(player_id, TurnHolder { soldiers, current: 0 });
+                    data.players.insert(player_id, TurnHolder { ids: soldiers, current: 0 });
                 }
             }
         }
@@ -1287,18 +1287,18 @@ impl RootWiring {
                 let t = turn.borrow();
                 let mut data = t.data.lock().unwrap();
                 let saved = (
-                    data.rotation.0.clone(),
-                    data.rotation.1,
+                    data.rotation.ids.clone(),
+                    data.rotation.current,
                     data.mode,
                     data.end_of_turn_tick,
                 );
                 data.mode = TurnMode::SequentialTurns;
-                data.rotation.0 = vec![9021];
-                data.rotation.1 = 0;
+                data.rotation.ids = vec![9021];
+                data.rotation.current = 0;
                 data.players.insert(
                     9021,
                     TurnHolder {
-                        soldiers: vec![9022, 9023],
+                        ids: vec![9022, 9023],
                         current: 0,
                     },
                 );
@@ -1346,8 +1346,8 @@ impl RootWiring {
                 let t = turn.borrow();
                 let mut data = t.data.lock().unwrap();
                 (
-                    data.rotation.0,
-                    data.rotation.1,
+                    data.rotation.ids,
+                    data.rotation.current,
                     data.mode,
                     data.end_of_turn_tick,
                 ) = saved;
@@ -2560,8 +2560,8 @@ mod tests {
         {
             let turns_ref = turns.borrow();
             let data = turns_ref.data.lock().unwrap();
-            assert_eq!(data.players.get(&1).map(|p| p.soldiers.len()), Some(2));
-            assert_eq!(data.players.get(&2).map(|p| p.soldiers.len()), Some(1));
+            assert_eq!(data.players.get(&1).map(|p| p.ids.len()), Some(2));
+            assert_eq!(data.players.get(&2).map(|p| p.ids.len()), Some(1));
         }
         let history = wiring.history().expect("FunctionHistoryRecorder 取不回来");
         assert_eq!(std::mem::size_of_val(&*history.borrow()), 48, "原版 FunctionHistoryRecorder 48 字节");
@@ -3147,12 +3147,12 @@ mod tests {
                 let t = turn.borrow();
                 let mut data = t.data.lock().unwrap();
                 data.mode = TurnMode::SequentialTurns;
-                data.rotation.0 = vec![9110];
-                data.rotation.1 = 0;
+                data.rotation.ids = vec![9110];
+                data.rotation.current = 0;
                 data.players.insert(
                     9110,
                     TurnHolder {
-                        soldiers: vec![9111],
+                        ids: vec![9111],
                         current: 0,
                     },
                 );

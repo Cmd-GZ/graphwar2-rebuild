@@ -119,11 +119,11 @@ impl Case {
         }
         for (n, &unit) in active.iter().enumerate() {
             let player = n as u32 + 7;
-            turn.rotation.0.push(player);
+            turn.rotation.ids.push(player);
             turn.players.insert(
                 player,
                 TurnHolder {
-                    soldiers: vec![unit],
+                    ids: vec![unit],
                     current: 0,
                 },
             );
@@ -133,7 +133,7 @@ impl Case {
         }
         // Match the original bucket order without depending on Rust's per-process seeds.
         for (holder, &unit) in turn.players.values_mut().zip(&active) {
-            holder.soldiers[0] = unit;
+            holder.ids[0] = unit;
         }
         let mut mask = vec![self.fill; 600_000];
         for &(offset, value) in &self.walls {
