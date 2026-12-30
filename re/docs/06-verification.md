@@ -4287,7 +4287,7 @@ python3 re/fixtures/guide_debt_recount.py --check
 
 〔观测 / 推断〕[cross_platform_helpers.tsv](../fixtures/cross_platform_helpers.tsv) 新增 `evidence_grade`、`target_2060_support` 与 `target_2060_counter_evidence` 三列，明确区分：
 - **审计范围**。提交 `f134d7e0` 的标题沿用跨构建符号并集 671 项。该提交实际增改的助手有 24 项。修正 `EffectDrawer::clear_state` 的归属后，当前接入 20 项，另 4 项只见于历史路径。见 §232。
-- 〔观测〕目标 2.0.60 有 3 项独立入口。`ServerBrokerRequestConnectionServer::{send_event,read_event}` 有 Windows 符号 `0x1801ab0b0`、`0x1801ab4c0`，`EffectDrawer::clear_state` 有 Linux 入口 `0x4eb2c0`。另 1 项 `GraphwarTurnManager::initialize_turns` 在 Linux `0x46f690` 和 Android `0x4a5b38` 有 11 处 `:200..255` 行号锚支持内联。
+- 〔观测〕目标 2.0.60 有 3 项独立入口。`ServerBrokerRequestConnectionServer::{send_event,read_event}` 有 Windows 符号 `0x1801ab0b0`、`0x1801ab4c0`，`EffectDrawer::clear_state` 有 Linux 入口 `0x4eb2c0`。另 1 项 `GraphwarTurnManager::initialize_turns` 在 Linux `0x46f690` 和 Android `0x4a5b38` 有 11 个不同行列支持内联。[§916](#916-第一次轮转由谁发起) 复核 12 次引用和早期独立入口内的首次轮转。
 - **16 项历史推断内联的目标 2.0.60 正反证摘要**：① `ServerBrokerRequestConnectionServer::new` 在 Windows 2.0.60 `accept_connections` (`0x1801ab660`) 内联执行 `set_nonblocking(true)` + `Instant::now()` 且异常点 `0x1801ab8a1` 带 Location `src/server_broker_request_connection.rs:18:42`，但 2.0.60 无独立符号且客户端无服务端半部；② `process_events`/`get_event_discriminant`/`effect_info_event` 在 Linux 2.0.60 主调体（`0x4588d0`/`0x3d38f0`/`0x4e2d50`）保留与 `win_old` `panic_cold_explicit` 同列号的 Location（`:129:22`、`:454:17`、`:456:18`），但 2.0.60 无独立符号；③ `GraphwarLongPressAnimation::{start,stop}` 逻辑分别内联于 Linux 2.0.60 `0x4ef390`/`0x4ef6a0`，但无本模块 Location；④ 6 个 `*_manager::get_data` 在 Linux 2.0.60 `0x470eb0`（`0x471441..0x471760`）与 `0x479520` 均有 6 次对应 `lock inc`（`Arc::clone`）且 Windows/Android 2.0.60 保留全部 6 个 `Graphwar*Data`/`MutexGuard` 类型，但无独立 `get_data` 符号；⑤ `GraphwarRootNode::{get_texture_loader,get_player_config,get_graphwar_backend}` 对应 Linux 2.0.60 `+0x16a0/+0x16a8/+0x1668` 共享 `Rc` 读取（注意 `0x4f90b0` 内 `root_node:630:22` 属内联 `process_join_button_pressed` 〔[§114](#114-手动与列表入房)〕，不计作 getter 证据），但无独立符号；⑥ `GraphwarLanVBox::get_join_address` 在 Linux 2.0.60 闭包 `0x4f01c0`/`0x500070` 内联调 GOT `0x9bbbc0→0x457110` 与 `0x9bbbc8→0x458030`（[§49](#49-房间目录的连接与查表)），但全平台 2.0.60 均无该独立符号（`re/tests/graphwar_lan_vbox.rs:85`）。
 
 ### 146.4 自动化台账校验器与 1 字节负对照测试
@@ -23082,5 +23082,51 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/pending_fire_history.py --players "$D"
 for v in plain video; do
     bash re/tools/pending_fire_build.sh "$v" "$D/$v"
+done
+```
+
+## 916. 第一次轮转由谁发起
+
+### 916.1 原版的开局边界
+
+〔观测〕[逐个切片核对](../tools/opening_history.py)开局、生命重置、增加靶子、更新函数和初次轮转相关的源码位置。每份取 43 个引用，含回合管理器 11 个不同行列的 12 次引用，`233:49` 出现两次。Linux 去符号时先按位置组合找归属，Windows 取映像基址后的地址，macOS 按架构分别记账。[地址表](../fixtures/opening_history.tsv)中的 Linux 和 Windows 例子如下。
+
+| 原件 | `start_game` 调初始化 | 调 `next_turn` 的位置和目标 | `start_game` 调 `set_state` |
+|---|---|---|---|
+| Linux 2.0.50 | `0x1a4624 → 0x1dcb90` | `0x1dd554 → 0x1dd830` | `0x1a4635 → 0x1a2070` |
+| Windows 2.0.50 | `0x18005709a → 0x1800f4900` | `0x1800f5245 → 0x1800f5510` | `0x1800570a8 → 0x180054a40` |
+| Linux 2.0.60 | 初始化段在开局内 | `0x470266 → 0x463da0` | `0x47027c → 0x4780c0` |
+| Android 2.0.60 | 初始化段在开局内 | `0x4a64f4 → 0x49b3e8` | `0x4a650c → 0x4ae398` |
+
+〔观测〕2.0.45 至 50 的 16 个桌面切片均由独立的 `initialize_turns` 发起第一次轮转。2.0.53 至 60 的 24 个桌面切片及 Android 2.0.60 在 `start_game` 内保留同组回合位置，紧接着轮转并进入等待。2.0.60 的回合管理器查找和独占借用是游戏状态文件 `586:105`、`587:22`。另有 `621:113 623:111 624:43 625:30`，在运行时位于恢复生命后、重置回合数前。按原文件行序，中间隔着 `add_target` 的 593 至 603 和 `set_all_alive` 的 607 至 616，随后才是 635 至 642 的 `request_update_function`。
+
+〔推断〕将首次轮转放回[回合初始化](../../src/graphwar_turn_manager.rs)，由[开局方法](../../src/graphwar_game_state_manager.rs)一次独占调用。独占结束后再设状态，外层强引用留到状态切换返回。将逐兵清空函数的循环单列在生命重置之后，暂称 `clear_functions`。〔未知〕原助手名称、接收者能否只读及精确可见性。目标内联段单独不足以区分旧写法和这次划分。
+
+### 916.2 真实客户端注册表中的借用和通知
+
+〔观测〕在 Android 2.0.60 库内创建有 22 个模块的客户端，固定时间和熵，按类型、析构入口及已注册回调查明每个对象。用该库解码布阵消息，处理到队列为空。模拟服务端标志和调用者的强引用与独占，执行 `start_game` 到返回。逐条用本库序列化器读取尚未派发的事件。只比较有效载荷，不比较枚举的未用字节。未运行 Android 系统、房间网络或地图生成。
+
+〔观测〕回合强引用由 1 增至 2。一次独占跨过排玩家、排士兵和轮转，进入等待前归还。入队状态通知后再增至 3，共享借用查询当前士兵。归还后依次减至 2、1。Android 在 `0x4a5bf4` 调恢复生命，在 `0x4a5cac` 逐兵调写函数。两名玩家、三名士兵和一个靶子的样本先发四条存活，再发三条空函数。空名单也发截止时间和等待通知。
+
+〔逐位〕[五组输入](../tools/opening_player.py)共 [77 条通知](../fixtures/opening_sequence.tsv)。同时行动组按顺序发出 `50/0 47/59 49/60 48/58` 四条玩家与士兵配对。第一人无兵，待发名单只有 `59 60 58`。同组预置两名士兵和一个靶子死亡、士兵 57 有旧表达式与修正文本，重置后的全部通知、名单和受测顺序相同。编号和先后限于这次固定输入。
+
+### 916.3 哪些差异能由对照构建检出
+
+〔观测〕从 `ef36cbcd` 的独立玩家树比较原写法和仅换上述两个文件的候选。Linux、Windows 和 Android 各用 Rust 1.96.0，Android 另用 1.99.1。每组各测普通、显式 v0 和临时禁止初始化内联的两份库。候选的第三种也禁止清空循环内联。另在 Android 1.96.0 测三份单独变体，共 27 份。
+
+- [静态检查](../tools/opening_player_layout.py)含直接调用、经指针槽的调用和初始化末尾的跳转。四组临时禁止内联时，旧初始化都尾跳到排士兵，随后由开局方法调用轮转。候选都在初始化内调用排士兵，再尾跳到轮转。普通和显式 v0 的 Windows 玩家库仍有具名初始化入口，所测开局均绕过该入口。
+- 〔逐位〕15 份 Android 玩家库各自序列化的 77 条通知、回合待发编号均与原件相同。〔观测〕按模块名、计数变化、借用变化、队列标签及共同被调方法比较，拆成两次独占的对照在首次轮转前多一次归还再取得，其余 14 份均相同。另查可选助手的实际调用，未混入上述共同序列。
+- 〔观测〕普通 Android 1.96.0 候选的开局函数 1,108 字节，分别调排玩家和排士兵。仅将这两项改为私有后，开局转调一个 3,200 字节的初始化入口，内部调轮转。再将初始化限于 crate，三者均并入开局，开局为 4,336 字节，原件为 3,996。〔未知〕原版具体可见性和影响内联的其他因素。源码保留现有可见性。桌面候选这项只作静态检查。
+
+仓库根执行下列命令。D 为已有空目录。需[§914](#914-进入等待和同步时如何替换待发名单)的四套相应工具链。若后续又修改两份源码，构建脚本仍核对本节两文件的摘要，可设置 `OPENING_REVISION` 指向本节首次提交的完整哈希。
+
+```bash
+set -eo pipefail
+P=.reference/venv/bin/python
+"$P" -B re/tools/opening_history.py --check
+"$P" -B re/tools/opening_player.py --check
+for p in linux96 win96 arm96 arm99; do
+    bash re/tools/opening_build.sh "$p" "$D/$p"
+    "$P" -B re/tools/opening_player.py --players "$p" "$D/$p"
 done
 ```

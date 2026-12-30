@@ -186,6 +186,7 @@ impl GraphwarTurnManager {
     pub fn initialize_turns(&mut self) {
         self.initialize_players_turns();
         self.initialize_soldiers_turns();
+        self.next_turn();
     }
 
     pub fn new(

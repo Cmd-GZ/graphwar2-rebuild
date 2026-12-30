@@ -84,18 +84,20 @@ def arm_targets(symbols, suffix):
 
 
 class RoomSymbols:
-    def legacy_module_types(self, count=22):
+    def legacy_module_types(self, count=22, *, symbols=None, type_name=module_type):
         """Identify concrete registry values without using the expected install order."""
         # Legacy symbols omit the generic argument of add_module and get_module.
         # Destructor aliases use the closure registered on the same allocation.
         drops, callbacks = defaultdict(set), defaultdict(set)
-        for pc, name in self.names:
+        if symbols is None:
+            symbols = self.names
+        for pc, name in symbols:
             match = re.fullmatch(
                 r"core::ptr::drop_in_place<core::cell::RefCell<(gw2_rebuild::\w+::(\w+)"
                 r"(?:<std::net::tcp::TcpStream>)?)>>",
                 name,
             )
-            if match and match[1] == module_type(match[2]):
+            if match and match[1] == type_name(match[2]):
                 drops[pc].add(match[2])
             match = re.fullmatch(
                 r"(gw2_rebuild::\w+::(\w+))::subscribe_to_events_event_handler::\{\{closure\}\}",

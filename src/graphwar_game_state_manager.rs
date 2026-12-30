@@ -450,26 +450,13 @@ impl GraphwarGameStateManager {
         self.skip_votes.clear();
         self.winner = None;
         self.set_all_alive();
-
-        {
-            let functions =
-                GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.container)
-                    .unwrap();
-            let soldiers =
-                GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
-            for &id in soldiers.borrow().get_all_soldiers() {
-                functions.borrow_mut().set_function(id, "", None);
-            }
-        }
+        self.clear_functions();
         self.set_turn_count(0);
         self.send_game_name_info();
 
-        let turns = GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
-        {
-            let mut turns = turns.borrow_mut();
-            turns.initialize_turns();
-            turns.next_turn();
-        }
+        let turn_manager =
+            GraphwarModuleContainer::get_module_wk::<TurnManager>(&self.container).unwrap();
+        turn_manager.borrow_mut().initialize_turns();
         self.set_state(GameState::WaitingForFunctions);
     }
 
@@ -1197,6 +1184,17 @@ impl GraphwarGameStateManager {
                 .unwrap();
         for &id in targets.borrow().get_all_targets() {
             life.borrow_mut().set_alive(id, true, None);
+        }
+    }
+
+    fn clear_functions(&self) {
+        let function_manager =
+            GraphwarModuleContainer::get_module_wk::<GraphwarFunctionManager>(&self.container)
+                .unwrap();
+        let soldier_manager =
+            GraphwarModuleContainer::get_module_wk::<SoldierTable>(&self.container).unwrap();
+        for soldier_id in soldier_manager.borrow().get_all_soldiers() {
+            function_manager.borrow_mut().set_function(*soldier_id, "", None);
         }
     }
 
