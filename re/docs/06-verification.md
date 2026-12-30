@@ -20221,3 +20221,52 @@ P=.reference/venv/bin/python
 # 复核六库时两份 8 字节库各加 --wide-player "$SO"，四份双指令库各加 --split-player "$SO"。
 "$P" -B re/tools/turn_snapshot_words.py --check --negative
 ```
+
+## 825. 同一份后端源码为何既能尾跳又能普通调用
+
+〔观测〕在 Linux x86-64 的 `1cdfe7a1` 普通玩家源码上，[按次记录尾调用优化](../tools/backend_tail_stages.py)。下表按回放、客户端、局域网、房间目录四个 `process` 排列。T 表示该轮优化之后的 IR 有 `tail`，点表示没有。各组第一轮前都是四个点。调用指令的实际选择另查 x86 指令选择结果、ELF 重定位和接收者入栈时的返回地址。
+
+| 根 crate 条件 | Rust 1.96.0，LLVM 22.1.2 | Rust 1.99.1，LLVM 23.1.1 | 房间目录入口相对后端入口的栈深 |
+|---|---|---|---|
+| 默认 16 个编译单元 | TT.. → TTTT → TTTT | TT.. → TT.. → TT.. | 0、128 字节 |
+| 同上，无端口分支显式 `drop(name)` | TT.. → TTTT → TTTT | TT.. → TT.. → TT.. | 0、128 字节 |
+| 16 个单元，`-Clto=off` | TT.. → TT.. | TT.. → TT.. | 各 160 字节 |
+| 1 个单元，默认或 `-Clto=off` | TTTT → TTTT | TTTT → TTTT | 各 0 |
+
+〔逐位〕十组分别将普通构建与打印优化步骤、保留中间文件两次构建比较，组内三份 ELF 一致。单个编译单元的两种选项在各自编译器下也相同，按整库去重共八份。直接附加 `--emit=mir,llvm-ir,asm` 会混淆对照，默认源码两版都只得到一个 IR 编译单元，库与显式单个编译单元相同。补上 16 个单元后，1.96.0 的后端体仍有 50 条指令编码不等。表内改用 `-Csave-temps`。
+
+〔观测〕默认构建中，四个 `Rc::drop_slow` 声明的参数在 ThinLTO 内部化后都没有 `captures(none)`。导入之后，只有 1.96.0 同时补上这四处及 `readonly`。两版在单个编译单元下都具备这些属性。显式释放改变了首轮栈上 `alloca` 数（6 → 7），同编译器下后端机器码的交接方式未变。前三个调用即使标 T 也都生成 `CALL64m`。最后一个标 T 时生成 `TCRETURNmi64`，实测重用外层返回地址。原件为 `0x516177` 的尾跳。
+
+〔观测〕用 LLVM 23.1.7 的 `llvm-extract` 单独取出最终函数。只清除上述四个调用的尾标记，调用对应 rustc 自带 LLVM 的 `tailcallelim`，各自恢复原有四标记。在此基础上逐个开关声明参数的 `captures(none)`，另测同时有、无 `readonly`，只检查 IR，不执行修改后的代码。
+
+- 常规、显式释放及单个编译单元八组，各 32 种组合中仅四个 `Rc` 参数全有不捕获属性的两种得到 TTTT。
+- 关闭 LTO 的 16 单元还保留房间名清理调用。1.96.0 增测 `Vec` 析构和异常清理两个声明，1.99.1 另有 `RawVec`。分别 128、256 种组合，各 4 种得到 TTTT。除四个 `Rc` 外，还要求 `Vec` 及存在时的 `RawVec` 析构参数不捕获。最后一处清理声明和整组 `readonly` 的变化不改变判别。
+
+〔观测〕每组用原件与玩家库各走四种局域网及房间目录开关组合，无游戏客户端。两处被调入口用模拟返回，核对调用顺序、接收者、栈深、返回地址和栈恢复。另拒绝每组七项负例。沿用 [§555](#555-后端诊断是否改变玩家执行) 的完整轮询检查时，默认、显式释放两版通过，单个编译单元的 1.96.0 不符合旧解锁定位，1.99.1 找不到独立的 `get_game_info`。后两项未通过该检查，四组合不能替代轮询验收。
+
+〔未知〕该对照解释本批普通调用和尾跳如何随构建改变。未据此认定原作者的编译参数、局部绑定、其他内联样本的成因或两种形态在完整应用中等价。
+
+```bash
+# 在独立源码副本中，每个条件使用新的绝对路径 D，TC 指向对应的 Rust 工具链。
+# 显式释放仅在副本的 if let Some(port) 分支末尾补 else { drop(name); }。
+# 默认 args=()，单个编译单元 args=(-Ccodegen-units=1)，关闭 LTO 加 -Clto=off 并指定单元数。
+set -eo pipefail
+export PATH="$TC/bin:$PATH" RUSTC="$TC/bin/rustc" CARGO_TARGET_DIR="$D/target"
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTFLAGS
+mkdir -p "$D/ir"
+args=()
+build_backend_case() {
+    local name="$1"
+    shift
+    cargo rustc --release --locked --offline --lib -p gw2-rebuild --no-default-features --features player-build -- "${args[@]}" "$@" >"$D/$name.log" 2>&1
+    cp "$D/target/release/libgw2_rebuild.so" "$D/$name.so"
+}
+build_backend_case base
+sym=$(nm "$D/base.so" | awk '$3~/15GraphwarBackend7process/{print $3}')
+build_backend_case traced "-Cllvm-args=-filter-print-funcs=$sym" -Cllvm-args=-print-before=tailcallelim -Cllvm-args=-print-after=tailcallelim,x86-isel
+build_backend_case saved -Csave-temps
+cp "$D"/target/release/deps/gw2_rebuild*.bc "$D/ir/"
+# 单个编译单元用 --units 1，关闭 LTO 加 --lto-off，显式释放对照加 --explicit-drop。
+"$P" -B re/tools/backend_tail_stages.py --check --negative --units 16 --rustc "$RUSTC" \
+  --player "$D/base.so" --traced "$D/traced.so" --log "$D/traced.log" --saved "$D/saved.so" --ir "$D/ir"
+```
