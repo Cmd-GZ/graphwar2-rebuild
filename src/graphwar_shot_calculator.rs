@@ -4,7 +4,7 @@
 use crate::graphwar_function_manager::GraphwarFunctionData;
 use crate::graphwar_life_manager::GraphwarLifeData;
 use crate::graphwar_mode_manager::FunctionMode;
-use crate::graphwar_obstacle_manager::{GraphwarObstacleData, CELL_EMPTY, GRID_COLS, GRID_ROWS};
+use crate::graphwar_obstacle_manager::{GraphwarObstacleData, CELL_EMPTY};
 use crate::graphwar_plane_pos_manager::{GraphwarPlanePosData, PosDef};
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamData};
 use crate::graphwar_turn_manager::GraphwarTurnData;
@@ -194,38 +194,6 @@ pub enum GraphwarShotResult {
     Count { owner: u32, count: u32 },
 }
 
-/// Converts board coordinates `(x, y)` into obstacle mask pixel coordinates `(col, row)`.
-///
-/// Preserves the exact three-step rounding sequence `1000.0 * coord / 50.0 + offset`
-/// and maps `NaN` to `0` while saturating finite out-of-range values to `i32`.
-#[must_use]
-pub fn mask_pixel(x: f64, y: f64) -> (i32, i32) {
-    let cx = 1000.0 * x / 50.0 + 500.0;
-    let cy = 1000.0 * y / 50.0 + 300.0;
-    let col_i = if cx.is_nan() { 0 } else { cx as i32 };
-    let row_i = if cy.is_nan() { 0 } else { cy as i32 };
-    (col_i, row_i)
-}
-
-/// Returns the linear obstacle mask index for `(x, y)`, or `None` if outside the 1000-by-600 canvas.
-#[must_use]
-pub fn mask_slot(x: f64, y: f64) -> Option<usize> {
-    let (col, row) = mask_pixel(x, y);
-    if col as u32 >= GRID_COLS as u32 || row as u32 >= GRID_ROWS as u32 {
-        return None;
-    }
-    Some(row as usize * GRID_COLS + col as usize)
-}
-
-/// Returns `true` if `(x, y)` lies inside the canvas and its mask byte is unoccupied.
-#[must_use]
-pub fn mask_allows(mask: &[u8], x: f64, y: f64) -> bool {
-    match mask_slot(x, y) {
-        None => false,
-        Some(i) => mask[i] == CELL_EMPTY,
-    }
-}
-
 impl FunctionResult {
     /// Binary-searches to the target's near horizontal bound and scans through the far bound for a hit.
     fn probe(&self, target: u32, PosDef { pos_x: x, pos_y: y, radius }: PosDef) -> GraphwarShotResult {
@@ -319,11 +287,12 @@ impl GraphwarShotCalculator {
                 for i in 0..max_len {
                     for (j, path) in paths.iter().enumerate() {
                         if stopped[j] { continue; }
-                        let Some(&Vector2D { x, y }) = path.points.get(i) else {
+                        let Some(point) = path.points.get(i) else {
                             stopped[j] = true;
                             continue;
                         };
-                        if !mask_allows(&mask.cells, x, y) {
+                        if mask.is_obstacle(point) {
+                            let Vector2D { x, y } = *point;
                             obstacles.push(Obstacle {
                                 x, y, owner: path.owner, index: u32::try_from(i).unwrap(),
                             });
@@ -376,7 +345,7 @@ impl GraphwarShotCalculator {
                 let mask = mask.lock().unwrap();
                 for path in &paths {
                     let count = path.points.iter().take(end as usize)
-                        .filter(|p| !mask_allows(&mask.cells, p.x, p.y)).count() as u32;
+                        .filter(|p| mask.is_obstacle(p)).count() as u32;
                     counts.push(Count { owner: path.owner, count });
                 }
             }

@@ -66,7 +66,7 @@ Linux 全局表的 `implemented = 559` 由 426 条 F1、130 个 `entry:no-loc`�
 
 - **泛型的计数**。Linux 39 个 `WeakCaller` 函数共用两个泛型方法。11 个 `GraphwarNodes` 按名实例共用一个泛型方法，四个实例已在 F1，七个沿用历史排除。C-20 的[类型与调用复核](06-verification.md#364-节点查询的七个历史排除项)未增加源码落点。另外 `0x3f0e40` 已落到函数历史的实际处理器。与切换前相比，增加 44 个 F1 地址、4 个不同的源码落点。相关的原版执行记录、测试替身和复跑命令见 [06-verification.md](06-verification.md) §10。
 
-- **障碍与关卡**。新增 `GraphwarObstacleData::draw_circle` 的源码落点（`0x3f11e0`）。容器弱查找、管理器的订阅、取锁与发布，以及关卡重试均有独立的原版执行记录，见 [06-verification.md](06-verification.md) §11。多出的 8 个同类型落点含已在 F1 的方法。
+- **障碍与关卡**。新增 `GraphwarObstacleData::draw_circle` 的源码落点（`0x3f11e0`）。容器弱查找、管理器的订阅、取锁与发布，以及关卡重试均有独立的原版执行记录，见 [06-verification.md](06-verification.md) §11。多出的 8 个同类型落点含已在 F1 的方法。外圈混色、管理器查询、射击截断与 AI 计数共享一处取格，定位记录和旧版具名证据见 §856。
 
 - **回合与先手**。`GraphwarTurnManager::next_turn` 和 `GraphwarModeManager::set_time_mode` 由服务端与客户端的实际管理器执行。开局洗牌与旋转、换人、倒计时、所有权表删行的原版证据及复跑见 [06-verification.md](06-verification.md) §13。
 

@@ -1166,9 +1166,10 @@ fn obstacle_craters_blend_in_order_and_a_faint_rim_still_blocks() {
     let (normal, cells) = carve(a, [1.0, 0.0], 0.5, 301_510);
     assert_eq!(normal, (242, 254));
     assert_eq!(cells[300_510], 255);
+    let data = gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleData { cells };
     for (x, y, open) in [(0.5, 0.0, true), (0.515625, 0.0625, false)] {
         assert_eq!(probe.is_obstacle(x, y), !open);
-        assert_eq!(gw2_rebuild::graphwar_shot_calculator::mask_allows(&cells, x, y), open);
+        assert_eq!(data.is_obstacle(&Vec2D::new(x, y)), !open);
     }
 }
 

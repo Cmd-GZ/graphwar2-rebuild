@@ -46,6 +46,22 @@ impl GraphwarObstacleData {
         }
     }
 
+    fn pixel(mask: &[u8], index: usize) -> u8 {
+        mask[index]
+    }
+
+    fn set_pixel(mask: &mut [u8], index: usize, value: u8) {
+        mask[index] = value;
+    }
+
+    /// Points outside the board and all non-white pixels block a path.
+    pub fn is_obstacle(&self, position: &vector2d::Vector2D<f64>) -> bool {
+        match Self::index_of(position.x, position.y) {
+            Some(index) => Self::pixel(&self.cells, index) != CELL_EMPTY,
+            None => true,
+        }
+    }
+
     /// Rasterizes a filled circle with a 1-pixel antialiased outer ring into `mask`.
     pub fn draw_circle(mask: &mut [u8], x: f64, y: f64, radius: f64, fill: u8) {
         let (px, py) = to_pixel(x, y);
@@ -66,7 +82,7 @@ impl GraphwarObstacleData {
             let left = px.saturating_add(-half).clamp(0, max_x) as usize;
             let right = px.saturating_add(half).clamp(0, max_x) as usize;
             for col in left..=right {
-                mask[base + col] = fill;
+                Self::set_pixel(mask, base + col, fill);
             }
 
             // Blend the 1-pixel antialiased ring outside the solid span.
@@ -79,9 +95,11 @@ impl GraphwarObstacleData {
                 if squared > outer_sq {
                     continue;
                 }
-                let old = &mut mask[base + col as usize];
+                let index = base + col as usize;
+                let old = Self::pixel(mask, index);
                 let distance = (f64::from(squared).sqrt() - f64::from(r)).abs();
-                *old = ((1.0 - distance) * f64::from(fill) + distance * f64::from(*old)) as u8;
+                let value = (1.0 - distance) * f64::from(fill) + distance * f64::from(old);
+                Self::set_pixel(mask, index, value as u8);
             }
         }
     }
@@ -159,11 +177,7 @@ impl GraphwarObstacleManager {
 
     /// Returns `true` if `position` lies outside the board or hits a non-empty grid cell.
     pub fn is_obstacle(&self, position: &vector2d::Vector2D<f64>) -> bool {
-        let data = self.data.lock().unwrap();
-        match GraphwarObstacleData::index_of(position.x, position.y) {
-            Some(index) => data.cells[index] != CELL_EMPTY,
-            None => true,
-        }
+        self.data.lock().unwrap().is_obstacle(position)
     }
 
     /// Clears the obstacle grid without altering `pending_destroy` and emits `ClearObstacles` while holding the lock.

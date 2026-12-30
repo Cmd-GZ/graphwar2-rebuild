@@ -5,41 +5,43 @@
     //!  2. **段级值级对拍**：`fixtures/f3_heavy2_segtruth.tsv` —— 真机器码在 unicorn 下
     //!     段内单步执行得到的输出。生成器 `tools/heavy2_seg_truth.py`，正/负对照见 `--controls`。
     use super::*;
+    use crate::graphwar_plane::to_pixel;
     use crate::_scaffold::re_meta::graphwar_shot_calculator::ShotConfig;
 
     /// S6 像素换算：`col = sat_i32(1000*x/50 + 500)`、`row = sat_i32(1000*y/50 + 300)`。
     #[test]
     fn mask_pixel_matches_disasm_arithmetic() {
         // 棋盘原点 (0,0) → 掩膜中心 (500, 300)（`addsd 500.0` / `addsd 300.0`）
-        assert_eq!(mask_pixel(0.0, 0.0), (500, 300));
+        assert_eq!(to_pixel(0.0, 0.0), (500, 300));
         // x = 25 上界 → 1000*25/50 + 500 = 1000 ⇒ 正好出界（`cmp eax,0x3e7; ja`）
-        assert_eq!(mask_pixel(25.0, 0.0), (1000, 300));
-        assert_eq!(mask_slot(25.0, 0.0), None);
+        assert_eq!(to_pixel(25.0, 0.0), (1000, 300));
+        assert_eq!(GraphwarObstacleData::index_of(25.0, 0.0), None);
         // x = 24.95 → 999
-        assert_eq!(mask_pixel(24.95, 0.0), (999, 300));
-        assert!(mask_slot(24.95, 0.0).is_some());
+        assert_eq!(to_pixel(24.95, 0.0), (999, 300));
+        assert!(GraphwarObstacleData::index_of(24.95, 0.0).is_some());
         // y = 15 上界 → 300 + 300 = 600 ⇒ 出界（`cmp ecx,0x257; ja`，599 = 0x257）
-        assert_eq!(mask_pixel(0.0, 15.0), (500, 600));
-        assert_eq!(mask_slot(0.0, 15.0), None);
-        assert!(mask_slot(0.0, 14.95).is_some());
+        assert_eq!(to_pixel(0.0, 15.0), (500, 600));
+        assert_eq!(GraphwarObstacleData::index_of(0.0, 15.0), None);
+        assert!(GraphwarObstacleData::index_of(0.0, 14.95).is_some());
         // NaN：`ucomisd xmm0,xmm0` + `jp` ⇒ 该分量退回 0（不是 saturating 的 MIN/MAX）
-        assert_eq!(mask_pixel(f64::NAN, 0.0).0, 0);
+        assert_eq!(to_pixel(f64::NAN, 0.0).0, 0);
         // ±inf：`maxsd/minsd` 饱和到 i32 两端
-        assert_eq!(mask_pixel(f64::INFINITY, 0.0).0, i32::MAX);
-        assert_eq!(mask_pixel(f64::NEG_INFINITY, 0.0).0, i32::MIN);
+        assert_eq!(to_pixel(f64::INFINITY, 0.0).0, i32::MAX);
+        assert_eq!(to_pixel(f64::NEG_INFINITY, 0.0).0, i32::MIN);
     }
 
     /// 掩膜口径：`0xFF` = 空；画布外 = 命中（`0x3c3868 ja` 那一支）。
     #[test]
     fn mask_allows_canvas_and_ff() {
-        let mut mask = vec![0xffu8; 1000 * 600];
-        assert!(mask_allows(&mask, 0.0, 0.0));
+        let mut mask = GraphwarObstacleData::new();
+        let origin = Vector2D::new(0.0, 0.0);
+        assert!(!mask.is_obstacle(&origin));
         // 把中心那格写成 1（S6 的初始化就是写 1：`0x3c37a5 mov byte [rax+r15],1`）
-        let idx = mask_slot(0.0, 0.0).unwrap();
-        mask[idx] = 1;
-        assert!(!mask_allows(&mask, 0.0, 0.0));
+        let idx = GraphwarObstacleData::index_of(0.0, 0.0).unwrap();
+        mask.cells[idx] = 1;
+        assert!(mask.is_obstacle(&origin));
         // 画布外
-        assert!(!mask_allows(&mask, 100.0, 0.0));
+        assert!(mask.is_obstacle(&Vector2D::new(100.0, 0.0)));
     }
 
     #[test]

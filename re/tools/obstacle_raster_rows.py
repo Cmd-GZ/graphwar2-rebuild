@@ -84,6 +84,7 @@ def sites(name, image, original):
             ("0x258", "jb"),
             ("0x257", "ja"),
             ("0x258", "b.hs"),
+            ("0x258", "b.lo"),
             ("0x257", "b.hi"),
         )
     ]

@@ -1,4 +1,5 @@
     use super::*;
+    use crate::graphwar_obstacle_manager::{GRID_COLS, GRID_ROWS};
     use crate::_scaffold::plane::{simulate, Obstacle};
     use crate::_scaffold::sampler::shot_points;
 
