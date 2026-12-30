@@ -20,7 +20,7 @@ from win_names import PE
 from windows_math_probe import ORIGINAL_SHA256, bits
 from windows_mutation_exp import TRIALS
 
-# The direct function keeps the distribution in RCX and the RNG handle in RDX.
+# The original function keeps the distribution in RCX and the RNG handle in RDX.
 # One compiler emitted a 28-byte adapter around StandardNormal::sample.
 INLINE = (1530, "33a8cd32a187ab9b43634efd17c83049d51a4b40b15140bfe875d00a9ffcb6ae")
 SPLIT = (729, "622c3c580e24d4d69570caa86d976c00bf65ae402351411fd177343dcc2606b2")
@@ -35,7 +35,13 @@ OUTCOMES = {(4, 0xC0231DDBDA9C660B), (6, 0x40233C2FCF61371E)}
 COMPACT = (1281, "3c0aeaeeb7a87be2c6532d1b4c5808be3853ce3c9cf0a14949c3bc304ec12530")
 
 
-def compact_digest(image, entry, code):
+# The split-register build takes mean, deviation and RNG in XMM0, XMM1 and R8.
+SCALAR = (821, "f383e7e79495e16b663eccb22a05d35fbd1b7ba263dcf498ba5e782eddf3986a")
+_TABLE = 257 * 8
+
+
+def _normalized(image, entry, code, constants, operands):
+    """Retain instruction bytes, loaded data and ordered COFF call targets."""
     body = bytearray(code)
     refs = bytearray()
 
@@ -44,38 +50,15 @@ def compact_digest(image, entry, code):
         body[offset : offset + 4] = bytes(4)
         return entry + offset + 4 + rel
 
-    for off in (0x6A, 0x71, 0x7A, 0x81, 0x8A, 0x221, 0x22A, 0x233, 0x486):
+    for off, n in constants:
         va = image.image_base + address(off)
-        if off in (0x71, 0x81):
+        if n == _TABLE:
             va = image.u64(va)
-            n = 257 * 8
-        else:
-            n = 16 if off == 0x7A else 8
         data = image.read(va, n) if va else None
         if not data or len(data) != n:
             raise ValueError("missing Normal::sample constant")
         refs.extend(data)
-    calls = [
-        address(off)
-        for off in (
-            0xF8,
-            0x12F,
-            0x13F,
-            0x16A,
-            0x1DF,
-            0x1FF,
-            0x243,
-            0x282,
-            0x294,
-            0x32C,
-            0x378,
-            0x3B7,
-            0x3CA,
-            0x421,
-            0x431,
-            0x45C,
-        )
-    ]
+    calls = [address(off) for off in operands]
     text = image.sec(".text")
     labels = {pc: set() for pc in calls}
     for name, start, section, *_ in image.symbols():
@@ -86,7 +69,94 @@ def compact_digest(image, entry, code):
         if len(labels[pc]) != 1:
             raise ValueError("ambiguous Normal::sample call")
         refs.extend(next(iter(labels[pc])).encode("ascii") + b"\0")
-    return sha256(body + refs).hexdigest()
+    return body + refs, calls
+
+
+def compact_digest(image, entry, code):
+    constants = (
+        (0x6A, 8),
+        (0x71, _TABLE),
+        (0x7A, 16),
+        (0x81, _TABLE),
+        (0x8A, 8),
+        (0x221, 8),
+        (0x22A, 8),
+        (0x233, 8),
+        (0x486, 8),
+    )
+    operands = (
+        0xF8,
+        0x12F,
+        0x13F,
+        0x16A,
+        0x1DF,
+        0x1FF,
+        0x243,
+        0x282,
+        0x294,
+        0x32C,
+        0x378,
+        0x3B7,
+        0x3CA,
+        0x421,
+        0x431,
+        0x45C,
+    )
+    body, _ = _normalized(image, entry, code, constants, operands)
+    return sha256(body).hexdigest()
+
+
+def scalar_digest(image, entry, code, ends):
+    constants = (
+        (0x7F, 8),
+        (0x86, _TABLE),
+        (0x8F, 16),
+        (0x96, _TABLE),
+        (0x9F, 8),
+        (0x236, 8),
+        (0x23F, 8),
+        (0x2AD, 8),
+    )
+    operands = (0x118, 0x14F, 0x15F, 0x185, 0x1F5, 0x218, 0x257, 0x267, 0x276, 0x28A)
+    body, calls = _normalized(image, entry, code, constants, operands)
+    # Both uniform draws run out of line. Check their RNG offsets and scaling too.
+    if calls[6] != calls[7]:
+        raise ValueError("unexpected Open01 call targets")
+    for pc, size, scale in ((calls[4], 247, 0xEC), (calls[6], 260, 0xF9)):
+        raw = image.read(image.image_base + pc, size)
+        if ends.get(pc) != pc + size or not raw or len(raw) != size:
+            raise ValueError("unknown uniform draw")
+        helper, _ = _normalized(image, pc, raw, [(scale, 8)], (0x67, 0x9D, 0xAA, 0xCC))
+        body.extend(helper)
+    return sha256(body).hexdigest()
+
+
+def check_scalar_caller(image, entry, ends):
+    # Validate an independent caller with known parameters before using the ABI.
+    text = image.sec(".text")
+    [pc] = {
+        text["vaddr"] + off
+        for name, off, section, *_ in image.symbols()
+        if section == text["idx"]
+        and "23GraphwarObstacleManager18generate_obstacles" in name
+    }
+    start = pc + 0x5B
+    raw = image.read(image.image_base + start, 31)
+    if ends.get(pc, 0) < start + 31 or not raw or len(raw) != 31:
+        raise ValueError("missing Normal::sample caller")
+
+    def target(offset):
+        return start + offset + 4 + struct.unpack_from("<i", raw, offset)[0]
+
+    if (
+        raw[:9] != bytes.fromhex("4889442420f20f1005")
+        or raw[13:17] != bytes.fromhex("f20f100d")
+        or raw[21:27] != bytes.fromhex("4c8d442420e8")
+        or target(27) != entry
+        or image.read(image.image_base + target(9), 8) != struct.pack("<d", 15.0)
+        or image.read(image.image_base + target(17), 8) != struct.pack("<d", 7.0)
+    ):
+        raise ValueError("unexpected Normal::sample caller")
 
 
 def player_entry(image):
@@ -109,6 +179,11 @@ def player_entry(image):
         return entry
     if size == COMPACT[0] and compact_digest(image, entry, code) == COMPACT[1]:
         return entry
+    if size == SCALAR[0]:
+        if scalar_digest(image, entry, code, ends) != SCALAR[1]:
+            raise ValueError("unknown scalar Normal::sample")
+        check_scalar_caller(image, entry, ends)
+        return entry
     # Validate the wrapper, direct call target, and RNG access before calling.
     if (
         size != 28
@@ -126,7 +201,7 @@ def player_entry(image):
     return entry
 
 
-def sample(fn, draw, index):
+def sample(fn, draw, index, *, scalar=False):
     # Offset 13 is the actual call. 0 and 58 check both edges without a refill.
     if index not in (0, 13, 58):
         raise ValueError("outside the checked single-buffer cases")
@@ -139,7 +214,8 @@ def sample(fn, draw, index):
     handle = C.c_void_p(address)
     pair = (C.c_double * 2)(0.0, 10.2)
     C.memmove(address, bytes(storage), len(storage))
-    result = bits(fn(C.byref(pair), C.byref(handle)))
+    args = (pair[0], pair[1]) if scalar else (C.byref(pair),)
+    result = bits(fn(*args, C.byref(handle)))
     actual = C.string_at(address, len(storage))
     (cursor,) = struct.unpack_from("<Q", actual, CURSOR)
     outcome = cursor - index, result
@@ -173,14 +249,16 @@ def measure(path, original, control):
     length = 28 if original else dict(image.pdata_funcs())[entry] - entry
     if C.string_at(address, length) != image.read(image.image_base + entry, length):
         raise ValueError("loaded entry does not match disk")
-    fn = C.CFUNCTYPE(C.c_double, C.c_void_p, C.c_void_p)(address)
+    scalar = not original and length == SCALAR[0]
+    params = (C.c_double, C.c_double) if scalar else (C.c_void_p,)
+    fn = C.CFUNCTYPE(C.c_double, *params, C.c_void_p)(address)
     rows = {}
     for cw in (0x027F, 0x037F, 0x037F, 0x027F):
         if control.x87_select(cw) != cw:
             raise RuntimeError("cannot set x87 precision")
         for draw, threshold in TRIALS:
             for index in (13, 0, 58):
-                actual = sample(fn, draw, index)
+                actual = sample(fn, draw, index, scalar=scalar)
                 if control.x87_control_word() != cw:
                     raise RuntimeError("sample changed x87 precision")
                 key = cw, draw

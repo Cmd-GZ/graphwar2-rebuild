@@ -48,7 +48,9 @@ class Identity(unittest.TestCase):
             return sample.compact_digest(image, 0, code)
 
         clean = digest()
-        self.assertEqual(sum(c.args[1] == 257 * 8 for c in image.read.call_args_list), 2)
+        self.assertEqual(
+            sum(c.args[1] == 257 * 8 for c in image.read.call_args_list), 2
+        )
         image.image_base += 0x10000
         self.assertEqual(digest(), clean)
         code[0x4D] = 1
@@ -67,6 +69,89 @@ class Identity(unittest.TestCase):
             image.symbols.return_value = names
             with self.assertRaisesRegex(ValueError, "ambiguous"):
                 digest()
+
+    def test_scalar_caller(self):
+        image = Mock(image_base=0x140000000)
+        image.sec.return_value = {"idx": 1, "vaddr": 0x1000}
+        image.symbols.return_value = [
+            ("23GraphwarObstacleManager18generate_obstacles", 0, 1)
+        ]
+        raw = bytearray.fromhex(
+            "4889442420f20f1005 00000000 f20f100d 00000000 4c8d442420e8 00000000"
+        )
+        data = {
+            0x105B: raw,
+            0x1068: struct.pack("<d", 15),
+            0x1070: struct.pack("<d", 7),
+        }
+        image.read.side_effect = lambda va, n: data.get(va - image.image_base)
+
+        def check():
+            sample.check_scalar_caller(image, 0x107A, {0x1000: 0x1080})
+
+        check()
+        for i in (0, 8, 9, 16, 17, 21, 25, 26, 27):
+            raw[i] ^= 1
+            with self.subTest(i=i), self.assertRaisesRegex(ValueError, "caller"):
+                check()
+            raw[i] ^= 1
+        data[0x1068], data[0x1070] = data[0x1070], data[0x1068]
+        with self.assertRaisesRegex(ValueError, "caller"):
+            check()
+
+    def test_scalar_sample_identity(self):
+        code = bytearray(sample.SCALAR[0])
+        image = Mock(image_base=0x140000000)
+        image.sec.return_value = {"vaddr": 0, "idx": 1}
+        image.u64.side_effect = lambda va: va + 4096
+        image.read.side_effect = lambda va, n: bytes(n)
+        labels = [(str(pc), pc, 1) for pc in range(len(code))]
+        image.symbols.return_value = labels
+        # Both Open01 calls resolve to 0x25b.
+        struct.pack_into("<i", code, 0x267, -16)
+        ends = {0x1F9: 0x1F9 + 247, 0x25B: 0x25B + 260}
+
+        def digest():
+            return sample.scalar_digest(image, 0, code, ends)
+
+        clean = digest()
+        self.assertEqual(
+            sum(c.args[1] == 257 * 8 for c in image.read.call_args_list), 2
+        )
+        image.image_base += 0x20000
+        self.assertEqual(digest(), clean)
+        for i in (0x5A, 0x218):
+            code[i] ^= 1
+            self.assertNotEqual(digest(), clean)
+            code[i] ^= 1
+        for size in (257 * 8, 247, 260, 16, 8):
+            with self.subTest(size=size):
+                image.read.side_effect = lambda va, n: bytes(n - 1) + bytes(
+                    [int(n == size)]
+                )
+                self.assertNotEqual(digest(), clean)
+        image.read.side_effect = lambda va, n: bytes(n)
+        code[0x267] ^= 1
+        with self.assertRaisesRegex(ValueError, "Open01"):
+            digest()
+        code[0x267] ^= 1
+        ends[0x25B] -= 1
+        with self.assertRaisesRegex(ValueError, "uniform"):
+            digest()
+
+    def test_split_register_comparison(self):
+        from windows_mutation_threshold import sites
+
+        vm = Mock()
+        vm.text = {0x1000: ["rand_distr6normal6Normal6sample"]}
+        # call exp, ucomisd xmm0,xmm8, jbe retry, ret
+        code = bytes.fromhex("e8fb0f0000 66410f2ec0 7604 c3")
+        vm.rd.return_value = code
+        self.assertEqual(sites(vm, 0x2000), (0x1000, 0x1005, 0x1005, 8, 0x100C, 0x1010))
+        for bad in (code.replace(b"\x76", b"\x77"), code.replace(b"\xc0", b"\xc1")):
+            vm.rd.return_value = bad
+            with self.assertRaises(AssertionError):
+                sites(vm, 0x2000)
 
     def test_header_only_change(self):
         from windows_mutation_threshold import register_code
@@ -152,7 +237,7 @@ class Capture(unittest.TestCase):
 
 
 class SampleFrame(unittest.TestCase):
-    def call(self, index, fault=None, *, retry=False):
+    def call(self, index, fault=None, *, retry=False, scalar=False):
         draw = probe.TRIALS[-1 if retry else 0][0]
         words, result = (6, 0x40233C2FCF61371E) if retry else (4, 0xC0231DDBDA9C660B)
 
@@ -179,7 +264,28 @@ class SampleFrame(unittest.TestCase):
                 C.c_ubyte.from_address(addr + offset).value ^= 1
             return probe.value(result ^ int(fault == "result"))
 
-        return sample.sample(observed, draw, index)
+        def registers(mean, deviation, slot):
+            self.assertEqual((mean, deviation), (0.0, 10.2))
+            pair = (C.c_double * 2)(mean, deviation)
+            return observed(C.byref(pair), slot)
+
+        return sample.sample(
+            registers if scalar else observed, draw, index, scalar=scalar
+        )
+
+    def test_split_registers(self):
+        for index in (0, 13, 58):
+            for retry in (False, True):
+                self.assertEqual(
+                    self.call(index, retry=retry, scalar=True),
+                    self.call(index, retry=retry),
+                )
+        for fault in ("cursor", "handle", "before", "after", "buffer", "result"):
+            with (
+                self.subTest(fault=fault),
+                self.assertRaisesRegex(ValueError, "unexpected"),
+            ):
+                self.call(13, fault, scalar=True)
 
     def test_offsets_and_retry(self):
         for index in (0, 13, 58):

@@ -22818,3 +22818,38 @@ for t in parser_boundaries token_dispatch desktop_token_history; do
 done
 "$P" -B re/tools/test_desktop_token_history.py
 ```
+
+## 907. 哪些 Windows 构建能同时复现调用次数、数值和错误码
+
+〔观测〕以 §906 的 Windows 2.0.60 为目标。从 `65d93b73` 的[干净导出](../tools/clean_player.py)在 Linux 上交叉编译，使用 rustc 1.99.1、LLVM-MinGW 20240917 UCRT、`x86_64-pc-windows-gnu`、release，分别关闭和启用 `video-codecs`。除第一组外，只在独立副本用 [math_edits 和 variant](../tools/windows_math_trial.py) 把 `src/lib.rs` 的数学绑定换成标准 `f64`。表中返回值数的两列各自依次对应 `027f`、`037f`，每档每库各 30,106 个返回值。比较对象是同进程加载的原版，各自的原版输出摘要随环境改变。
+
+| 绑定和链接 | 普通 / 录像 DLL 的 SHA-256 前 12 位 | §906 递归、一元、二元进入独立求值器的次数 | Windows 11 不同返回值数 | Wine 不同返回值数 | 两套 errno 与原件不同的组数 |
+|---|---|---|---|---|---|
+| 保留适配 | `c3698aa96b74` / `d9ce1357c645` | 5、3、4 | 0 / 0 | 0 / 0 | 18 / 36 组 |
+| 直接调用，全库链接 | `780fcdd770f3` / `a32b5f0c488e` | 0、0、4 | 0 / 0 | 0 / 0 | 0 / 36 组 |
+| 直接调用，限定导入 | `9b04093d03e8` / `d1c6acc62bbb` | 0、0、4 | 0 / 0 | 0 / 0 | 0 / 36 组 |
+| 直接调用，仅 `-Clink-self-contained=yes` | `223753bee90c` / `807cf4b45b7c` | 0、0、4 | 7,633 / 5,243 | 7,550 / 5,156 | 未测 |
+
+〔逐位〕各行普通、录像的差异数相同。前三行每库每环境另按 §776 检查 36 组错误码，两档、六对参数、三种初值。适配在 `ln(0)`、`pow(-1.5,1.25)`、`exp(720)` 保持两单元，原版和中间两行只写 MSVCRT。直接调用的六库按 §529 核对单词元 288 字节、递归 683 字节，归一后均符。路径为 `src/math_function.rs`，强求反斜线会误拒交叉编译件。最后一行的调用次数和函数形态都对上，60 条执行路径仍把它归到 UCRT。§820 的 Windows 私有 GNU 工具链与此处的 Linux 交叉工具链分开判定。
+
+〔观测〕全库链接使普通、录像版分别新增 27、33 项 MSVCRT 导入，包括 `calloc/free/realloc`。限定导入只取下述五个数学对象，并从 MSVCRT 导入 `tan/log10/_errno`。相对保留适配组，两版还都新增 UCRT 的 `__setusermatherr`，不再导入 `KERNEL32.LoadLibraryExA` 和若干 UCRT 数学项。〔未知〕混合运行库的其他调用、录像导出和未测工具链仍须单验。保留通用构建的 C-36，未更改玩家链接方式。
+
+### 907.1. 一次正态采样怎样传入分布参数
+
+〔观测〕四份普通库的 `Normal::sample` 为 821 字节。保留适配的库中，`GraphwarObstacleManager::generate_obstacles+0x75` 直调 `0x17b2c0`，依次以 XMM0、XMM1、R8 传入 15、7 和随机数句柄的地址。被调处 `+0x57` 起保存三参，`+0x2d4` 起乘标准差、加均值。原件 `0x49ba0` 和本批 1,530 字节的录像版通过 RCX 传分布地址、RDX 传句柄地址。新[采样探针](../tools/windows_mutation_sample.py)在调用前检查 821 字节的归一指令、常量、两个 257 项表、调用目标符号、两段均匀抽样和独立调用点。对 `c3698aa96b74` 和 `780fcdd770f3` 各做 13 次内存负对照，涉及参数、表尾、调用目标等，均被拒绝。
+
+〔逐位〕按 §777 实调八库，在 Windows 11 26300.10251 和 Wine 各与同机原件比四个输入、两档控制字。偏移 13、0、58 各测两遍，每档前三例消耗四字并得 `c0231ddbda9c660b`，第四例消耗六字并得 `40233c2fcf61371e`。Win11 重测 42 行 TSV 与 §819 归档逐字节一致。〔观测〕[整段变异模拟](../tools/windows_mutation_threshold.py)中普通版以 XMM8 比阈值、录像版以 XMM13 比、原件以 XMM11 比。保留适配和末行两组在 `037f`、`3fe4a0dc877742b1` 仍与**模拟**原件分支不同，代入 Win11 实测返回值后八库均符合投影，未在实调中重现分歧。
+
+〔观测〕首次 Windows 测试盘缺 `windows_math_truth.tsv`，八项数值比较未执行。补齐并重跑后，核对八库与原件摘要、42 行 TSV 和 17 份结果的退出码、行数及 CRLF 内容摘要。四个构建组各含普通、录像，用 `video-codecs` 区分。重做限定导入时在空目录执行以下命令，`TOOL` 指向上述工具链，`PATH` 先放其 `bin`。
+
+```bash
+A="$TOOL/x86_64-w64-mingw32/lib/libmsvcrt-os.a"
+llvm-ar x "$A" lib64_libmsvcrt_common_a-{sin,cos,log,exp,pow}.o
+llvm-ar rcs libprobe_math.a lib64_libmsvcrt_common_a-{sin,cos,log,exp,pow}.o
+printf 'LIBRARY msvcrt.dll\nEXPORTS\n   tan\n   log10\n   _errno\n' > exports.def
+llvm-dlltool -m i386:x86-64 -d exports.def -l libprobe_imports.a
+```
+
+在各自副本用 `cargo rustc --release --offline --locked --target x86_64-pc-windows-gnu --lib`，录像另加 `--features video-codecs`。交叉构建还用 `-Clink-arg=-Wl,-Map,<路径>` 输出直接调用组的映射。全库组追加 `-- -lmsvcrt-os -lmingwex`，限定组追加 `-- -Lnative="$LAB" -lstatic=probe_math -lstatic=probe_imports -lmingwex`，`LAB` 是上述空目录生成库的绝对目录。末行只追加 `-- -Clink-self-contained=yes`，首行用 `cargo build`。CC、CXX、AR 和链接器用工具链的 `x86_64-w64-mingw32-{gcc,g++,ar,gcc}`。
+
+复跑 §819 的 `token_dispatch.py`（首行 `--full`，余下 `--player`）及 `eval_shape.py`（后三行，省去 `--windows-paths`）。`windows_math_routes.py --check --negative --rounding` 四行分别用 `--adapter-ucrt`、`--portable`、`--portable`、`--ucrt`，各重复两库。采样和变异沿用 §777–778 的实调及 §819 的 `--replay-local`。`windows_player_math.py --check --expect-abi vec` 前三行分别加 `--errno-pair unchanged`、`--errno-pair msvcrt`、`--errno-pair msvcrt`，末行只加 `--negative`。负对照成功仅表示检测到差异。

@@ -54,6 +54,7 @@ def sites(vm, exp):
                 jump, n, branch, dest = ins[j + 1]
                 assert op == "ucomisd" and (arg, branch) in (
                     ("xmm0, xmm7", "jbe"),
+                    ("xmm0, xmm8", "jbe"),
                     ("xmm0, xmm11", "jbe"),
                     ("xmm0, xmm13", "ja"),
                 )
