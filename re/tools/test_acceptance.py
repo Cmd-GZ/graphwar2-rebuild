@@ -61,6 +61,9 @@ class InventoryTests(unittest.TestCase):
             ("function_coverage", 6, "F2"),
             ("v2_task_c23_parents", "in_ghidra_13263", "neither"),
             ("v3_task_f2_hrest_rest", "verdict", "automatic"),
+            ("low_fde_probes", "fde_end", "0x52a662"),
+            ("low_fde_probes", "probe", "f2_long_calls"),
+            ("low_fde_probes", "history", "role"),
         ):
 
             def changed(root, key, *args):
@@ -73,6 +76,14 @@ class InventoryTests(unittest.TestCase):
                 return rows
 
             with patch.object(a, "table", changed), self.assertRaises(ValueError):
+                a.inventory(a.ROOT)
+
+    def test_probe_inventory_is_not_an_execution_receipt(self):
+        _, _, lines = a.inventory(a.ROOT)
+        self.assertIn("Low FDE assignments 682 | probe execution NOT RUN", lines)
+        real = Path.is_file
+        with patch.object(Path, "is_file", lambda p: p.name != "f2_mid.py" and real(p)):
+            with self.assertRaisesRegex(ValueError, "missing f2_mid"):
                 a.inventory(a.ROOT)
 
     def test_missing_android_group_stays_in_denominator(self):

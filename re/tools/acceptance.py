@@ -117,6 +117,37 @@ def table(root, name, key="addr", fields=None):
     return result
 
 
+def low_probe_index(root, sizes, second):
+    """Only check the assignments. Running the probes requires external samples."""
+    from low_fde_groups import DIGEST
+
+    rows = table(root, "low_fde_probes", "fde_start")
+    low = {
+        k
+        for k, row in second.items()
+        if row["risk_tier"] == "low" and row["verdict"] == "preclass"
+    }
+    need(rows.keys() == low, "low FDE probe partition")
+    fields = ("fde_start", "fde_end", "history", "probe")
+    lines = ["\t".join(fields)]
+    for k, row in rows.items():
+        end = row["fde_end"]
+        need(
+            tuple(row) == fields
+            and row["fde_start"] == k
+            and end == second[k]["fde_end"] == hex(int(k, 16) + sizes[k])
+            and int(second[k]["fde_size"]) == sizes[k],
+            f"low FDE probe extent {k}",
+        )
+        lines.append("\t".join(row.values()))
+    need(
+        sha256(("\n".join(lines) + "\n").encode()).hexdigest() == DIGEST,
+        "low FDE probe membership",
+    )
+    for probe in {row["probe"] for row in rows.values()}:
+        need((root / "re/tools" / f"{probe}.py").is_file(), f"missing {probe}")
+
+
 def unwind(root, linux):
     """Merge the five historical sources by address, retaining the F/H intersection."""
     sizes = {
@@ -171,6 +202,7 @@ def unwind(root, linux):
     pending = Counter(
         r["risk_tier"] for r in second.values() if r["verdict"] == "preclass"
     )
+    low_probe_index(root, sizes, second)
     return sizes, pending
 
 
@@ -399,6 +431,7 @@ def inventory(root, reference=None):
         f"Android review ({len(android_pending)}): {' '.join(android_pending)}",
         f".text FDE {len(sizes)} | common {len(linux.keys() & sizes.keys())} | outside {len(sizes.keys() - linux.keys())}",
         f"V3 F2 preclass {sum(pending.values())} {dict(pending)} | regional screening only {sum(screened.values())} {dict(screened)}",
+        f"Low FDE assignments {pending['low']} | probe execution NOT RUN",
         "Linux reference: " + ("keys and FDE verified" if reference else "NOT RUN"),
     ]
     for prefix, state in (("C-", "开放"), ("C-", "部分裁决"), ("SG-", "开放")):
