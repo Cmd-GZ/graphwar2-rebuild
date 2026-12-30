@@ -16,6 +16,9 @@ case "$role" in
         tc=$ref/rust-1.96-android/rustup/toolchains/1.96.0-x86_64-unknown-linux-gnu ;;
     linux96)
         tc=$ref/rust-1.96-comparison/rustup/toolchains/1.96.0-x86_64-unknown-linux-gnu ;;
+    win96)
+        [[ ${with_windows:-no} == yes ]] || { echo "unsupported profile: $role" >&2; exit 2; }
+        tc=$ref/rust-1.96-windows/toolchain ;;
     linux99|arm99)
         ndk=$ref/toolkits/android-ndk-r27c
         pkg=27.2.12479018
@@ -32,7 +35,21 @@ export CARGO_HOME="$ref/cargo-home" CARGO_BUILD_JOBS=4 CARGO_NET_OFFLINE=true
 unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER \
     CARGO_BUILD_RUSTFLAGS CARGO_TARGET_{AARCH64_LINUX_ANDROID,X86_64_UNKNOWN_LINUX_GNU}_RUSTFLAGS
 target=()
-if [[ $role == arm* ]]; then
+ext=so
+library=libgw2_rebuild.so
+if [[ $role == win96 ]]; then
+    cc=$ref/toolkits/llvm-mingw-20240917-ucrt-ubuntu-20.04-x86_64/bin
+    test -x "$cc/x86_64-w64-mingw32-gcc"
+    export PATH="$tc/bin:$cc:$PATH"
+    unset CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS
+    export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
+    export CXX_x86_64_pc_windows_gnu=x86_64-w64-mingw32-g++
+    export AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar
+    export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$CC_x86_64_pc_windows_gnu"
+    target=(--target x86_64-pc-windows-gnu)
+    ext=dll
+    library=gw2_rebuild.dll
+elif [[ $role == arm* ]]; then
     grep -Fx "Pkg.Revision = $pkg" "$ndk/source.properties"
     cc=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
     export CC_aarch64_linux_android="$cc/aarch64-linux-android29-clang"
@@ -43,7 +60,7 @@ fi
 mkdir -- "$2"
 out=$(cd "$2" && pwd -P)
 export CARGO_TARGET_DIR="$out/target" GIT_CEILING_DIRECTORIES="$out"
-lib=$CARGO_TARGET_DIR/${target[1]:-}/release/libgw2_rebuild.so
+lib=$CARGO_TARGET_DIR/${target[1]:-}/release/$library
 if [[ ${source_layout:-workspace} == player ]]; then
     "$ref/venv/bin/python" -B "$root/re/tools/clean_player.py" --export "$out/source" --commit "$revision"
     [[ ! -e "$out/source/re" ]]
@@ -64,6 +81,6 @@ build_variant() {
     grep -q 'Finished .*release' "$log"
     if grep -m 4 -E '^warning:|^error:' "$log"; then return 1; fi
     [[ -s "$lib" && $previous != "$(stat -c '%i/%y/%s' -- "$lib")" ]]
-    cp "$lib" "$out/$name.so"
-    (cd "$out"; sha256sum "$name.so")
+    cp "$lib" "$out/$name.$ext"
+    (cd "$out"; sha256sum "$name.$ext")
 }

@@ -22500,7 +22500,7 @@ p=.reference/venv/bin/python
 | `GraphwarReplayScreenControl::load_entry_info` | Linux 45，Windows 45、47、48 |
 | `GraphwarReplayScreenControl::update_replay_list` | Windows 56、57 |
 
-〔观测〕旧表已含 `register_connection`、`ban_ip`。除 iOS 56，现又见于 Windows 53b、54、56、57 与 macOS 56 的 arm64 切片。两份 Windows 53 在相同 PCK 下相差五个 `GraphwarBanList` 普通方法名。〔未知〕60 是否仍保留这五个独立边界。旧名不改变 C-24 的裁决。
+〔观测〕旧表已含 `register_connection`、`ban_ip`。除 iOS 56，现又见于 Windows 53b、54、56、57 与 macOS 56 的 arm64 切片。两份 Windows 53 在相同 PCK 下相差五个 `GraphwarBanList` 普通方法名。〔未知〕60 是否仍保留这五个独立边界。旧名不改变 C-24 的裁决。五个方法的独立执行和源码选择见[§913](#913-房间连接地址的登记查询和清空分属哪些方法)。
 
 〔观测〕iOS 42 和 44 各有 `FunctionButtonManager::button_pressed` 位于 `0x445e8`。另一种同名方法属于 `GraphwarBackend`，分别在 `0xb5814`、`0xb58c0`。后者在 44 个有表的切片都能查到。LLVM 另读十份 iOS 起点表并核对 42、44、56 的四个历史符号。对调 42、44 的框架，即使按钮地址相同也会因头部不符而失败。
 
@@ -22648,6 +22648,8 @@ done
 | 两轴候选冲突 | 202 个地址相同，仅 `0x519820` 的指纹名与伙伴地址变了 | 首选改为 `GraphwarTurnManager` 的订阅方法，分差仍为零 |
 
 〔观测〕`0x519820` 的[原裁决](../fixtures/c08_adjudications.tsv)保留旧指纹名。注册表 `0x962890`、闭包槽 `0x9628b0` 及对 `0x3d13b0` 的调用支持 `GraphwarTickHandler::new` 的闭包。`tick_lifecycle.py` 在五份原库和两份 Linux 复原库重跑通过。该地址的两个旧候选和新指纹候选都不能取代调用证据。C-08 不变。
+
+〔观测〕[§913](#913-房间连接地址的登记查询和清空分属哪些方法) 同步了这次定名变化的两份下游台账。固定同一个开发库、源码和原版定位，分别读 `5e3c46e8^` 与 `5e3c46e8` 的 `hybrid_names.tsv`，各自重现更新前后的 [305 行结构表](../fixtures/file_structure.tsv) 和 [109 行区间表](../fixtures/file_structure_gaps.tsv)。只变动四行未锚定候选数和区间表中六行的候选说明。轮转模块的候选从 10 变成 68，这些名字不能当作 58 个新增源码缺口。
 
 〔逐位〕两种窗口生成的三向表 945 行数据、边界表和 527 行函数表分别相同。另跑 `boundary_audit.py --control`、`--check` 和 `function_coverage.py --check`。按 [§259](#259-函数字符串和候选地址的复核) 订正的 326 行重算，两种窗口的纯指纹、顺序、混合命中分别为 274、69、290。留出逐行表只有一行分数变动。保留旧 `hybrid_names_eval.tsv` 与 `hybrid_names_holdout_rows.tsv`，它们使用更正前的两项标签。
 
@@ -22988,4 +22990,35 @@ for D in /tmp/strings-one /tmp/strings-two; do
     sed -E 's/ [0-9a-f]{64}$//' "$D/trace.log" > "$D/comparison"
 done
 cmp /tmp/strings-{one,two}/comparison
+```
+
+## 913. 房间连接地址的登记、查询和清空分属哪些方法
+
+〔观测〕[§897](#897-哪些方法名只在扩充样本后出现)给出历史名称，[§268](#268-断线回调与封禁借用)给出目标 Linux 的回调顺序。本次在[房间表探针](../tools/ban_list_history.py)里先检查 31 份桌面原件的 40 个切片。早于 2.0.53 的 16 个只核了相关名称，没有用后来版式执行。其余 24 个及 Android 2.0.60 各执行十次操作。Linux 六份由同一函数内的四个和两个文件行列位置定位请求和清空入口，其他按方法名查找。地址见[台账](../fixtures/ban_list_history.tsv)，Windows 用 PE VA，Mac 用切片内 VA。末五列的短横线表示未取到独立名称，含无符号表的 Linux，不能用来断言缺失。
+
+〔观测〕Windows 2.0.53b、54、56、57 另可直接执行 `GraphwarBanList` 的五个入口。在两张预留 16 桶的表上运行原件代码，核准参数后代填清空时的控制字节。
+
+| 方法 | 53b 地址 | 区分操作的证据 |
+|---|---|---|
+| `register_connection` | `0x1800ca180` | 写连接号至地址的映射，同号重写不增加条数 |
+| `deregister_connection` | `0x1800ca530` | 连续移除同一编号，已登记的另一个编号和被禁地址仍保留 |
+| `get_connection_ip` | `0x1800ca0a0` | 输出区 17 字节。命中后改写桶，先前的输出不变。未命中只将首字节写为 2 |
+| `ban_ip` | `0x1800ca840` | 同一 IPv4 改变未用的尾部字节仍去重，IPv6 最末字节不同可以区分 |
+| `clear_bans` | `0x1800ca040` | 只清首表。再清一次不再填充，连接表及其桶区保留 |
+
+〔观测〕Windows 53b、54 的 `tick+0x177` 调登记方法，Mac 56 ARM64 为 `0x89864 → 0x12c7ac`。三份请求都直接调 `ban_ip`。Windows 56、57 的请求则调 `ban_ip` 尾跳的插入目标，移除回调与 `deregister_connection` 调用同一移除目标。四份 Windows 查询方法与请求内部两次查询都使用各自版本的同一个编号哈希入口。
+
+〔观测〕十步序列从 Linux 原件建立的 24 个虚拟连接、17 个被禁地址出发。保留原件的查询、借用、写表及归还，替代模块获取和限定范围的填充。相同地址、预持两份共享借用、玩家缺失、地址已在集合、新增、重复、房主缺失、IPv4 映射 IPv6、清空、再清空，条数依次为 `17 17 17 17 18 18 19 20 0 0`。两次查询都读玩家号在前、房主号在后。已有地址仍尝试写集合，最后两次各独占一次。清空非空表填充 32 个控制字节及副本，x86_64 合计 48 字节，ARM64 合计 40 字节。〔逐位〕每步核对各自输入的连接表与桶区保持原样。只比较模拟内存，不涉及网络、分配扩容及并发。
+
+〔推断〕将五个操作收回 [GraphwarBanList](../../src/graphwar_ban_list.rs)，按复制结果选择 `Option<IpAddr>`。[处理器](../../src/graphwar_server_connection_handler.rs)保留两条独立查询语句。共享计数从 0 开始写 `1、1、0`，从 2 开始写 `3、3、2`。Android 候选改为一个元组表达式时首例写 `1、2、0`，被拒。Linux `is_connection_banned` 在 `0x44e8d2..0x44e8e3` 取桶内地址直接尾跳，沿用该借用，不绕经复制方法。C-24 的入口归属不变。
+
+〔观测〕[构建对照](../tools/ban_list_build.sh)取 `6cda56e7` 无研究目录的玩家源码，只替换两份文件。rustc 1.96.0，无录像，Android 用 r27-beta2，Windows 用 GNU 目标和 LLVM-MinGW UCRT。两个独立目录各构建 28 份候选（Linux 9、Windows 9、Android 10）通过十步序列，各另有上述一个反例。〔观测〕按平台和变体配对，28 对库的 14 项入口记录逐项一致，整库摘要均不同。第三轮对外设置 release 优化级别及编译单元数均为 1，脚本先清除这两个环境变量，28 份的入口记录仍与前两轮一致。两种符号格式下，五个方法均不标内联时 Linux、Windows、Android 分别保留其中 0、5、2 个独立名称，均标 `#[inline]` 后三端均为 0。旧式符号另试单编译单元且不标内联，三端分别为 2、5、2，模块弱引用改为按值传递，两个哈希种子分别传入，按 `--split-seeds` 独立检查。
+
+〔未知〕采用 `pub(crate)`、按值传地址、四个写方法返回单元以及普通内联提示。提示用于贴近 2.0.60 所见调用形态，原作者的属性、可见性、签名和该版是否保留全部源码边界仍无法唯一确定。五个方法不增加 Linux 原版函数分母。
+
+```bash
+.reference/venv/bin/python -B re/tools/ban_list_history.py --check
+for profile in linux96 win96 arm96; do
+    bash re/tools/ban_list_build.sh "$profile" "/tmp/room-list-$profile" || exit 1
+done
 ```

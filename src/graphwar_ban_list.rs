@@ -34,4 +34,29 @@ impl GraphwarBanList {
             None => false,
         }
     }
+
+    #[inline]
+    pub(crate) fn register_connection(&mut self, connection_id: u32, ip: BanTarget) {
+        self.by_connection.insert(connection_id, ip);
+    }
+
+    #[inline]
+    pub(crate) fn deregister_connection(&mut self, connection_id: u32) {
+        self.by_connection.remove(&connection_id);
+    }
+
+    #[inline]
+    pub(crate) fn get_connection_ip(&self, connection_id: u32) -> Option<BanTarget> {
+        self.by_connection.get(&connection_id).copied()
+    }
+
+    #[inline]
+    pub(crate) fn ban_ip(&mut self, ip: BanTarget) {
+        self.banned.insert(ip);
+    }
+
+    #[inline]
+    pub(crate) fn clear_bans(&mut self) {
+        self.banned.clear();
+    }
 }

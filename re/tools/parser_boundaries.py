@@ -195,17 +195,24 @@ def elf(path, tag, previous=False, token_probe=None):
     else:
         names = [(sym["name"], sym["value"]) for sym in e.symtab() if sym["type"] == 2]
         pcs = methods(names, "12graphwarrust" if parent else "11gw2_rebuild", token_probe is not None)
-    u = machine(a64)
+    u = map_elf(image)
+    (token_probe or execute)(tag, u, pcs, a64=a64, previous=previous)
+
+
+def map_elf(image):
+    """Map a Side and its relative relocations for an offline trace."""
+    e = image.elf
+    u = machine(e.em == 183)
     regions = [s for s in e.secs if s["flags"] & 2 and s["type"] != 8 and s["size"] > 0]
     end = max(s["addr"] + s["size"] for s in regions)
-    check(end < 0x8000000)
+    check(0 < end < 0x8000000)
     u.mem_map(0, (end + 4095) & -4096)
     for s in regions:
         u.mem_write(s["addr"], e.data[s["offset"] : s["offset"] + s["size"]])
     for slot, (kind, addr) in image.rel.items():
         if kind == image.relk and slot + 8 <= end:
             u.mem_write(slot, struct.pack("<Q", addr))
-    (token_probe or execute)(tag, u, pcs, a64=a64, previous=previous)
+    return u
 
 
 def pe_machine(dll):

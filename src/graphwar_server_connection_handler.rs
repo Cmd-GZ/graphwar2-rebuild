@@ -222,7 +222,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
                     let id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
                     stream.set_nonblocking(true).expect("Cannot set non-blocking");
                     let list = GraphwarModuleContainer::get_module_wk::<GraphwarBanList>(&self.modules).unwrap();
-                    list.borrow_mut().by_connection.insert(id, address.ip());
+                    list.borrow_mut().register_connection(id, address.ip());
                     self.connections.insert(id, ConnectionInfo { address, stream });
                     #[cfg(not(feature = "player-build"))]
                     crate::_scaffold::server_scope::record_accept(&self.event_queue);
@@ -295,7 +295,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         }
         self.last_received.remove(&id);
         let list = GraphwarModuleContainer::get_module_wk::<GraphwarBanList>(&self.modules).unwrap();
-        list.borrow_mut().by_connection.remove(&id);
+        list.borrow_mut().deregister_connection(id);
     }
 
     /// Adds the target connection's IP address to the ban list unless it matches the leader's IP.
@@ -308,11 +308,11 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
             panic!("explicit panic")
         };
         let list = GraphwarModuleContainer::get_module_wk::<GraphwarBanList>(&self.modules).unwrap();
-        let player = list.borrow().by_connection.get(player_connection_id).copied();
-        let leader = list.borrow().by_connection.get(leader_connection_id).copied();
+        let player = list.borrow().get_connection_ip(*player_connection_id);
+        let leader = list.borrow().get_connection_ip(*leader_connection_id);
         if let Some(ip) = player {
             if leader != Some(ip) {
-                list.borrow_mut().banned.insert(ip);
+                list.borrow_mut().ban_ip(ip);
             }
         }
     }
@@ -320,7 +320,7 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
     /// Clears the banned IP set while keeping active `connection_id -> IpAddr` mappings intact.
     pub fn handle_clear_bans_request_event(&mut self, _event: &GraphwarEvent) {
         let list = GraphwarModuleContainer::get_module_wk::<GraphwarBanList>(&self.modules).unwrap();
-        list.borrow_mut().banned.clear();
+        list.borrow_mut().clear_bans();
     }
 
     /// Sends a connection-targeted event (`NewConnection`, `BotAdded`, or `ConnectionRemoved`)

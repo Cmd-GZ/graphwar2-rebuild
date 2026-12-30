@@ -184,12 +184,20 @@ fn clearing_bans_ignores_the_payload_and_preserves_connected_addresses() {
     let ip: std::net::IpAddr = "192.0.2.7".parse().unwrap();
     list.borrow_mut().by_connection.insert(89, ip);
     list.borrow_mut().banned.insert(ip);
+    let capacity = list.borrow().banned.capacity();
     module::<Handler>(&server)
         .borrow_mut()
         .handle_clear_bans_request_event(&GraphwarEvent::NewConnection(ge::NewConnectionEvent {
             connection_id: 89,
         }));
     assert!(list.borrow().banned.is_empty());
+    assert_eq!(list.borrow().banned.capacity(), capacity);
+    module::<Handler>(&server)
+        .borrow_mut()
+        .handle_clear_bans_request_event(&GraphwarEvent::ClearBansRequest(
+            ge::ClearBansRequestEvent {},
+        ));
+    assert_eq!(list.borrow().banned.capacity(), capacity);
     assert_eq!(list.borrow().by_connection.get(&89), Some(&ip));
 }
 
@@ -216,12 +224,16 @@ fn ban_checks_read_both_addresses_before_requesting_exclusive_access() {
         list.borrow_mut().by_connection.insert(7, ip);
         list.borrow_mut().by_connection.insert(8, ip);
         let held = list.borrow();
+        let second = list.borrow();
         apply(7, 8);
         apply(9, 8);
         assert!(held.banned.is_empty());
-        drop(held);
+        drop((held, second));
         list.borrow_mut().by_connection.insert(8, other.parse().unwrap());
+        let addresses = list.borrow().by_connection.clone();
         apply(7, 8);
+        apply(7, 8);
+        assert_eq!(list.borrow().by_connection, addresses);
         assert_eq!(list.borrow().banned.len(), 1);
         assert!(list.borrow_mut().banned.remove(&ip));
         apply(7, 9);
