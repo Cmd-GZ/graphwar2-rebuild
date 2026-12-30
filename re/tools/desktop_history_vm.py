@@ -167,7 +167,9 @@ class LocalImage:
         return self.arch == "arm64"
 
 
-def local_image(path, android=False, *, owners, generic=(), split=False):
+def local_image(
+    path, android=False, *, owners, generic=(), split=False, player_crate="gw2_rebuild"
+):
     """Map a player or the original Android library and resolve selected owners."""
     data = path.read_bytes()
     if android:
@@ -187,7 +189,8 @@ def local_image(path, android=False, *, owners, generic=(), split=False):
         a64 = e.em == 183
         vm = map_elf(side)
     symbols = subprocess.check_output(["nm", "--defined-only", "-C", path], text=True)
-    prefix = "graphwarrust" if android else "gw2_rebuild"
+    require(player_crate in ("gw2_rebuild", "graphwarrust"), "unsupported crate")
+    prefix = "graphwarrust" if android else player_crate
     names = {}
     methods = {}
     for key in owners:

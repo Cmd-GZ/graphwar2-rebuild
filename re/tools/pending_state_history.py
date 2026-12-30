@@ -555,6 +555,24 @@ def check_producer(profile, data):
     )
 
 
+def check_platform(img, profile, path):
+    require(
+        img.arm == profile.startswith("arm") and img.win == (profile == "win96"),
+        "platform",
+    )
+    if img.arm:
+        from pending_boundaries import image
+
+        _, _, identity = image(path)
+        rust = "1.96.0" if profile.startswith("arm96") else "1.99.1"
+        ndk = (
+            ("r27-beta2", "11902837")
+            if profile in ("arm96", "arm99b")
+            else ("r27c", "12479018")
+        )
+        require(identity == (29, rust, *ndk), ("Android build", identity))
+
+
 def check_matrix(profile, folder):
     require(profile in PROFILES, "profile")
     ext = ".dll" if profile == "win96" else ".so"
@@ -571,21 +589,7 @@ def check_matrix(profile, folder):
         data = path.read_bytes()
         check_producer(profile, data)
         img = player(path)
-        require(
-            img.arm == profile.startswith("arm") and img.win == (profile == "win96"),
-            "platform",
-        )
-        if img.arm:
-            from pending_boundaries import image
-
-            _, _, identity = image(path)
-            rust = "1.96.0" if profile.startswith("arm96") else "1.99.1"
-            ndk = (
-                ("r27-beta2", "11902837")
-                if profile in ("arm96", "arm99b")
-                else ("r27c", "12479018")
-            )
-            require(identity == (29, rust, *ndk), ("Android build", identity))
+        check_platform(img, profile, path)
         sig, pcs = measure(img)
         check_variant(profile, key, sig)
         require(pcs[-5] == pcs[-4], (key, "capacity and pointer instruction"))
