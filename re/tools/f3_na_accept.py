@@ -3,12 +3,12 @@
 """T123 —— F3「判不了」37 条的**裁决与代价**：复核 T121 的三组（R4 10 / R5a 15 / R5b 2），
 给"可判了 / 建议 na / 留 unknown"三种裁决 + 口径影响。
 
-判据**一字不改**地照 [`fixtures/f3_na_accept_plan.txt`](../fixtures/f3_na_accept_plan.txt)（预注册，先于本脚本与
-任何结论提交）。这里只写**实现**；判据在预注册文件里（§3 新轴 R7、§4 新轴 R8、§5 判决规则）。
+历史预注册见 `fixtures/f3_na_accept_plan.txt`。偏差及后来追加的 R9 见
+`91f8794b:docs/06-verification.md` §169。对照既有失败见 `re/docs/06-verification.md` §903。
 
 ## 这个脚本回答什么
 
-T121（docs/06-verification.md (6-167)`）把 37 条拆成 R1 8 / R0 2 / R4 10 / R5a 15 / R5b 2，并给出两条负结论：
+T121（同一旧版 §167）把 37 条拆成 R1 8 / R0 2 / R4 10 / R5a 15 / R5b 2，并给出两条负结论：
 * **R5a 15 条「四份构建全无具名引用者」** —— 缺的轴是「区分同一 Location 键下多个内联副本」的不变式；
 * **R4/R5b「宏族钉死 / 唯一具名候选被尺寸闸门拒掉」**。
 
@@ -25,17 +25,16 @@ T121（docs/06-verification.md (6-167)`）把 37 条拆成 R1 8 / R0 2 / R4 10 /
 
 * **不改分母**：`fixtures/function_coverage.tsv` / `fixtures/f3_triage.tsv` / `tools/function_coverage.py`
   一律不写。本脚本只出"逐条裁决"与"**预估**"（预注册 §8/§9）。
-* **不动 T121 的 17 列**：`apply` 子命令把 T121 的 `f3_unjudgeable.py run` 输出重定向到临时文件
-  （monkeypatch `OUT_TSV`，不改它的脚本），逐行 join 本脚本的列后追加写回，并**逐字节校验**原 17 列不变。
+* `run` 校验 T123 全表。`apply` 在内存中核对 T121 的 17 列，再核对追加后的 23 列。
 * **不猜**：R7/R8 给不出就写 `unknown` + 缺什么；档位只用四档词汇。
 
 ## 用法
 
     PY=.reference/venv/bin/python
     $PY tools/f3_na_accept.py probe            # 逐条细节（人在读的报告）
-    $PY tools/f3_na_accept.py control          # 先跑对照（P0–P3 / N1–N4），rc≠0 不许信结论
-    $PY tools/f3_na_accept.py run              # 写 fixtures/f3_na_accept.tsv（37 行）
-    $PY tools/f3_na_accept.py apply            # 给 fixtures/f3_unjudgeable.tsv 追加 5 列（经 lead 授权）
+    $PY tools/f3_na_accept.py control          # 全符号历史对照 P1 失败，返回 1
+    $PY tools/f3_na_accept.py run              # 核对历史 37 行，--out 可另存到新文件
+    $PY tools/f3_na_accept.py apply            # 只读复核 T121 的 17 列和 T123 追加的 6 列
     $PY tools/f3_na_accept.py r0-check         # R0 的**独立实现**复核（readelf --debug-dump=frames-interp）
 
 需要 `capstone`（走仓库 `.reference/venv`）。四份构建都在 `.reference/` 下，不入库。
@@ -43,6 +42,8 @@ T121（docs/06-verification.md (6-167)`）把 37 条拆成 R1 8 / R0 2 / R4 10 /
 
 import argparse
 import collections
+import copy
+import hashlib
 import os
 import re
 import subprocess
@@ -50,7 +51,6 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-REPO_ROOT = os.path.dirname(ROOT)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
@@ -194,7 +194,7 @@ def matching_count(G, feas, cap=2):
     """完美匹配个数（只数到 cap）。
 
     ⚠ 大组（n>8）**不做穷举**（n! 会爆炸；实测 `graphwar_nodes.rs` 那种 59 成员的键组会把进程挂死）：
-    只用 Kuhn 判"存在"，个数报 `1`（=存在但未计）。这条偏差登记在 docs/06-verification.md (6-169) 偏差表（D3）。
+    只用 Kuhn 判"存在"，个数报 `1`（=存在但未计）。这条偏差登记在 91f8794b:docs/06-verification.md §169 偏差表（D3）。
     """
     order = sorted(G)
     if len(order) > 8:
@@ -260,12 +260,12 @@ def r8(W, names, va, K):
 
 
 # ===========================================================================
-# 1b. R9 · 同 ISA 函数体序列对齐（**偏差 D2**：预注册之后加的轴，见 docs/06-verification.md (6-169) 偏差表）
+# 1b. R9 · 同 ISA 函数体序列对齐（**偏差 D2**：预注册之后加的轴，见 91f8794b:docs/06-verification.md §169 偏差表）
 # ===========================================================================
 # 为什么加：R7 补回了名字源、R8 能把"族"判死，但"同族里到底是哪一个实例"仍空着。
 # x86-64 的两份构建（Linux 目标 vs win / win_old）**同 ISA**，同一个源码函数编译两次的助记符
 # 序列几乎相同 ⇒ 可以对**实例**定名。⚠ 这条轴**不覆盖 android（arm64）**，那不是"沉默"。
-# 判据在跑数前冻结（写在 docs/06-verification.md (6-169)；正对照 P4 的读数见 control）：
+# 判据在跑数前冻结（写在 91f8794b:docs/06-verification.md §169；正对照 P4 的读数见 control）：
 #   R9-1 best ≥ 0.85；R9-2 与 best 差 <0.15 的近邻里**名字必须唯一**（允许同名不同实例并列）；
 #   R9-3 win 与 win_old 都出结论时必须同名，否则沉默（冲突）。
 R9_MIN, R9_MARGIN = 0.85, 0.15
@@ -523,15 +523,25 @@ def _same_name(a, b):
         _norm_cmp(b).replace(".rs::", "::").replace("graphwarrust::", "")
 
 
-def control_p2_na_precision(W, names):
-    """P2 · R8 在 82 条**强 na** 上的精度（T82 用另一条依据判的，独立人群）。"""
+def coverage_rows(registered=None):
+    """Load the live ledger or the pinned registration from 3f3df560."""
+    with open(registered or COV_TSV, "rb") as f:
+        data = f.read().replace(b"\r\n", b"\n")
+    if registered and hashlib.sha256(data).hexdigest() != (
+        "69125011d5fce64149cfa0c21e5514e0f8d3c143c261330a4092582123fac5cb"
+    ):
+        raise ValueError("expected 3f3df560:fixtures/function_coverage.tsv")
+    rows = [line.split("\t") for line in data.decode().splitlines() if line.startswith("0x")]
+    if (len(rows) != 527 or len({int(r[0], 16) for r in rows}) != 527
+            or any(len(r) < 15 for r in rows) or not any(r[6] == "F1" for r in rows)):
+        raise ValueError("invalid function coverage control population")
+    return rows
+
+
+def control_p2_na_precision(W, names, coverage):
+    """P2 · 在所选台账的两类强 na 上核对 R8。"""
     rows = []
-    for line in open(COV_TSV, encoding="utf-8"):
-        if line.startswith("#"):
-            continue
-        f = line.rstrip("\n").split("\t")
-        if len(f) < 15 or not f[0].startswith("0x"):
-            continue
+    for f in coverage:
         if f[13] not in ("na:std-mono", "na:gdext-glue"):
             continue
         va = int(f[0], 16)
@@ -549,15 +559,10 @@ def control_p2_na_precision(W, names):
                 misfire=[r for r in fired if not r["ok"]], rows=rows)
 
 
-def control_n2_f1(W, names):
-    """N2 · R8 不许把已实现的游戏函数判成 na：353 条 F1 里命中率 ≤2 %。"""
+def control_n2_f1(W, names, f1):
+    """N2 · R8 不许把已实现的游戏函数判成 na：所选台账 F1 命中率 ≤2 %。"""
     rows = []
-    for line in open(COV_TSV, encoding="utf-8"):
-        if line.startswith("#"):
-            continue
-        f = line.rstrip("\n").split("\t")
-        if len(f) < 15 or not f[0].startswith("0x") or f[6] != "F1":
-            continue
+    for f in f1:
         va = int(f[0], 16)
         R = r8(W, names, va, W.keys("linux", va))
         if R["fam_class"]:
@@ -565,9 +570,7 @@ def control_n2_f1(W, names):
                         [n for g in W.refs("win", W.keys("linux", va))
                          for n in names["win"].get(g, [])])
             rows.append((f[0], R["fam_class"], f[13], agree))
-    n = sum(1 for line in open(COV_TSV, encoding="utf-8")
-            if not line.startswith("#") and line.split("\t")[0].startswith("0x")
-            and len(line.split("\t")) > 6 and line.split("\t")[6] == "F1")
+    n = len(f1)
     return dict(pop=n, fired=len(rows), rows=rows)
 
 
@@ -582,9 +585,10 @@ def control_n1_gap(W, names, recs):
             per[tag] = (old_pipeline_named(W, tag, K),
                         sum(1 for g in W.refs(tag, K) if names[tag].get(g)))
         rows.append(dict(addr=r["addr"], per=per))
-    r5a = [r for r in rows if r["addr"] in
-           {x["addr"] for x in T121.read_u37() if x["na"] == "na:std-mono"}]
-    ok = (all(v[0] == 0 for r in r5a for v in r["per"].values())
+    expected = {x["addr"] for x in T121.read_u37() if x["na"] == "na:std-mono"}
+    r5a = [r for r in rows if r["addr"] in expected]
+    ok = (len(r5a) == len({r["addr"] for r in r5a}) == 15
+          and all(v[0] == 0 for r in r5a for v in r["per"].values())
           and any(v[1] > 0 for r in r5a for v in r["per"].values()))
     return dict(rows=rows, r5a=r5a, ok=ok)
 
@@ -612,24 +616,21 @@ def control_n3_closure(W, names, recs):
     return dict(checked=checked, silent=silent, ok=(checked > 0 and silent == checked))
 
 
-def control_n4_random(W, names, n=200, seed=20261130):
+def no_location_sample(W, n, seed):
     import random
-    rnd = random.Random(seed)
-    starts = [a for a in W.fde_starts if a in W.sides["linux"].universe]
-    sample = rnd.sample(starts, min(n, len(starts)))
-    fired = 0
-    for va in sample:
-        K = W.keys("linux", va)
-        if K:                      # 只取"不引用任何 src Location"的
-            continue
-        R = r8(W, names, va, set())
-        if R["fam_class"]:
-            fired += 1
-    return dict(n=len(sample), fired=fired, ok=(fired == 0))
+    pool = [a for a in sorted(W.fde_starts)
+            if a in W.sides["linux"].universe and not W.keys("linux", a)]
+    return random.Random(seed).sample(pool, min(n, len(pool)))
+
+
+def control_n4_random(W, names, n=200, seed=20261130):
+    sample = no_location_sample(W, n, seed)
+    fired = sum(bool(r8(W, names, va, set())["fam_class"]) for va in sample)
+    return dict(n=len(sample), fired=fired, ok=(len(sample) == n > 0 and fired == 0))
 
 
 def control_p4_r9(W, names):
-    """P4 · R9 的正对照（T121 §167.9 #2 说的"签名轴没有对照组"在这条轴上有对照组了）。
+    """P4 · R9 的正对照（91f8794b §167.9 #2 说的"签名轴没有对照组"在这条轴上有对照组了）。
 
     人群 = v2 真名 312 条里"win 键组有 ≥2 个具名引用者、且真名对应者恰好 1 个"的那些
     （= T121 的 P4 人群为空的那批；R7 补回 std/engine 名字后人群非空）。
@@ -663,67 +664,77 @@ def control_p4_r9(W, names):
 
 
 def control_n5_r9(W, names, n=200, seed=7):
-    """N5 · R9 的负对照：随机 200 个**不引用任何 src Location** 的 FDE 起点 ⇒ 必须沉默。"""
-    import random
-    rnd = random.Random(seed)
-    starts = [a for a in W.fde_starts if a in W.sides["linux"].universe and not W.keys("linux", a)]
-    fired = 0
-    for va in rnd.sample(starts, min(n, len(starts))):
-        name, _d, _c = r9_verdict(W, names, va, set())
-        if name:
-            fired += 1
-    return dict(n=min(n, len(starts)), fired=fired, ok=(fired == 0))
+    sample = no_location_sample(W, n, seed)
+    fired = sum(bool(r9_verdict(W, names, va, set())[0]) for va in sample)
+    return dict(n=len(sample), fired=fired, ok=(len(sample) == n > 0 and fired == 0))
 
 
-def control_n2b_r9_f1(W, names):
-    """N2b · **R9 的负对照**（R9 是本轮唯一进判决的定名轴）：353 条 F1 上，
-    R9 给出的名字**必须几乎全是 game 类**（游戏函数被认成 std/宏产物 = 假阳性）。
+def within_two_percent(fired, population):
+    return population > 0 and 0 <= fired * 50 <= population
 
-    判据：非 game 类命中 ≤2 % 人群（353 ⇒ ≤8 条）。
-    """
+
+def control_n2b_r9_f1(W, names, f1):
+    """N2b · R9 给出非 game 名字且台账不认同的行数不超过 F1 的 2%。"""
     rows = []
-    pop = 0
-    for line in open(COV_TSV, encoding="utf-8"):
-        if line.startswith("#"):
-            continue
-        f = line.rstrip("\n").split("\t")
-        if len(f) < 15 or not f[0].startswith("0x") or f[6] != "F1":
-            continue
-        pop += 1
+    fire = 0
+    for f in f1:
         va = int(f[0], 16)
         nm, _d, _c = r9_verdict(W, names, va, W.keys("linux", va))
+        fire += bool(nm)
         if nm and name_class(nm) != "game":
             agree = _same_name(nm, _ledger_name(f))
             rows.append((f[0], nm[:64], f[1][:44], f[13], agree))
     real = [r for r in rows if not r[4]]
-    return dict(pop=pop, fire=pop, non_game=len(rows), real=len(real), rows=rows)
+    return dict(pop=len(f1), fire=fire, non_game=len(rows), real=len(real), rows=rows)
+
+
+# T121 R1 controls, fixed before changing the candidate source (T123 plan §6 P4).
+P3_TARGETS = {
+    "0x3b56c0": "graphwar_root_node::_::__init::__inner_init",
+    "0x4bbcc0": "entity_drawer::_::__init::__inner_init",
+    "0x4bc240": "entity_drawer::_::__init::__inner_init",
+    "0x4e7260": "axis_drawer::_::__init::__inner_init",
+    "0x4e7e10": "effect_drawer::_::__init::__inner_init",
+    "0x4e8b20": "player_showcase::_::__init::__inner_init",
+    "0x4e8d70": "player_showcase::_::__init::__inner_init",
+    "0x4ebbe0": "math_function::MathFunction::simplify_recursive",
+}
 
 
 def control_p3_named8(W, names, recs):
-    """P3 · 8 条 T121 定名用全符号名重跑 R1，名字必须不变（去掉 crate 前缀后逐字比对）。"""
-    W2 = T121.World.__new__(T121.World)
-    W2.__dict__.update(W.__dict__)
-    W2.raw = {t: dict(names[t]) for t in ("android", "win", "win_old")}
-    W2.game = {t: {va: [n for n in ns if name_class(n) == "game"] for va, ns in names[t].items()}
-               for t in ("android", "win", "win_old")}
-    T121.R3_HINTS.clear()
-    T121.r3_eliminate(W2, [int(r["addr"], 16) for r in recs])
+    """Require the same eight R1 identities before and after adding library symbols."""
+    W2 = copy.copy(W)
+    W2.raw = names
     rows = []
     for r in recs:
-        if not r["t121_name"] or r["t121_name"] == "—" or r["t121_rule"] not in ("R1", "R2", "R3"):
+        if r["t121_rule"] not in ("R1", "R2", "R3"):
             continue
-        a = T121.adjudicate(W2, int(r["addr"], 16))
-        old = r["t121_name"].replace("graphwarrust::", "")
-        new = (a["name"] or "").replace("graphwarrust::", "")
-        rows.append((r["addr"], old, new, old == new, a["rule"]))
-    return dict(rows=rows, ok=all(x[3] for x in rows))
+        addr = r["addr"]
+        a = T121.adjudicate(W2, int(addr, 16), use_r3=False)
+        old = (r["t121_name"] or "").removeprefix("graphwarrust::")
+        new = (a["name"] or "").removeprefix("graphwarrust::")
+        same = r["t121_rule"] == a["rule"] == "R1" and old == new == P3_TARGETS.get(addr)
+        rows.append((addr, old, new, same, a["rule"]))
+    ok = sorted(r[0] for r in rows) == sorted(P3_TARGETS) and all(r[3] for r in rows)
+    return dict(rows=rows, ok=ok)
+
+
+def r0_agrees(readelf, parsed):
+    for start, interior in ((0x4eb920, 0x4eb94b), (0x4eb9d0, 0x4ebb68), (0x4ebbe0, 0x4ebbe0)):
+        def covering(intervals):
+            return [(lo, hi) for lo, hi in intervals if lo <= interior < hi or lo <= start < hi]
+
+        spans = covering(readelf)
+        if len(spans) != 1 or spans[0][0] != start or spans[0][1] <= interior or spans != covering(parsed):
+            return False
+    return True
 
 
 def r0_check():
     """§6 · R0 的**独立实现**复核：用 `readelf --debug-dump=frames-interp`（不是 T121 的解析器）。"""
     path = TW.DEFAULT_LINUX
     txt = subprocess.run(["readelf", "--debug-dump=frames-interp", path],
-                         capture_output=True, text=True).stdout
+                         capture_output=True, text=True, check=True).stdout
     fdes = []
     for m in re.finditer(r"FDE cie=[0-9a-f]+ pc=([0-9a-f]{16})\.\.([0-9a-f]{16})", txt):
         fdes.append((int(m.group(1), 16), int(m.group(2), 16)))
@@ -738,9 +749,11 @@ def r0_check():
     rows = []
     for va in targets:
         rows.append(dict(addr="0x%x" % va, is_start=va in starts, fde=fde_of(va)))
-    # 判据：0x4eb94b 落在 0x4eb920 的 FDE 里；0x4ebb68 落在 0x4eb9d0 的 FDE 里
-    ok = (not [r for r in rows if r["addr"] == "0x4eb94b"][0]["is_start"]
-          and not [r for r in rows if r["addr"] == "0x4ebb68"][0]["is_start"])
+    elf = T121.LX.Elf(path)
+    eh = elf.sec(".eh_frame")
+    parsed = T121.LX.parse_eh_frame(elf.data[eh["offset"]:eh["offset"] + eh["size"]], eh["addr"])
+    intervals = [(start, start + size) for start, size in parsed]
+    ok = r0_agrees(fdes, intervals)
     return dict(fdes=len(fdes), rows=rows, ok=ok)
 
 
@@ -758,9 +771,9 @@ COLS = ["addr", "subclass", "na_now", "location", "nkeys", "group_linux", "group
 
 def build_rows(W, names):
     recs = []
-    T121.R3_HINTS.clear()
-    T121.r3_eliminate(W, [int(r["addr"], 16) for r in T121.read_u37()])
-    for r in T121.read_u37():
+    cohort = T121.read_u37()
+    T121.r3_eliminate(W, [int(r["addr"], 16) for r in cohort])
+    for r in cohort:
         rec = adjudicate(W, names, r)
         recs.append(rec)
     return recs
@@ -781,11 +794,8 @@ def cmd_run(a):
         "# 档位只有四档：逐位 / 观测 / 推断 / 未知。",
         "\t".join(COLS),
     ]
-    with open(OUT_TSV, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(hdr) + "\n")
-        for n_or, rec in [(x["addr"], x) for x in recs]:
-            fh.write("\t".join(str(rec.get(c, "")).replace("\n", " ") for c in COLS) + "\n")
-    print("→ %s（%d 行）" % (OUT_TSV, len(recs)))
+    lines = hdr + ["\t".join(str(rec.get(c, "")).replace("\n", " ") for c in COLS) for rec in recs]
+    T121.check_report(OUT_TSV, lines, a.out)
     print("\n判决汇总：")
     cnt = collections.Counter()
     for rec in recs:
@@ -825,13 +835,16 @@ def cmd_probe(a):
 
 
 def cmd_control(a):
+    coverage = coverage_rows(a.registered_coverage)
+    f1 = [r for r in coverage if r[6] == "F1"]
+    print("P2 / N2 / N2b 台账", "3f3df560" if a.registered_coverage else "工作树", "F1", len(f1))
     W = T121.World(verbose=False)
     names = build_name_index(W)
     recs = build_rows(W, names)
     rc = 0
 
     print("=" * 112)
-    print("[P1] R7 不污染游戏名：312 条 v2 真名的逐构建复现率（T121 原样 vs 全符号名）")
+    print("[P1] R7 游戏名对照：312 条 v2 历史标签的逐构建复现率（T121 原样 vs 全符号名）")
     base, alln = control_p1_allnames(W, names)
     ok_p1 = True
     for tag in ("android", "win", "win_old", "R1R2"):
@@ -846,8 +859,8 @@ def cmd_control(a):
     rc |= 0 if ok_p1 else 1
 
     print("=" * 112)
-    print("[P2] R8 在 82 条强 na 上的精度（T82 用另一条依据判的人群）")
-    p2 = control_p2_na_precision(W, names)
+    print("[P2] R8 在所选台账强 na 上的精度")
+    p2 = control_p2_na_precision(W, names, coverage)
     print("     人群 %d / 出结论 %d / 同类 %d / 精度 %s" %
           (p2["pop"], p2["fired"], p2["good"],
            ("%.3f" % p2["precision"]) if p2["precision"] is not None else "—"))
@@ -858,11 +871,11 @@ def cmd_control(a):
     rc |= 0 if ok_p2 else 1
 
     print("=" * 112)
-    print("[P3] 8 条 T121 定名用全符号名重跑，名字不变")
+    print("[P3] 8 条 T121 R1 定名复核（预注册 §6 P4）")
     p3 = control_p3_named8(W, names, recs)
     for addr, old, new, same, rule in p3["rows"]:
         print("     %-10s %-52s -> %-52s %s [%s]" % (addr, old, new, _pf(same), rule))
-    print("     ⇒ %s" % _pf(p3["ok"]))
+    print("     %d/8 ⇒ %s" % (len(p3["rows"]), _pf(p3["ok"])))
     rc |= 0 if p3["ok"] else 1
 
     print("=" * 112)
@@ -875,36 +888,35 @@ def cmd_control(a):
     rc |= 0 if n1["ok"] else 1
 
     print("=" * 112)
-    print("[N2b] R9（**实际用于裁决的轴**）不许把游戏函数判成非 game 名字（353 条 F1）")
-    n2b = control_n2b_r9_f1(W, names)
-    print("     人群 %d / 出结论 %d / 非 game 类 %d（%.2f %%）/ 其中**台账认同** %d ⇒ 真假阳性 %d（%.2f %%）" %
+    print("[N2b] R9（**实际用于裁决的轴**）不许把游戏函数判成非 game 名字（所选 F1）")
+    n2b = control_n2b_r9_f1(W, names, f1)
+    print("     人群 %d / 出结论 %d / 非 game 类 %d（%.2f %%）/ 其中**台账认同** %d ⇒ 扣除台账同名后 %d（%.2f %%）" %
           (n2b["pop"], n2b["fire"], n2b["non_game"],
            100.0 * n2b["non_game"] / max(1, n2b["pop"]),
            n2b["non_game"] - n2b["real"], n2b["real"],
            100.0 * n2b["real"] / max(1, n2b["pop"])))
     for x in n2b["rows"][:12]:
         print("       %s R9=%s | 台账=%s | 台账认同=%s" % (x[0], x[1], x[2], x[4]))
-    ok_n2b = n2b["real"] <= int(0.02 * n2b["pop"]) + 1
-    print("     ⇒ %s（判据：**真**假阳性 ≤2 %% 人群；『台账认同』的条目不算法错，是记账口径分歧）" % _pf(ok_n2b))
+    ok_n2b = n2b["fire"] > 0 and within_two_percent(n2b["real"], n2b["pop"])
+    print("     ⇒ %s（判据：扣除台账同名后 ≤2 %% 人群；『台账认同』的条目不算法错，是记账口径分歧）" % _pf(ok_n2b))
     rc |= 0 if ok_n2b else 1
 
     print("=" * 112)
-    print("[N2] R8 不许把已实现的游戏函数判成 na（353 条 F1）—— **R8 只作旁证，故这条失败不否决结论**")
-    n2 = control_n2_f1(W, names)
+    print("[N2] R8 不许把已实现的游戏函数判成 na（所选 F1）—— **R8 只作旁证，故这条失败不否决结论**")
+    n2 = control_n2_f1(W, names, f1)
     n2_real = [x for x in n2["rows"] if not x[3]]
-    print("     人群 %d / 命中 %d（%.3f%%）/ 其中**台账认同** %d ⇒ 真假阳性 %d（%.2f%%）" %
+    print("     人群 %d / 命中 %d（%.3f%%）/ 其中**台账认同** %d ⇒ 扣除台账同名后 %d（%.2f%%）" %
           (n2["pop"], n2["fired"], 100.0 * n2["fired"] / max(1, n2["pop"]),
            n2["fired"] - len(n2_real), len(n2_real), 100.0 * len(n2_real) / max(1, n2["pop"])))
     for x in n2["rows"][:10]:
         print("       命中: %s R8=%s 台账 na=%s 台账认同=%s" % x)
-    ok_n2 = n2["fired"] <= int(0.02 * n2["pop"]) + 1
-    print("     ⇒ %s（判据：≤2 %%；**失败 ⇒ R8 降级为旁证、不进判决**，见 docs/06-verification.md (6-169) 偏差 D7）"
+    ok_n2 = within_two_percent(n2["fired"], n2["pop"])
+    print("     ⇒ %s（判据：≤2 %%；**失败 ⇒ R8 降级为旁证、不进判决**，见 91f8794b:docs/06-verification.md §169 偏差 D7）"
           % _pf(ok_n2))
     # 注意：R8 失败**不**让 rc 非 0 —— 它已经不在判决路径上；HARD_FAIL 只看用在判决上的轴。
-    n2_fail_for_record = not ok_n2
 
     print("=" * 112)
-    print("[P4] R9 同 ISA 函数体对齐：T121 §167.9 #2 说「签名轴没有对照组」—— 这条有")
+    print("[P4] R9 同 ISA 函数体对齐：91f8794b §167.9 #2 说「签名轴没有对照组」—— 这条有")
     p4 = control_p4_r9(W, names)
     print("     人群 %d / 出结论 %d（%.1f %%）/ 名字对 %d / 精度 %s" %
           (p4["pop"], p4["fire"], 100.0 * p4["fire"] / max(1, p4["pop"]), p4["good"],
@@ -921,7 +933,7 @@ def cmd_control(a):
     rc |= 0 if n5["ok"] else 1
 
     print("=" * 112)
-    print("[N3] 计数闭包不空转（组里塞一个非成员 FDE 起点 ⇒ 必须沉默）")
+    print("[N3] 计数闭包不空转（删掉一个匹配所需的引用者 ⇒ 必须沉默）")
     n3 = control_n3_closure(W, names, recs)
     print("     检查 %d / 沉默 %d" % (n3["checked"], n3["silent"]))
     print("     ⇒ %s" % _pf(n3["ok"]))
@@ -950,29 +962,14 @@ def cmd_control(a):
 
 
 def cmd_apply(a):
-    """给 T121 的 f3_unjudgeable.tsv 追加 5 列（**经 lead 授权、逐行留痕**）；原 17 列逐字节不变。"""
+    """Rebuild the 17+6 columns in memory and verify both before exporting."""
     W = T121.World(verbose=False)
-    names = build_name_index(W)
-    recs = {r["addr"]: r for r in build_rows(W, names)}
-    # 1) 让 T121 的 cmd_run 写到临时文件（不改它的脚本）
-    tmp = os.path.join(REPO_ROOT, ".agent-work/f3_unjudgeable.t123base.tsv")
-    os.makedirs(os.path.dirname(tmp), exist_ok=True)
-    old_out = T121.OUT_TSV
-    T121.OUT_TSV = tmp
-    try:
-        T121.cmd_run(argparse.Namespace(verbose=False))
-    finally:
-        T121.OUT_TSV = old_out
-    base_lines = open(tmp, encoding="utf-8").read().rstrip("\n").split("\n")
-    # 2) 原 17 列必须与工作区里已提交的那份**逐字节相同**（P5 校验）
-    cur = open(T121_TSV, encoding="utf-8").read().rstrip("\n").split("\n")
-    cur_hdr = [l for l in cur if l.startswith("#")]
-    cur_rows = [l for l in cur if not l.startswith("#")]
-    base_hdr = [l for l in base_lines if l.startswith("#")]
-    base_rows = [l for l in base_lines if not l.startswith("#")]
-    same = ([l.split("\t")[:17] for l in cur_rows] == [l.split("\t")[:17] for l in base_rows])
-    print("P5 · 原 17 列与工作区版本逐行一致：%s" % _pf(same))
-    # 3) join + 写回
+    base_lines, _, _ = T121.t121_report(W)
+    T121.check_report(T121_TSV, base_lines, prefix=True)
+    recs = {r["addr"]: r for r in build_rows(W, build_name_index(W))}
+    base_hdr = [line for line in base_lines if line.startswith("#")]
+    base_rows = [line for line in base_lines if not line.startswith("#")]
+    # Reproduce the original header verbatim, including the old command description.
     extra = ["t123_verdict", "t123_name_family", "t123_axis", "t123_grade",
              "t123_na_now", "t123_na_proposed"]
     hdr = list(base_hdr)          # ⚠ 幂等：也从 T121 刚跑出来的表头重建（不从工作区可能已追加过的版本读）
@@ -981,8 +978,6 @@ def cmd_apply(a):
     hdr.append("#   T123 追加列的依据 = fixtures/f3_na_accept_plan.txt（预注册）+ tools/f3_na_accept.py run；")
     hdr.append("#   完整逐条证据（R7 全符号名 / R8 键组闭包）在 fixtures/f3_na_accept.tsv，本文件只放结论。")
     hdr.append("#   重跑顺序：`tools/f3_na_accept.py apply`（它会先调 T121 的 run 再追加列）。")
-    # ⚠ 幂等：**总是从 T121 刚跑出来的 17 列**（base_rows）重建，不从工作区里可能已追加过的版本读，
-    # 否则跑第二次会重复追加 6 列（实测踩过：23 列变 29 列）。
     out = hdr + ["\t".join(base_rows[0].split("\t") + extra)]
     for line in base_rows[1:]:
         f = line.split("\t")
@@ -990,10 +985,8 @@ def cmd_apply(a):
         row = [rec["verdict"], rec["name_or_family"], rec["axis"], rec["grade"],
                rec["na_now"], rec["na_proposed"]]
         out.append("\t".join(f + [str(x).replace("\n", " ") for x in row]))
-    open(T121_TSV, "w", encoding="utf-8").write("\n".join(out) + "\n")
-    print("→ %s（37 行 + %d 列）" % (T121_TSV, len(extra)))
-    print("⚠ 提醒：`tools/f3_unjudgeable.py run` 会**覆盖**本文件（丢追加列）；重跑后请再跑一次 apply。")
-    return 0 if same else 1
+    T121.check_report(T121_TSV, out, a.out)
+    return 0
 
 
 def cmd_r0(a):
@@ -1012,6 +1005,10 @@ def main(argv=None):
                      ("apply", cmd_apply), ("r0-check", cmd_r0)):
         p = sub.add_parser(name)
         p.set_defaults(func=fn)
+        if name == "control":
+            p.add_argument("--registered-coverage", help="path to 3f3df560:fixtures/function_coverage.tsv")
+        if name in ("run", "apply"):
+            p.add_argument("--out", help="also export to a new file")
     a = ap.parse_args(argv)
     return a.func(a)
 

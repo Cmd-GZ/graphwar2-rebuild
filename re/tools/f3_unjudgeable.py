@@ -2,38 +2,22 @@
 # -*- coding: utf-8 -*-
 """T121 —— F3「判不了」37 条（`hyb-miss` 19 + `noname` 18）的**扩展证据轴**与逐条判决。
 
-判据**一字不改**地照 [`fixtures/f3_unjudgeable_plan.txt`](../fixtures/f3_unjudgeable_plan.txt)
-（预注册，先于本脚本与任何结论提交）。这里只写**实现**；判据在预注册文件里。
-
-## 这个脚本回答什么
-
-527 分母里 F3 剩 109 条，其中 37 条挂着"未知"（`hyb-miss` 19 = 只有结构指纹预测名、
-且与 Location 打架；`noname` 18 = 连预测名都没有）。老的四条轴（L 键集反查 / S 顺序 /
-F 结构指纹 / 三向唯一锚）对这 37 条**原理性**失效，理由见预注册 §3。
-
-本脚本加的是**能机判**的两条新东西：
-
-1. **R0 · FDE 边界闸门** —— 目标地址是不是 `.eh_frame` FDE 起点？不是 ⇒ 它**不是**一个
-   独立的函数边界（是别函数体内的地址），名字继承包含它的那个 FDE 函数。
-   527 里只有 4 条踩这条，所以闸门不误伤。
-2. **R1/R2/R3 · 在 Location 键组内做"具名 + 包含 + 尺寸相容"的候选收敛**，
-   并且**三份参照构建各自独立**（android arm64 / Windows 2.0.60 / Windows early2026），
-   结论要求跨构建一致。
-
-三个硬闸门（预注册 §4 末）：`G1` 尺寸比 ∈[0.5,2.0]（Linux 用 FDE 尺寸）、
-`G2` 键集**包含**（不是"共享一个键"）、`G3` 名字类别分档（游戏名 vs std/引擎单态化）。
+按 `fixtures/f3_unjudgeable_plan.txt` §2 固定样本。历史实施与偏差见
+`91f8794b:docs/06-verification.md` §167。预注册的 R4 数量门槛见当前验证 §903。
+R0 检查 FDE，R1/R2/R3 在 Location 键组里用名字和尺寸筛候选。
+FDE 不独立只说明这些地址共享展开区间，不能单凭它推断源码边界。
 
 ## 它**不**做什么（照预注册 §7）
 
-不读、不写任何生成物（`function_coverage.tsv` / `boundary_audit.tsv` 只读）；
+固定预注册样本，只读历史台账，`--out` 可另存到新文件；
 不给"高置信"这类非四档词汇；`S` 顺序轴与 `F` 结构轴**只作旁证、不进名字**（预注册 R6）。
 
 ## 用法
 
     PY=.reference/venv/bin/python
-    $PY tools/f3_unjudgeable.py control    # 先跑对照（P1/P2/P3, N1/N2/N3），rc≠0 不许信结论
-    $PY tools/f3_unjudgeable.py run        # 写 fixtures/f3_unjudgeable.tsv
-    $PY tools/f3_unjudgeable.py axes       # 写 fixtures/f3_unjudgeable_axes.tsv（正对照 P1 的分层表）
+    $PY tools/f3_unjudgeable.py control    # 预注册 R4 数量不足，control 返回 1
+    $PY tools/f3_unjudgeable.py run        # 核对历史表前 17 列
+    $PY tools/f3_unjudgeable.py axes       # 核对 fixtures/f3_unjudgeable_axes.tsv（正对照 P1 的分层表）
     $PY tools/f3_unjudgeable.py explain 0x4ebbe0   # 单条：键组 + 逐构建候选 + 判定
 
 需要 `capstone`（走仓库 `.reference/venv`）。四份构建都在 `.reference/` 下，不入库。
@@ -42,8 +26,8 @@ F 结构指纹 / 三向唯一锚）对这 37 条**原理性**失效，理由见�
 import argparse
 import bisect
 import collections
+import hashlib
 import os
-import pickle
 import random
 import sys
 
@@ -59,7 +43,7 @@ import sym_match as SM                # noqa: E402
 import loc_xrefs as LX                # noqa: E402
 import rust_sym                       # noqa: E402
 
-U37_TSV = os.path.join(ROOT, "fixtures/function_coverage.tsv")
+PLAN = os.path.join(ROOT, "fixtures/f3_unjudgeable_plan.txt")
 BND_TSV = os.path.join(ROOT, "fixtures/boundary_audit.tsv")
 V2_TSV = os.path.join(ROOT, "fixtures/name_to_addr_v2.tsv")
 OUT_TSV = os.path.join(ROOT, "fixtures/f3_unjudgeable.tsv")
@@ -71,7 +55,7 @@ SIZE_LO, SIZE_HI = 0.5, 2.0            # G1
 MACRO_FAMILY = ("::__init::__inner_init", "::__register_methods", "::__register_constants")
 # 正对照 P1 量出来的**逐构建复现率**（`control` 子命令打印）：android 0.974 / win 0.936 /
 # win_old **0.433**。预注册 §5-P1 的闸门是「<0.60 的构建轴不许单独用于 R2」⇒ win_old 只能
-# 当**佐证**，不能单独定名。这是**偏差 D1**（判据收紧，不改预注册文件；登记在 docs/06-verification.md (6-165.6)）。
+# 当**佐证**，不能单独定名。这是**偏差 D1**（判据收紧，不改预注册文件；登记在 91f8794b:docs/06-verification.md §167）。
 P1_REPRO = {"android": 0.974, "win": 0.936, "win_old": 0.433}
 R2_ELIGIBLE = {t for t, r in P1_REPRO.items() if r >= 0.60}
 # 偏差 D2：G2 的「键集包含」在**严格超集**上会产生假阳性（正对照 P1 里 win 的 3 条全部是
@@ -84,17 +68,17 @@ EXACT_FIRST = True
 # 0. 读夹具（**只读**）
 # ===========================================================================
 def read_u37():
-    """→ 37 行 dict（预注册 §1 的人群：F3 且子类 = hyb-miss/noname）。"""
+    """Replay the population registered in §2, independent of later reclassification."""
+    classes = {"G": "na:gdext-glue", "S": "na:std-mono", "U": "unknown", "R": "real-missing"}
+    with open(PLAN, encoding="utf-8") as f:
+        rows = [line for line in f if line.startswith("| ") and " | `0x" in line]
+    digest = hashlib.sha256("".join(rows).encode()).hexdigest()
+    if len(rows) != 37 or digest != "49eaddb1a88e0cc418ca8a1d20ee8dc310cb1c1d30e87243afdec52d9c95072b":
+        raise ValueError("T121 §2: changed or incomplete 37-member cohort")
     out = []
-    for line in open(U37_TSV, encoding="utf-8"):
-        if line.startswith("#") or not line.strip():
-            continue
-        f = line.rstrip("\n").split("\t")
-        if f[6] != "F3" or f[7] not in ("hyb-miss", "noname"):
-            continue
-        out.append(dict(addr=f[0], pred_name=f[1], module=f[3], ours_file=f[4],
-                        subclass=f[7], na=f[13] if len(f) > 13 else "real-missing",
-                        na_basis=f[14] if len(f) > 14 else ""))
+    for line in rows:
+        _, addr, subclass, code, _, pred = line.strip("| \n").replace("`", "").split(" | ")
+        out.append(dict(addr=addr, pred_name=pred, subclass=subclass, na=classes[code]))
     return sorted(out, key=lambda r: int(r["addr"], 16))
 
 
@@ -112,7 +96,7 @@ def read_bnd():
 
 
 def read_v2_truth():
-    """→ {vaddr:int -> 源码名 str}；只取有地址且 role=outer 的行（= 那个地址的唯一身份）。"""
+    """→ {vaddr:int -> 源码名 str}；只取有地址且 role=outer 的行（冻结时的标签，后来的勘误另核）。"""
     out = {}
     started = False
     for line in open(V2_TSV, encoding="utf-8"):
@@ -126,7 +110,12 @@ def read_v2_truth():
         if len(f) < 11 or not f[3].startswith("0x") or f[10] != "outer":
             continue
         name = "::".join(x for x in (f[0], f[1], f[2]) if x)
-        out[int(f[3], 16)] = name
+        va = int(f[3], 16)
+        if va in out:
+            raise ValueError(f"duplicate v2 outer address: {va:#x}")
+        out[va] = name
+    if len(out) != 312:
+        raise ValueError(f"expected 312 historical outer labels, found {len(out)}")
     return out
 
 
@@ -175,7 +164,7 @@ class World:
         eh = elf.sec(".eh_frame")
         fdes = LX.parse_eh_frame(elf.data[eh["offset"]:eh["offset"] + eh["size"]], eh["addr"])
         self.fde_starts = {a for a, _l in fdes}
-        self.fde_rng = sorted((a, a + l) for a, l in fdes if l)
+        self.fde_rng = sorted((a, a + size) for a, size in fdes if size)
         self._fde_lo = [a for a, _ in self.fde_rng]
 
     # -- 基础查询 ---------------------------------------------------------
@@ -204,7 +193,7 @@ class World:
             out |= s.key_funcs.get(k, set())
         return out
 
-    # -- R3x 结构签名（偏差 D3，见 docs/06-verification.md (6-165.6)）--------------------------
+    # -- R3x 结构签名（偏差 D3，见 91f8794b:docs/06-verification.md §167）--------------------------
     def body_size(self, tag, va):
         """函数体长度：Linux 侧若 va 本身就是 FDE 起点则用 **FDE 尺寸**（Ghidra 相邻起点会把真函数
         切短，见 §165.2 的 0x4eb920 一例：Ghidra 只给 43 B，FDE 给 171 B）；否则用特征库的尺寸。"""
@@ -421,9 +410,10 @@ def adjudicate(W, va, K=None, fsize=None, use_r3=True):
     for tag, lst in multi.items():
         allc += lst
     uniq_per_build = {t: len(c) for t, c in per.items()}
-    if allc and all(is_macro(n) for n in allc) and max(uniq_per_build.values()) >= 2:
+    if (sum(count >= 2 for count in uniq_per_build.values()) >= 2
+            and all(is_macro(n) for c in per.values() for n in c)):
         # 偏差 D3 的签名轴**只当旁证**：它在真值集里**没有可建的对照人群**（见 control_p4 与
-        # docs/06-verification.md (6-165.6) 的 D3/D5），所以**不许**用它定名，只能写进 detail。
+        # 91f8794b:docs/06-verification.md §167 的 D3/D5），所以**不许**用它定名，只能写进 detail。
         side = sig_match(W, va, per)
         note = ("；旁证（**不定名**）：同 ISA 逐指令签名唯一指向 `%s`（%s）"
                 % (side["name"], side["grade"])) if side else ""
@@ -521,7 +511,7 @@ def control_p1(W, truth, verbose=True):
             rec[tag + "_n"] = len(c)
             rec[tag + "_hit"] = 1 if (len(c) == 1 and list(c)[0] == nm) else 0
             rec[tag + "_wrong"] = 1 if (len(c) == 1 and list(c)[0] != nm) else 0
-        # 合并规则（= R1/R2 的顺序）
+        # Historical score includes win_old-only matches. adjudicate() enforces D1.
         defined = {t: list(per[t])[0] for t in per if len(per[t]) == 1}
         if len(defined) >= 2 and len(set(defined.values())) == 1:
             rec["rule"] = "R1"
@@ -536,6 +526,8 @@ def control_p1(W, truth, verbose=True):
             rec["rule_hit"] = 0
             rec["rule_wrong"] = 0
         rows.append(rec)
+    if not rows or len(rows) != len(truth):
+        raise ValueError(f"incomplete P1 comparison: {len(rows)}/{len(truth)}")
     return rows
 
 
@@ -581,10 +573,33 @@ def control_p2(W):
     hit37 = sum(1 for a in addrs if a in W.fde_starts)
     miss37 = [a for a in addrs if a not in W.fde_starts]
     exempt = [a for a in miss527 if a in V2_TRUTH_HINT]
-    ok = (len(bnd) - hit527) <= 7
+    ok = (len(bnd) == 527 and hit527 >= 520 and set(addrs) <= set(bnd)
+          and miss37 == [0x4eb94b, 0x4ebb68])
     return ok, dict(n527=len(bnd), hit527=hit527, miss527=[hex(a) for a in miss527],
                     exempt=[hex(a) for a in exempt],
                     n37=len(addrs), hit37=hit37, miss37=[hex(a) for a in miss37])
+
+
+def control_p3(W):
+    """Keep the registered R4 count separate from 91f8794b §167's wider family count."""
+    cohort = read_u37()
+    r3_eliminate(W, [int(r["addr"], 16) for r in cohort])
+    rows = [adjudicate(W, int(r["addr"], 16)) for r in cohort if r["na"] == "na:gdext-glue"]
+    return macro_counts(rows)
+
+
+def macro_counts(rows):
+    family = r4 = 0
+    for r in rows:
+        counts = [len(c) for c in r["per"].values() if c]
+        if len(counts) < 2 or not all(is_macro(n) for c in r["per"].values() for n in c):
+            continue
+        if r["rule"] == "R4" and sum(n >= 2 for n in counts) >= 2:
+            r4 += 1
+            family += 1
+        elif r["rule"] == "R1" and is_macro(r["name"]):
+            family += 1
+    return dict(n=len(rows), r4=r4, family=family, ok=len(rows) == 19 and r4 >= 15)
 
 
 def control_p4(W, truth):
@@ -651,7 +666,7 @@ def control_n2(W, n=200, seed=20261129):
         if r["rule"] in ("R1", "R2", "R3") and r["verdict"] == "定名":
             spoke.append((hex(va), r["name"]))
     rate = 1.0 - len(spoke) / float(len(sample)) if sample else 0.0
-    return rate >= 0.95, dict(n=len(sample), spoke=spoke[:10], n_spoke=len(spoke), rate=round(rate, 4))
+    return len(sample) == n and rate >= 0.95, dict(n=len(sample), spoke=spoke[:10], n_spoke=len(spoke), rate=round(rate, 4))
 
 
 def control_n3(W):
@@ -681,6 +696,7 @@ def cmd_control(a):
     okn1, dn1 = control_n1(W)
     okn2, dn2 = control_n2(W)
     okn3, dn3 = control_n3(W)
+    dp3 = control_p3(W)
     dp4 = control_p4(W, truth)
     W_ = sys.stdout.write
     W_("=" * 90 + "\n")
@@ -704,7 +720,8 @@ def cmd_control(a):
        % dp2.get("exempt"))
     W_("     37 里 %d/%d 命中；射程外（= R0 命中目标）%s\n"
        % (dp2["hit37"], dp2["n37"], dp2["miss37"]))
-    W_("[P3] 正对照 · R4 宏族判据：见 fixtures/f3_unjudgeable.tsv 的 r4 汇总（run 子命令打印）\n")
+    W_("[P3] 宏族 %d 条，预注册 R4 单独 %d（≥15）%s；历史合计 R4 + R1 宏 %d\n"
+       % (dp3["n"], dp3["r4"], "OK" if dp3["ok"] else "FAIL", dp3["family"]))
     W_("[P4] 正对照 · R3x 签名轴（偏差 D3）：人群 = 「键组内成员全有真名 且 win 侧候选≥2」的 %d 条\n"
        % dp4["n"])
     W_("     hit=%d  WRONG=%d  silent=%d   命中率=%s\n"
@@ -712,7 +729,7 @@ def cmd_control(a):
     if dp4["wrong_ex"]:
         W_("     假阳性样本：%s\n" % dp4["wrong_ex"])
     W_("     ⚠ 这条轴**只覆盖 x86-64**（android 是 arm64，x86 反汇编器对它为空）—— 不是沉默，是不适用\n")
-    W_("     ⇒ **人群为空 ⇒ 拿不到正对照 ⇒ 签名轴不得用于定名，只能当旁证**（docs/06-verification.md (6-165.6) D3/D5）\n")
+    W_("     ⇒ **人群为空 ⇒ 拿不到正对照 ⇒ 签名轴不得用于定名，只能当旁证**（91f8794b:docs/06-verification.md §167 D3/D5）\n")
     W_("[N1] 负对照 · 尺寸闸门：%s\n" % ("OK（%s 的 purchase_pending 147B 被 G1 拒掉）"
                                      % ", ".join(r["addr"] for r in dn1) if okn1 else "✗ 失败 %s" % dn1))
     W_("[N2] 负对照 · 随机无 Location 函数：n=%d 拒绝率=%.4f %s（吐名字 %d 条）\n"
@@ -721,7 +738,7 @@ def cmd_control(a):
        % (dn3["base"], dn3["alt"], "OK" if okn3 else "✗ 判据空转"))
     # P4 的结论是「**这个人群在真值集里不存在**」（n=0）⇒ 签名轴**拿不到正对照**，
     # 于是它在 §4 里只能留在「旁证」位置、不得定名（这不等于失败，是**射程为 0**）。
-    allok = (h / float(len(p1)) >= 0.60) and okp2 and okn1 and okn2 and okn3
+    allok = (h / float(len(p1)) >= 0.60) and okp2 and dp3["ok"] and okn1 and okn2 and okn3
     W_("=" * 90 + "\n结论：对照 %s\n" % ("全部通过（rc=0）" if allok else "**未通过（rc=1），判据要改**"))
     return 0 if allok else 1
 
@@ -733,14 +750,14 @@ def _fmt_cands(c):
                      sorted(c.items(), key=lambda kv: -len(kv[1]))[:3])
 
 
-def cmd_run(a):
-    W = World(verbose=a.verbose)
-    addrs = [int(r["addr"], 16) for r in read_u37()]
+def t121_report(W):
+    cohort = read_u37()
+    addrs = [int(r["addr"], 16) for r in cohort]
     r3_eliminate(W, addrs)
     bnd = read_bnd()
     rows = []
     cnt = collections.Counter()
-    for r in read_u37():
+    for r in cohort:
         va = int(r["addr"], 16)
         ad = adjudicate(W, va)
         cnt[ad["rule"]] += 1
@@ -765,15 +782,35 @@ def cmd_run(a):
         "# ⚠ `hyb:*` 预测名**不是证据**，本表 `pred` 列只为对照，不进任何判据。",
         "addr\tsubclass\tpred_name\tlocation\tnkeys\tgroup\tcand_android\tcand_win\tcand_winold\trule\tverdict\tname\taxis\tgrade\tname_class\tna_old\tdetail",
     ]
-    with open(OUT_TSV, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(hdr) + "\n")
-        for r in rows:
-            fh.write("\t".join(str(r[k]) for k in
-                               ("addr", "subclass", "pred", "loc", "nkeys", "group",
-                                "per_android", "per_win", "per_winold",
-                                "rule", "verdict", "name", "axis", "grade", "cls",
-                                "na_old", "detail")) + "\n")
-    print("→ %s（%d 行）" % (OUT_TSV, len(rows)))
+    fields = ("addr", "subclass", "pred", "loc", "nkeys", "group",
+              "per_android", "per_win", "per_winold", "rule", "verdict", "name",
+              "axis", "grade", "cls", "na_old", "detail")
+    lines = hdr + ["\t".join(str(r[k]) for k in fields) for r in rows]
+    return lines, rows, cnt
+
+
+def check_report(path, lines, out=None, *, prefix=False):
+    """Verify archived text. Optional exports must never overwrite an existing file."""
+    with open(path, encoding="utf-8") as f:
+        archived = f.read().splitlines()
+    if out is not None:
+        with open(out, "x", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(lines) + "\n")
+    if prefix:
+        # T123 appended six fields. T121 can only reproduce the original seventeen.
+        cells = [line.split("\t") for line in archived if not line.startswith("#")]
+        if len(cells) != 38 or any(len(row) != 23 for row in cells):
+            raise ValueError("expected a header and 37 rows with all 23 columns")
+        archived = ["\t".join(row[:17]) for row in cells]
+        lines = [line for line in lines if not line.startswith("#")]
+    if lines != archived:
+        raise ValueError(f"report differs from {path}")
+    print(f"OK {os.path.basename(path)}" + (" (T121: 17 columns)" if prefix else ""))
+
+
+def cmd_run(a):
+    lines, rows, cnt = t121_report(World(verbose=a.verbose))
+    check_report(OUT_TSV, lines, a.out, prefix=True)
     for k in sorted(cnt):
         print("   %-4s %d" % (k, cnt[k]))
     named = [r for r in rows if r["verdict"] == "定名"]
@@ -795,11 +832,10 @@ def cmd_axes(a):
     W = World(verbose=a.verbose)
     p1 = control_p1(W, read_v2_truth())
     lines = axes_table(p1)
-    open(AXES_TSV, "w", encoding="utf-8").write("\n".join(lines) + "\n")
-    print("→ %s" % AXES_TSV)
-    for l in lines:
-        if not l.startswith("#"):
-            print(l)
+    check_report(AXES_TSV, lines, a.out)
+    for line in lines:
+        if not line.startswith("#"):
+            print(line)
     return 0
 
 
@@ -830,8 +866,8 @@ def main(argv=None):
     ap.add_argument("-q", "--quiet", action="store_true", help="不打印加载过程")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("control")
-    sub.add_parser("run")
-    sub.add_parser("axes")
+    for name in ("run", "axes"):
+        sub.add_parser(name).add_argument("--out", help="also export to a new file")
     p = sub.add_parser("explain")
     p.add_argument("addr", nargs="+")
     a = ap.parse_args(argv)

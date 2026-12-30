@@ -22670,3 +22670,52 @@ cmp "$D/conflicts.tsv" re/fixtures/hybrid_names_conflicts.tsv
 "$P" -B re/tools/fingerprint_audit.py boot --jobs 3 \
   --configs BASE,REF,scal=0.25 --B 2000 --seed 63 --out "$D/boot.tsv"
 ```
+
+## 903. 为什么历史定名对照会在零样本时通过
+
+〔观测〕`91f8794b:docs/06-verification.md` §167、§169 记录的是当时的 F3。按 `5e3c46e8` 的分类重新选 `F3∩{hyb-miss,noname}` 只有 19 条 `noname`。旧版 T123 的 P3 跳过未定名项，最后对空列表执行 `all`，显示通过。改按[原计划 §2](../fixtures/f3_unjudgeable_plan.txt)的 19 条 `hyb-miss` 和 18 条 `noname` 固定身份。T123 计划 §6 的 P4 在工具里叫 P3，两次判定都须按 R1 给出原来的地址和名字，实测 7 条宏及 `simplify_recursive` 全部相符。缺项、重复或改规则都报错。
+
+〔观测〕**两条历史控制命令仍有失败**。T121 的 19 条胶水样本里，10 条由 R4 判宏族，未达原计划的 15 条。旧报告加上先被 R1 定名的 7 条宏得到 17，余下 2 条 R5b。R4 单独和合并计数均保留。T121 的独立展开区间起点为 523/527、35/37。`readelf` 与本地解析器在五处核对区间，`0x4eb94b`、`0x4ebb68` 分别落在 `0x4eb920`、`0x4eb9d0` 内，`0x4ebbe0` 另起。T121 的 R3x 签名正对照仍为零项，不作证据。T123 的 P1 把所有类别的符号直接放在一起，原定复现率门槛也未通过。
+
+### 903.1. 分开改变拼写和候选类别
+
+〔观测〕逐地址固定 [v2 的 312 个 outer 标签](../fixtures/name_to_addr_v2.tsv)、引用、尺寸和选名规则。下表只计 P1 合并结果。这里的 R2 包含仅旧 Windows 有唯一候选的情况，正式裁决另有禁止单用旧 Windows 的限制。
+
+| 候选来源与变换 | 同名 | 异名 | 无结论 |
+|---|---:|---:|---:|
+| T121 原口径 | 305 | 2 | 5 |
+| T123 全符号 | 282 | 26 | 4 |
+| 只去掉标准库和引擎 | 282 | 25 | 5 |
+| 只统一游戏 trait 方法写法 | 305 | 3 | 4 |
+| 两项同时做 | 305 | 2 | 5 |
+
+〔观测〕23 处同名变异名全部可由 `<类型 as 接口>::方法` 与 `模块::类型::方法` 的写法解释，共 52 处候选引用，Android 23、Windows 2.0.60 有 22、Windows 2.0.50 有 7。另有一处从无结论变为异名。Linux `0x437ce0` 对到 Android `0x48e130` 与 Windows 2.0.60 的 `0x1801850f0`，两者都给出 `std::sys::backtrace::__rust_begin_short_backtrace`。只改写法不会消掉这一项。
+
+〔观测〕按 §84 的回调与 §810 的工作线程复核，现台账的四个标签有变。`0x4782f0`、`0x465870` 对应 `send_all_info_events`、`handle_entity_removed_event`。`0x4783f0` 去掉内联冷路径名，`0x437ce0` 对应创建连接的线程闭包。保留两个变换并换用现标签得到 307 同名、0 异名、5 无结论。标签选择也使用跨构建证据，这个数只量一致性，不能用作独立准确率。旧 v2 标签及两张历史判决表未改。
+
+### 903.2. 对照分母与复跑
+
+〔观测〕同一批原件，分别读取预注册时与当前台账。R9 有名按实际返回计，冲突或无结论不计入。N2 用全部 R8 命中，N2b 才扣除台账同名项。两项上限均按整数比较 `50 × 条数 ≤ 人群`，353 条最多 7 条，426 条最多 8 条。
+
+| 台账 | 强 na 同类 / 给出判断 / 人群 | F1 | N2 命中 | R9 有名 | 非游戏名 / 扣除台账同名后 |
+|---|---:|---:|---:|---:|---:|
+| `3f3df560` | 81/81/82 | 353 | 13 | 250 | 11/4 |
+| `5e3c46e8` | 91/91/92 | 426 | 3 | 293 | 1/1 |
+
+〔观测〕旧 N2 超限，R8 仍限于旁证。两次 N3 删除一个必需引用者后均为 58/58 无匹配。N4、N5 先筛无项目定位的起点再各抽 200 条，均无命中。以上不改变 527 个起点的正式分类。
+
+复跑需要 §901 的四份原库、Linux 起点文件和 `readelf`。`run`、`axes`、`apply` 默认只校验，`--out` 只新建文件。下列三次 `control` 都应检查具体失败项，退出码 1 本身不能证明复现。
+
+```bash
+P=.reference/venv/bin/python
+D=$(mktemp -d)
+git show 3f3df560:fixtures/function_coverage.tsv > "$D/registered.tsv"
+"$P" -B re/tools/f3_unjudgeable.py -q run
+"$P" -B re/tools/f3_unjudgeable.py -q axes
+"$P" -B re/tools/f3_na_accept.py run
+"$P" -B re/tools/f3_na_accept.py apply
+"$P" -B re/tools/f3_name_comparison.py --check --detail
+"$P" -B re/tools/f3_unjudgeable.py -q control
+"$P" -B re/tools/f3_na_accept.py control --registered-coverage "$D/registered.tsv"
+"$P" -B re/tools/f3_na_accept.py control
+```
