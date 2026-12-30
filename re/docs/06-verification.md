@@ -21607,3 +21607,64 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/turn_next_windows.py --check --player "$WS"
 "$P" -B re/tools/turn_android_selection.py --check --negative --full "$AS"
 ```
+
+## 865. iPhoneOS 安装包能证明哪些源码线索
+
+前三小节核对自备的 2.0.60，后两小节加入历史版本。用 [iOS 检查](../tools/ios_reference.py) 读取应用和框架各自的 `Info.plist` 与 Mach-O，以及 `Graphwar.pck`。只打开这五个成员，其他归档内容不参与比对。需要本机已有的 [macOS 基准](../fixtures/itch_reference.tsv) 和可反解 Rust v0 名字的 GNU `c++filt`。缺任一原件时命令失败。包和派生产物不随仓库分发。
+
+```bash
+.reference/venv/bin/python -B re/tools/ios_reference.py --check --negative  # 可用 --ipa 指定本地文件
+PYTHONPATH=re/tools .reference/venv/bin/python -B -m unittest test_ios_reference
+```
+
+### 865.1. 应用要求与动态库下限
+
+〔观测〕`com.graphwar.graphwar2` 面向 `iPhoneOS`，主程序为 arm64 `MH_EXECUTE`，Rust 框架为 arm64 `MH_DYLIB`。两个映像的 `LC_BUILD_VERSION` 均指向设备平台 2，SDK 为 26.5。两个 `Info.plist` 的 `MinimumOSVersion` 都为 14.0，主程序和动态库各自的 `minos` 则为 14.0 和 12.0。一个较低的动态库下限不能说明应用可在相同版本运行。复原 CI 的 15.0 是另一项构建选择。
+
+〔观测〕两个映像均有 `cryptid=1`，`__text` 在标出的保护范围内。本次仅解析公开可读的头和链接信息。Rust 库的全局代码符号和导出树都给出 `_gdext_rust_init` 的映像地址 `0x112dd0`，它也是函数起点。未读取指令语义、加载框架或运行 iOS 设备。
+
+### 865.2. 符号数量和路径
+
+〔观测〕沿用[桌面检查](../tools/macos_symbols.py)的 Rust 消歧规则，保留闭包编号和泛型参数。`LC_FUNCTION_STARTS` 在 iOS 有 12,550 个起点，macOS arm64 有 12,583 个。两边以 `graphwarrust::` 或 `<graphwarrust::` 开头的 795 条去重路径逐键相同，每键的地址数也逐一匹配。各自 760 条路径有一个地址，6 条有两个，9 条有三个，18 条有四个，2 条有五个。两边各得到 881 个不同起点，未把这些计入 Linux 起点分母。
+
+〔观测〕放宽到原始 v0 名含项目串的集合，两边各有 3,197 条去重路径，各有 17 条另一侧没有的路径。这些都不在前述 795 条中。〔未知〕同名路径的指令内容和移动端运行行为。不能按名字相同就沿用 macOS 的方法地址、机器码或行为裁决。
+
+### 865.3. 资源与函数输入框
+
+〔逐位〕Godot 4.7.0 的两个 v4 包有相同的 692 条路径，691 份内容逐字节相同，包括 105 份 `.gdc` 和 31 份 `.scn`。唯一变化的 `project.binary` 从 21 项变为 22 项，在文件内偏移 998 增加 52 字节，表示 `ios/launch_screen_image_mode` 取字符串 `center`。尾部对齐从 14 字节减至 10 字节，目录向后移动 48 字节。核对包头、对齐、完整目录中这一条记录的长度和摘要，以及共同内容区间。
+
+〔逐位〕按 `play_screen.tscn.remap` 定位二进制场景，[沿资源表和节点数组](../tools/packed_input.py)核对第 103 号节点（从零计），类型和名字均为 `GraphwarFunctionInput`。属性索引 103 和 104 分别是 `context_menu_enabled`、`virtual_keyboard_enabled`，都指向变体 41 的布尔假。`caret_blink` 和 `caret_force_displayed` 则指向变体 11 的布尔真。四项与[回收场景](../recovered-src/play_screen.tscn)相同。核验拒绝 8 次元数据或包记录改写、14 次场景链接或值改写。〔未知〕运行中焦点变化、系统输入法和运行时代码对这些初值的影响。
+
+### 865.4. 哪些差异能定位到相邻的版本
+
+另需同一用户自备的 2.0.41、50、51、54、56、57，目录为 `.reference/ios/2.0.<尾号>/gw2.ipa`。下列第一条[检查应用与场景](../tools/ios_history.py)，可单独执行。第二条[检查方法名](../tools/ios_history_names.py)，需要 [Linux 历史名称检查](../tools/linux_history_names.py) 使用的各平台参考库，`--llvm` 另以 LLVM 读取 2.0.56 的起点和名字。检查不运行应用，不访问商店账号信息。交给符号工具的内存映像仅填头部、加载命令、起点、符号、字符串与导出表。
+
+```bash
+.reference/venv/bin/python -B re/tools/ios_history.py --check --negative
+.reference/venv/bin/python -B re/tools/ios_history_names.py --check --negative --llvm
+```
+
+〔观测〕2.0.41、50、51 的 Godot 包头是 4.2.2，iPhone 和 iPad 只列 `LandscapeLeft`。两份 plist 和两个映像的下限都是 12.0，SDK 17.5。2.0.54、56、57、60 的包头是 4.7.0，均列左右横屏，下限与 SDK 见 §865.1。手持方向设置在前三包缺省，在后四包为 4。〔未知〕两组之间何版首次改变。
+
+〔逐位〕去掉旧包的 `res://` 前缀，按资源路径比较条目内容。由主场景第 4 号实例追到播放场景的第 103 号节点，七版公式框的四项布尔值均与 §865.3 一致。旧版菜单和键盘的属性编号为 102、103，新版为 103、104。场景属性按节点、属性名、变体引用和值核对。改写 2.0.51 的版本、主场景与子场景引用、输入属性、相册父节点或脚本的十个负例全部被拒绝。
+
+| 前后版本尾号 | 同名同字节 | 同名异字节 | 新增 | 移除 |
+|---|---:|---:|---:|---:|
+| 41 → 50 | 576 | 6 | 0 | 0 |
+| 50 → 51 | 578 | 4 | 1 | 0 |
+| 51 → 54 | 244 | 234 | 214 | 105 |
+| 54 → 56 | 690 | 2 | 0 | 0 |
+| 56 → 57 | 691 | 1 | 0 | 0 |
+| 57 → 60 | 691 | 1 | 0 | 0 |
+
+〔逐位〕50 → 51 的 104 份既有 `.gd` 均未变。〔观测〕两版主场景的 iOS 相册节点都经变体 31 指向外链 19。51 增加 Android 相册节点，经变体 32 指向外链 20，对应新增的 `Android_mediastore_holder.gd`。另两份主题有变，`project.binary` 只变版本。〔未知〕这些内容与 2.0.51 回放导出修复的因果关系。
+
+〔观测〕51 → 54 的 105 份脚本改为重定向和编译文件，不能就此确认源码相同。〔逐位〕54 到 60 所列四包的 105 份 `.gdc` 与 31 份 `.scn` 各自相同。54 → 56 除版本外只删去扩展配置中两条 macOS arm64 项。56 → 57 → 60 只变版本。
+
+### 865.5. 只在 2.0.56 发现的两个独立方法名
+
+〔观测〕按模块、类型、普通方法名去重，排除 trait 实现、闭包和冷分支，合并同名泛型实例。Linux 2.0.50、Android 2.0.60、Windows 2.0.50 和 2.0.60、macOS 四版双架构各组分别为 388、404、592、581、419 键，并集 624。七版 iOS 并集 431，其中 429 已有其他平台同名，合并后共 626。此处按键计，与 §865.2 的完整路径及 Linux 目标起点分开。
+
+〔观测〕余下两键均在 2.0.56 的 `graphwar_ban_list`。`GraphwarBanList::register_connection` 在 `0x115a04`，`ban_ip` 在 `0x115ef8`。两项在本地代码符号表各有一个名字，分别落在不同函数起点。LLVM 独立读出的该版 12,462 个起点及两个解名相符。错版、改名、交换地址、同址多名和删起点的五项负例均被拒绝。
+
+〔推断〕复原源码中对应的候选操作是 [连接处理器](../../src/graphwar_server_connection_handler.rs) 的 `tick` 和 `handle_ban_connection_request_event` 中两处写表。〔未知〕2.0.60 是否保留相同拆分、接收者、参数与调用者。这两条历史名字不计作目标版缺失函数，也不改变 [C-24](CONFLICTS.md) 的查询入口归属。
