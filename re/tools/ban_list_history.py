@@ -5,19 +5,12 @@ callbacks, substituting a module handle and the bounded fill of control bytes.
 No sockets, player data, live processes or external services are used.
 """
 
-import re
-import subprocess
 from argparse import ArgumentParser
-from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from struct import pack, unpack, unpack_from
+from struct import pack, unpack
 
 import capstone as cs
-from parser_boundaries import ANDROID, map_elf, pe_machine
-from addr_probe import Ctx
-from ban_lookup_oracle import timeline
-from desktop_history import RUST, release_path, releases
 from desktop_history_vm import (
     BASE,
     EVENT,
@@ -27,14 +20,16 @@ from desktop_history_vm import (
     WEAK,
     images,
     registers,
+    local_image as load_local,
+    LocalImage,
+    source_groups,
     target,
 )
+from ban_lookup_oracle import timeline
 from itch_reference import REF, require
-from naming_android import Side
 from server_connection_oracle import Server, address
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn import arm64_const as arm
-from win_names import PE
 
 OWNER = ("graphwar_ban_list", "GraphwarBanList")
 HANDLERS = ("graphwar_server_connection_handler", "GraphwarServerConnectionHandler")
@@ -57,97 +52,27 @@ SET = MANAGER + 24
 
 def linux_entries(tag):
     """Require all six source locations, grouped into exactly two FDEs."""
-    ctx = Ctx(release_path(releases()[tag], RUST))
-    text = ctx.elf.sec(".text")
-    base = text["addr"]
-    raw = ctx.read(base, text["size"])
     file = b"src/graphwar_server_connection_handler.rs"
     needed = {
         BAN: [(233, 105), (234, 42), (238, 34), (242, 18)],
         CLEAR: [(247, 97), (248, 18)],
     }
-    loc = {
-        k: unpack("<II", ctx.read(k + 16, 8))
-        for k, v in ctx.rel.items()
-        if ctx.read(v, len(file)) == file
-        and ctx.read(k + 8, 8) == pack("<Q", len(file))
+    return {
+        HANDLERS + (name,): {owner}
+        for name, owner in source_groups(tag, file, needed).items()
     }
-    hits = {}
-    for match in re.finditer(rb"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]", raw):
-        pc = base + match.start()
-        dst = pc + 7 + unpack_from("<i", raw, match.end())[0]
-        if dst in loc:
-            hits.setdefault(ctx.owner(pc), []).append(loc[dst])
-    out = {}
-    for name, keys in needed.items():
-        (owner,) = [p for p, ks in hits.items() if sorted(ks) == keys]
-        require(owner and owner in dict(ctx.fde_ranges), (tag, keys))
-        out[HANDLERS + (name,)] = {owner}
-    return out
-
-
-@dataclass
-class LocalImage:
-    tag: str
-    arch: str
-    vm: object
-    names: dict
-    win: bool
-    split: bool = False
-
-    @property
-    def arm(self):
-        return self.arch == "arm64"
 
 
 def local_image(path, android=False, *, split=False):
-    data = path.read_bytes()
-    if android:
-        require(sha256(data).hexdigest() == ANDROID, "Android library digest")
-    win = data.startswith(b"MZ")
-    a64 = False
-    if win:
-        pe = PE(path)
-        require(pe.machine == 0x8664, "Windows x86_64 required")
-        vm = pe_machine(pe)
-    else:
-        side = Side(
-            path, "android" if unpack_from("<H", data, 18)[0] == 183 else "linux"
-        )
-        e = side.elf
-        require(e.em in (62, 183), "Linux x86_64 or Android ARM64 required")
-        a64 = e.em == 183
-        vm = map_elf(side)
-    symbols = subprocess.check_output(["nm", "--defined-only", "-C", path], text=True)
-    prefix = "graphwarrust" if android else "gw2_rebuild"
-    names = {}
-    methods = {}
-    for key in (HANDLERS, OWNER):
-        owner = "::".join((prefix, *key))
-        legacy = owner + (r"(?:<L>)?" if key == HANDLERS else "")
-        methods[key] = re.compile(
-            rf"(?:<{owner}>|{legacy})::(\w+)(?:::h[0-9a-f]{{16}})?"
-        )
-    for a, n in re.findall(r"^([0-9a-f]+) [tT] (.*)$", symbols, re.M):
-        for key, pattern in methods.items():
-            m = pattern.fullmatch(n)
-            if m:
-                names.setdefault((*key, m[1]), set()).add(int(a, 16))
-        if "::GraphwarModuleContainer" in n and "::get_module_wk" in n:
-            names.setdefault(LOOKUP, set()).add(int(a, 16))
+    image = load_local(
+        path, android, owners=(HANDLERS, OWNER), generic=(HANDLERS,), split=split
+    )
     require(
-        LOOKUP in names
-        and all((*HANDLERS, method) in names for method in (BAN, CLEAR)),
+        LOOKUP in image.names
+        and all((*HANDLERS, method) in image.names for method in (BAN, CLEAR)),
         ("player symbols", path.name),
     )
-    return LocalImage(
-        "a60" if android else path.name,
-        "arm64" if a64 else "x86_64",
-        vm,
-        names,
-        win,
-        split,
-    )
+    return image
 
 
 # Same address with different IDs, existing shared readers, missing keys,

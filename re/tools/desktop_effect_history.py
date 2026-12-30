@@ -1,15 +1,11 @@
 """Trace desktop game effects in Unicorn, from the dispatcher to a seeded map and queue."""
 
-import re
-import subprocess
 from argparse import ArgumentParser
 from collections import Counter
-from hashlib import sha256
 from pathlib import Path
 from struct import pack, unpack
 
 import capstone as cs
-from desktop_history import RUST, release_path, releases
 from desktop_history_vm import (
     BASE,
     EVENT,
@@ -20,9 +16,9 @@ from desktop_history_vm import (
     WEAK,
     images,
     registers,
+    mac_copies,
     target,
 )
-from desktop_methods import mac_inputs
 from itch_reference import require
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn import arm64_const as arm
@@ -53,23 +49,6 @@ def q(*vals):
 
 def event(t, words):
     return pack("<Q" + FORMAT[t], HIGH + t, *words[t])
-
-
-def mac_copies(img):
-    if not img.tag.startswith("m"):
-        return {}
-    row = releases()[img.tag]
-    blob = release_path(row, RUST).read_bytes()
-    require(sha256(blob).hexdigest() == row["rust_sha256"], img.tag)
-    buf = mac_inputs(blob, img.tag)[img.arch]
-    lines = subprocess.check_output(
-        ["llvm-objdump", "--macho", "--indirect-symbols", "-"], input=buf
-    ).decode()
-    lines = lines.split("(__TEXT,__stubs)")[1].split("Indirect symbols")[0]
-    return {
-        int(p, 16): s
-        for p, s in re.findall(r"^(0x\w+)\s+\d+\s+(_memcpy|_memmove)$", lines, re.M)
-    }
 
 
 class Trial:

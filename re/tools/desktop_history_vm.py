@@ -1,6 +1,7 @@
 """Map pinned desktop images and locate the server-event dispatcher for offline traces."""
 
 import re
+import subprocess
 from dataclasses import dataclass
 from hashlib import sha256
 from struct import pack, unpack, unpack_from
@@ -11,8 +12,8 @@ from desktop_history import RUST, release_path, releases
 from desktop_methods import collect, mac_inputs
 from itch_reference import require
 from macos_machine import load_segments
-from naming_android import Elf64
-from parser_boundaries import machine, pe_machine
+from naming_android import Elf64, Side
+from parser_boundaries import ANDROID, machine, pe_machine, map_elf
 from unicorn import arm64_const as arm
 from unicorn import x86_const as x
 from win_names import PE
@@ -107,6 +108,109 @@ def images():
             require(set(names[HANDLER]) == {entry}, tag)
         (producer,) = set(re.findall(rb"rustc[/\\]([0-9a-f]{40})[/\\]", data))
         yield Image(tag, arch, vm, names, entry, location, base, producer.decode())
+
+
+def mac_copies(img):
+    if not isinstance(img, Image) or not img.tag.startswith("m"):
+        return {}
+    row = releases()[img.tag]
+    blob = release_path(row, RUST).read_bytes()
+    require(sha256(blob).hexdigest() == row["rust_sha256"], img.tag)
+    buf = mac_inputs(blob, img.tag)[img.arch]
+    lines = subprocess.check_output(
+        ["llvm-objdump", "--macho", "--indirect-symbols", "-"], input=buf
+    ).decode()
+    lines = lines.split("(__TEXT,__stubs)")[1].split("Indirect symbols")[0]
+    return {
+        int(p, 16): s
+        for p, s in re.findall(r"^(0x\w+)\s+\d+\s+(_memcpy|_memmove)$", lines, re.M)
+    }
+
+
+def source_groups(tag, file, groups):
+    """Find Linux function owners by complete sets of panic locations."""
+    ctx = Ctx(release_path(releases()[tag], RUST))
+    text = ctx.elf.sec(".text")
+    base = text["addr"]
+    raw = ctx.read(base, text["size"])
+    loc = {
+        k: unpack("<II", ctx.read(k + 16, 8))
+        for k, v in ctx.rel.items()
+        if ctx.read(v, len(file)) == file
+        and ctx.read(k + 8, 8) == pack("<Q", len(file))
+    }
+    hits = {}
+    for match in re.finditer(rb"[\x48\x4c]\x8d[\x05\x0d\x15\x1d\x25\x2d\x35\x3d]", raw):
+        pc = base + match.start()
+        dst = pc + 7 + unpack_from("<i", raw, match.end())[0]
+        if dst in loc:
+            hits.setdefault(ctx.owner(pc), []).append(loc[dst])
+    out = {}
+    for name, keys in groups.items():
+        (owner,) = [p for p, ks in hits.items() if sorted(ks) == sorted(keys)]
+        require(owner and owner in dict(ctx.fde_ranges), (tag, keys))
+        out[name] = owner
+    return out
+
+
+@dataclass
+class LocalImage:
+    tag: str
+    arch: str
+    vm: object
+    names: dict
+    win: bool
+    split: bool = False
+
+    @property
+    def arm(self):
+        return self.arch == "arm64"
+
+
+def local_image(path, android=False, *, owners, generic=(), split=False):
+    """Map a player or the original Android library and resolve selected owners."""
+    data = path.read_bytes()
+    if android:
+        require(sha256(data).hexdigest() == ANDROID, "Android library digest")
+    win = data.startswith(b"MZ")
+    a64 = False
+    if win:
+        pe = PE(path)
+        require(pe.machine == 0x8664, "Windows x86_64 required")
+        vm = pe_machine(pe)
+    else:
+        side = Side(
+            path, "android" if unpack_from("<H", data, 18)[0] == 183 else "linux"
+        )
+        e = side.elf
+        require(e.em in (62, 183), "Linux x86_64 or Android ARM64 required")
+        a64 = e.em == 183
+        vm = map_elf(side)
+    symbols = subprocess.check_output(["nm", "--defined-only", "-C", path], text=True)
+    prefix = "graphwarrust" if android else "gw2_rebuild"
+    names = {}
+    methods = {}
+    for key in owners:
+        owner = "::".join((prefix, *key))
+        legacy = owner + (r"(?:<L>)?" if key in generic else "")
+        methods[key] = re.compile(
+            rf"(?:<{owner}>|{legacy})::(\w+)(?:::h[0-9a-f]{{16}})?"
+        )
+    for a, n in re.findall(r"^([0-9a-f]+) [tT] (.*)$", symbols, re.M):
+        for key, pattern in methods.items():
+            m = pattern.fullmatch(n)
+            if m:
+                names.setdefault((*key, m[1]), set()).add(int(a, 16))
+        if "::GraphwarModuleContainer" in n and "::get_module_wk" in n:
+            names.setdefault(LOOKUP, set()).add(int(a, 16))
+    return LocalImage(
+        "a60" if android else path.name,
+        "arm64" if a64 else "x86_64",
+        vm,
+        names,
+        win,
+        split,
+    )
 
 
 def registers(image):

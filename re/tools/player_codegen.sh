@@ -5,29 +5,28 @@ if (( $# != 2 )); then
     exit 2
 fi
 role=$1
+if [[ $role == arm96c || $role == arm99b ]]; then
+    [[ ${cross_ndk:-no} == yes ]] || { echo "unsupported profile: $role" >&2; exit 2; }
+fi
 root=$(git -C "$tools" rev-parse --show-toplevel)
 : "${revision:?expected a pinned commit}"
 [[ $revision =~ ^[0-9a-f]{40}$ ]]
 ref=$root/.reference
 case "$role" in
-    arm96)
-        ndk=$ref/rust-1.96-android/android-ndk-r27-beta2
-        pkg=27.0.11902837-beta2
+    arm96|arm96c)
         tc=$ref/rust-1.96-android/rustup/toolchains/1.96.0-x86_64-unknown-linux-gnu ;;
     linux96)
         tc=$ref/rust-1.96-comparison/rustup/toolchains/1.96.0-x86_64-unknown-linux-gnu ;;
     win96)
         [[ ${with_windows:-no} == yes ]] || { echo "unsupported profile: $role" >&2; exit 2; }
         tc=$ref/rust-1.96-windows/toolchain ;;
-    linux99|arm99)
-        ndk=$ref/toolkits/android-ndk-r27c
-        pkg=27.2.12479018
+    linux99|arm99|arm99b)
         tc=$ref/rustup/toolchains/stable-x86_64-unknown-linux-gnu ;;
     *) echo "unknown profile: $role" >&2; exit 2 ;;
 esac
 case $role in
-    *96) version="1.96.0 (ac68faa20 2026-05-25)" ;;
-    *99) version="1.99.1 (58cf8f9c3 2026-10-13)" ;;
+    *96|arm96c) version="1.96.0 (ac68faa20 2026-05-25)" ;;
+    *99|arm99b) version="1.99.1 (58cf8f9c3 2026-10-13)" ;;
 esac
 export RUSTC="$tc/bin/rustc" RUSTDOC="$tc/bin/rustdoc" PATH="$tc/bin:$PATH"
 "$RUSTC" --version | grep -Fx "rustc $version"
@@ -50,6 +49,14 @@ if [[ $role == win96 ]]; then
     ext=dll
     library=gw2_rebuild.dll
 elif [[ $role == arm* ]]; then
+    case $role in
+        arm96|arm99b)
+            ndk=$ref/rust-1.96-android/android-ndk-r27-beta2
+            pkg=27.0.11902837-beta2 ;;
+        arm99|arm96c)
+            ndk=$ref/toolkits/android-ndk-r27c
+            pkg=27.2.12479018 ;;
+    esac
     grep -Fx "Pkg.Revision = $pkg" "$ndk/source.properties"
     cc=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
     export CC_aarch64_linux_android="$cc/aarch64-linux-android29-clang"
