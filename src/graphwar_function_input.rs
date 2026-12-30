@@ -4,26 +4,6 @@
 
 use std::borrow::Cow;
 
-
-/// GDExtension class name registered for the function input control.
-pub const CLASS: &str = "GraphwarFunctionInput";
-
-/// Signal-to-handler pairs wired during `ready`: root `Window::size_changed` and
-/// self `LineEdit::text_changed` / `LineEdit::text_submitted`.
-pub const SIGNAL_WIRING: [(&str, &str); 3] = [
-    ("size_changed", "on_size_changed"),
-    ("text_changed", "on_text_change"),
-    ("text_submitted", "on_text_submitted"),
-];
-
-/// Returns the registered handler method name for `signal`.
-pub fn handler_for_signal(signal: &str) -> Option<&'static str> {
-    SIGNAL_WIRING
-        .iter()
-        .find(|(s, _)| *s == signal)
-        .map(|(_, h)| *h)
-}
-
 /// Scale the font by the UTF-8 byte length and available width.
 fn font_size_for_len(byte_len: usize, input_width: f32, viewport_width: f32) -> i32 {
     let mut font_size = (viewport_width as i32) / FONT_SIZE_VIEWPORT_DIVISOR;
@@ -44,41 +24,16 @@ pub fn strip_spaces(text: &str) -> String {
 /// Character stripped during expression offset evaluation.
 pub const STRIPPED_CHAR: char = ' ';
 
-/// Primary 28-entry Latin circumflex and superscript jump-table subset, sorted by code point.
-pub const COMPOSED_FOLDS: &[(char, char)] = CIRCUMFLEX_SUPERSCRIPT_FOLDS.split_at(28).0;
-
-/// Looks up `c` in the primary 28-entry composed character fold table.
-pub fn fold_composed(c: char) -> Option<char> {
-    COMPOSED_FOLDS
-        .iter()
-        .find(|(from, _)| *from == c)
-        .map(|(_, to)| *to)
-}
-
 /// Dead-key caret character handled before consulting the superscript fold table.
 pub const CARET_CHAR: char = '^';
-
-/// Inclusive Unicode range covered by the primary 28-entry fold jump table.
-pub const FOLD_TABLE_RANGE: (char, char) = ('\u{00b2}', '\u{0177}');
 
 /// Base `LineEdit` method queued via `call_deferred` to delete one character before the caret.
 pub const BACKSPACE_METHOD: &str = "delete_char_at_caret";
 
+const SUBMIT_COMMAND: &str = "fire";
+
 /// Deferred callback method queued after inserting text or switching turns.
 pub const REFRESH_METHOD: &str = "force_update_cb";
-
-/// Prefix of [`REFRESH_METHOD`].
-pub const REFRESH_PREFIX: &str = "force_update";
-
-/// Builds the sequence of deferred `delete_char_at_caret` calls for deleting `n` characters.
-pub fn delete_chars_at_caret_plan(n: usize) -> Vec<&'static str> {
-    vec![BACKSPACE_METHOD; n]
-}
-
-/// Returns the native button callback command (`"fire"`) paired with the unmodified input text.
-pub fn submit_intent(text: &str) -> (&'static str, &str) {
-    ("fire", text)
-}
 
 /// Token prefixes matched to the left of the caret by `delete_token_at_caret` and `move_caret_left`,
 /// ordered from longest to shortest.
@@ -115,11 +70,6 @@ impl GraphwarFunctionInput {
     }
 }
 
-/// Computes the number of characters to step or delete to the left of `caret`.
-pub fn token_len_at_caret(text: &str, caret: usize) -> usize {
-    token_at_caret(text, caret).0
-}
-
 // The edit uses the matching substring until the operation finishes.
 #[inline(always)]
 fn token_at_caret(text: &str, caret: usize) -> (usize, Option<String>) {
@@ -135,16 +85,9 @@ fn token_at_caret(text: &str, caret: usize) -> (usize, Option<String>) {
     (1, None)
 }
 
-/// Computes the number of characters to step or delete to the right of `caret`.
-///
-/// The bounds checks compare `caret` against the UTF-8 byte length `text.len()` while
-/// candidate slicing counts Unicode scalar values.
-pub fn token_len_after_caret(text: &str, caret: usize) -> usize {
-    token_after_caret(text, caret).0
-}
-
 #[inline(always)]
 fn token_after_caret(text: &str, caret: usize) -> (usize, Option<String>) {
+    // The column counts characters but this limit counts UTF-8 bytes.
     if caret >= text.len() {
         return (0, None);
     }
@@ -398,7 +341,7 @@ impl GraphwarFunctionInput {
     #[func]
     fn on_text_submitted(&mut self, _text: GString) {
         if let Some(callback) = self.button_callback.as_mut() {
-            callback("fire");
+            callback(SUBMIT_COMMAND);
         }
         self.base_mut().grab_focus();
         #[cfg(not(feature = "player-build"))]
@@ -694,18 +637,6 @@ pub fn fold_circumflex_or_superscript(c: char) -> Option<char> {
         .iter()
         .find(|(from, _)| *from == c)
         .map(|(_, to)| *to)
-}
-
-/// Evaluates `gui_input` key interception: ignores releases and key repeats, maps a dead-key
-/// caret (`key_label == '^'` with `unicode == 0`) to `"^"`, and folds the 43 composed
-/// circumflex/superscript code points to `"^<ascii>"`.
-pub fn gui_input_key_action(
-    pressed: bool,
-    echo: bool,
-    key_label: u32,
-    unicode: u32,
-) -> Option<String> {
-    read_key(pressed, || echo, || key_label, || unicode).map(Cow::into_owned)
 }
 
 // Lazily queries key properties in the exact order used by `gui_input`: dead-key `'^'`

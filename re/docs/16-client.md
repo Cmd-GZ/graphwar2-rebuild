@@ -748,7 +748,7 @@ awk -F '\t' '$4=="graphwar_root_node.rs" {count[$7]++} END {for (k in count) pri
 | 3 | `abs cos exp ln( sin sqr tan` | `abs an( bs( cos exp in( ln( os( qrt rt( sin tan xp(` |
 | 2 | `ab co ex ln si sq ta` | `an bs in ln n( os p( rt s( t( xp` |
 
-〔观测〕按最长匹配优先。列号和候选范围按字符计，`0x4f4f97` 的末尾检查却比较 UTF-8 字节数。光标停在 `π` 末尾时按 `⌦`，原版请求移到第 2 列，LineEdit 把列号夹到 1，延迟退格最终删掉 `π`。换成 `1`，该键不会删除。`→` 在末尾仍请求向右一列。
+〔观测〕按最长匹配优先。列号和候选范围按字符计，`0x4f4f97` 的末尾检查却比较 UTF-8 字节数。光标停在 `π` 末尾时按 `⌦`，原版请求移到第 2 列，LineEdit 把列号夹到 1，延迟退格最终删掉 `π`。换成 `1`，该键不会删除。`→` 在末尾仍请求向右一列。`π` 位于文本开头时也能影响末尾的 `⌦`。例如 `π+x` 逐次删到空，`1+π` 逐次删到 `1+`。等引擎执行退格后再按，与在同一帧发出四次命令的结果可能不同，见[末尾删除对照](06-verification.md#8381-屏幕按钮和键盘事件)。
 
 〔观测〕以下 11 个命令只跳过函数管理器的编辑逻辑。普通管理器仍收到它们。`ask_exit_play`、`exit_play`、`play_pause`、`save_clip`、`save_screenshot`、`toggle_view_functions`、`toggle_names`、`toggle_chat`、`toggle_mute`、`⏮︎`（含 U+FE0E）、`⏭`（无选择符）。普通的 `⏮` 和场景自带的 `save_summary` 都按原文插入。
 

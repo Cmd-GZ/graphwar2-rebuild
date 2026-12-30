@@ -81,7 +81,68 @@ def check_button_samples(scene, animation, fire, holds, fonts):
         raise SystemExit(f'{scene}: unexpected font size {fonts}')
 
 
-def observe(base, program, extra, events):
+def check_forward_delete(scene, rows):
+    """Pin both the synchronous and deferred results observed in the game."""
+    single = {
+        "1+x": ["1+x"] * 4,
+        "π+x": ["π+", "π", "", ""],
+        "1+π": ["1+"] * 4,
+        "πsin(": ["πsin", "πsi", "πs", "π"],
+    }
+    burst = {"1+x": "1+x", "π+x": "", "1+π": "", "πsin(": "π"}
+    middle = {"1+x": ["1x", "1", "1", "1"], "1+π": ["1π", "1", "1", "1"]}
+    expected = {}
+    for mode, cases in (
+        ("keyboard", {text: [text] * 4 for text in single}),
+        ("button", single),
+        ("burst", {text: [result] for text, result in burst.items()}),
+        ("middle", middle),
+    ):
+        for text, changes in cases.items():
+            steps = [[text, 1 if mode == "middle" else len(text)]]
+            for value in changes:
+                after = [value, 1 if mode == "middle" else len(value)]
+                immediate = after if mode == "middle" else steps[-1]
+                steps.extend([immediate, after, after])
+            expected[(mode, text)] = steps
+    if len(rows) != len(expected):
+        raise SystemExit(f"{scene}: incomplete Delete trace ({len(rows)})")
+    for mode, text, edits in rows:
+        key = (mode, text)
+        steps = [[value, column] for value, column, focused in edits if focused is True]
+        if len(steps) != len(edits) or key not in expected or steps != expected.pop(key):
+            raise SystemExit(f"{scene}: unexpected Delete trace {key}: {edits}")
+
+
+def check_bad_deletes(scene, rows):
+    """Mutate the captured traces, including the delay relative to the button press."""
+    def reject(changed):
+        try:
+            check_forward_delete(scene, changed)
+        except SystemExit:
+            return
+        raise SystemExit(f"{scene}: accepted a corrupted Delete trace")
+
+    samples = transitions = 0
+    for i, (mode, text, edits) in enumerate(rows):
+        before, rest = rows[:i], rows[i + 1:]
+        reject(before + rest)
+        reject(before + [rows[i - 1]] + rest)
+        for j, (value, column, _) in enumerate(edits):
+            first, last = edits[:j], edits[j + 1:]
+            samples += 1
+            for replacement in ([], [[value, column, False]], [[value + 'x', column, True]],
+                                [[value, int(column == 0), True]]):
+                reject(before + [[mode, text, first + replacement + last]] + rest)
+            if j and edits[j] != edits[j - 1]:
+                transitions += 1
+                swapped = first[:-1] + [edits[j], first[-1]] + last
+                reject(before + [[mode, text, swapped]] + rest)
+    print(f"{scene}: rejected missing and repeated rows, four changes per sample ({samples}) "
+          f"and {transitions} shifted transitions")
+
+
+def observe(base, program, extra, events, negative=False):
     env = isolated_home(base)
     process = subprocess.run([*program, '--headless', '--fixed-fps', '60', '--quit-after', '5000',
                               '--script', SCRIPT, '--', extra], cwd=base, env=env,
@@ -103,6 +164,10 @@ def observe(base, program, extra, events):
         raise SystemExit(f'Incomplete {base.name} trace ({len(rows)})\n{log[:600]}\n{log[-300:]}')
     if 'SUBMIT [false,true," x + π "]' not in log:
         raise SystemExit(f'Unexpected {base.name} submit/focus result\n{log[-480:]}')
+    deletes = records('EDGE')
+    check_forward_delete(base.name, deletes)
+    if negative:
+        check_bad_deletes(base.name, deletes)
     physical = records('EVENT')
     if [row[0] for row in physical] != events or not all(len(row) == 4 and row[-1] for row in physical):
         raise SystemExit(f'Incomplete physical key trace in {base.name} ({len(physical)} events)')
@@ -143,13 +208,14 @@ def observe(base, program, extra, events):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client')
+    parser.add_argument('--negative', action='store_true', help='Also reject corrupted Delete sequences')
     args = parser.parse_args()
     with pair(args.client) as (work, original, client):
         extra = work / 'positions.json'
         events = list(physical_cases())
         extra.write_text(json.dumps(dict(buttons=list(extra_cases()), physical=events), ensure_ascii=False))
-        expected = observe(work / 'original', original, extra, events)
-        actual = observe(work / 'rebuilt', client, extra, events)
+        expected = observe(work / 'original', original, extra, events, args.negative)
+        actual = observe(work / 'rebuilt', client, extra, events, args.negative)
     mismatches = [f'{k}: ELF={v} rebuilt={actual.get(k)}'
                   for k, v in expected.items() if actual.get(k) != v]
     if actual.keys() != expected.keys():
@@ -157,7 +223,7 @@ def main():
     if mismatches:
         raise SystemExit(f'{len(mismatches)}/{len(expected)} different\n' + '\n'.join(mismatches[:20]))
     print(f'Function buttons: {len(expected) - len(events) - 32} cases × 3 samples, physical keys: {len(events)} × 2, '
-          '32 focus-routing cases, submission and 15 FireButton steps × 3 match the supplied scene, 3 font checks passed')
+          '32 focus-routing cases, 14 Delete sequences, submission and 15 FireButton steps × 3 match the supplied scene, 3 font checks passed')
 
 
 if __name__ == '__main__':

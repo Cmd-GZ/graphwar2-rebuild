@@ -47,6 +47,46 @@ func holds(scene, play, field):
 	btn.long_press_input_text = saved[1]
 	btn.process_mode = saved[2]
 
+func edit_state(field):
+	return [field.text, field.caret_column, field.has_focus()]
+
+func forward_delete(field, keys):
+	# Use the real keys and the focused LineEdit. Include a key in the
+	# middle to distinguish delivery from a silent event at the end.
+	for mode in ["keyboard", "button", "burst", "middle"]:
+		for input in [["1", "+", "x"], ["π", "+", "x"], ["1", "+", "π"], ["π", "sin("]]:
+			if mode == "middle" and input[0] != "1":
+				continue
+			field.editable = true
+			field.text = ""
+			field.caret_column = 0
+			field.grab_focus()
+			for symbol in input:
+				keys[symbol].emit_signal("pressed")
+				await process_frame
+			if mode == "middle":
+				field.caret_column = 1
+			var edits = [edit_state(field)]
+			for _step in (1 if mode == "burst" else 4):
+				if mode in ["keyboard", "middle"]:
+					var event = InputEventKey.new()
+					event.keycode = KEY_DELETE
+					event.key_label = KEY_DELETE
+					event.physical_keycode = KEY_DELETE
+					event.pressed = true
+					root.push_input(event, true)
+					event.pressed = false
+					root.push_input(event, true)
+				else:
+					for _j in (4 if mode == "burst" else 1):
+						keys["⌦"].emit_signal("pressed")
+				edits.append(edit_state(field))
+				await process_frame
+				edits.append(edit_state(field))
+				await process_frame
+				edits.append(edit_state(field))
+			print("EDGE ", JSON.stringify([mode, "".join(input), edits]))
+
 func start():
 	var scene = load(ProjectSettings.get_setting("application/run/main_scene")).instantiate()
 	scene.process_mode = Node.PROCESS_MODE_DISABLED
@@ -126,6 +166,7 @@ func start():
 	# Physical keys must reach the focused control, even when editable is off.
 	field.process_mode = Node.PROCESS_MODE_ALWAYS
 	field.set_process(false)
+	await forward_delete(field, keys)
 	for test in probes.physical:
 		var event = InputEventKey.new()
 		event.keycode = int(test[0])

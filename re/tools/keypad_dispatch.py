@@ -801,6 +801,32 @@ def crossed(machine):
     eq([vm.rq(owner) for owner in (vm.general, vm.keypad)], [1, 1])
 
 
+def delete_at_end(path):
+    """Check the column request before LineEdit clamps it and runs the deferred backspace."""
+    machine = Dispatch(path)
+    for raw, target in (
+        ("1+x", None),
+        ("π+x", 4),
+        ("π+", 3),
+        ("π", 2),
+        ("", None),
+        ("1+π", 4),
+        ("1+", None),
+        ("πsin(", 6),
+        ("πsin", 5),
+        ("πsi", 4),
+        ("πs", 3),
+        ("ππ", 3),
+    ):
+        row = ("⌦", raw, len(raw), 7, False, True)
+        ops, aux = machine.run(*row)
+        inspect_case(row, ops, aux, False)
+        edits = [op[:-3] for op in ops if op[0] in ("setcol", "defer")]
+        expected = [] if target is None else [("setcol", target), ("defer", b"delete_char_at_caret")]
+        eq((raw, edits), (raw, expected))
+    print("Delete at the end: column and deferred calls match")
+
+
 def bad_carets(path, previous):
     # Stop at unwrap_failed. The ordinary editor isn't known to produce these columns.
     for key, col in [*((k, -1) for k in PANICS), ("→", 0x7FFF_FFFF)]:
@@ -929,6 +955,8 @@ def main():
         )
     for path, previous in jobs:
         bad_carets(path, previous)
+        if not previous:
+            delete_at_end(path)
 
 
 if __name__ == "__main__":

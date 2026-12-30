@@ -1,5 +1,76 @@
 // Engine-free input state for tests and the development keypad.
 
+/// GDExtension class name registered for the function input control.
+pub const CLASS: &str = "GraphwarFunctionInput";
+
+/// Signal-to-handler pairs wired during `ready`: root `Window::size_changed` and
+/// self `LineEdit::text_changed` / `LineEdit::text_submitted`.
+pub const SIGNAL_WIRING: [(&str, &str); 3] = [
+    ("size_changed", "on_size_changed"),
+    ("text_changed", "on_text_change"),
+    ("text_submitted", "on_text_submitted"),
+];
+
+/// Returns the registered handler method name for `signal`.
+pub fn handler_for_signal(signal: &str) -> Option<&'static str> {
+    SIGNAL_WIRING
+        .iter()
+        .find(|(s, _)| *s == signal)
+        .map(|(_, h)| *h)
+}
+
+/// Primary 28-entry Latin circumflex and superscript jump-table subset, sorted by code point.
+pub const COMPOSED_FOLDS: &[(char, char)] = CIRCUMFLEX_SUPERSCRIPT_FOLDS.split_at(28).0;
+
+/// Looks up `c` in the primary 28-entry composed character fold table.
+pub fn fold_composed(c: char) -> Option<char> {
+    COMPOSED_FOLDS
+        .iter()
+        .find(|(from, _)| *from == c)
+        .map(|(_, to)| *to)
+}
+
+/// Inclusive Unicode range covered by the primary 28-entry fold jump table.
+pub const FOLD_TABLE_RANGE: (char, char) = ('\u{00b2}', '\u{0177}');
+
+/// Prefix of [`REFRESH_METHOD`].
+pub const REFRESH_PREFIX: &str = "force_update";
+
+/// Builds the sequence of deferred `delete_char_at_caret` calls for deleting `n` characters.
+pub fn delete_chars_at_caret_plan(n: usize) -> Vec<&'static str> {
+    vec![BACKSPACE_METHOD; n]
+}
+
+/// Test projection of the command and the independent signal payload.
+pub fn submit_intent(text: &str) -> (&'static str, &str) {
+    (SUBMIT_COMMAND, text)
+}
+
+/// Computes the number of characters to step or delete to the left of `caret`.
+pub fn token_len_at_caret(text: &str, caret: usize) -> usize {
+    token_at_caret(text, caret).0
+}
+
+/// Computes the number of characters to step or delete to the right of `caret`.
+///
+/// The bounds checks compare `caret` against the UTF-8 byte length `text.len()` while
+/// candidate slicing counts Unicode scalar values.
+pub fn token_len_after_caret(text: &str, caret: usize) -> usize {
+    token_after_caret(text, caret).0
+}
+
+/// Evaluates `gui_input` key interception: ignores releases and key repeats, maps a dead-key
+/// caret (`key_label == '^'` with `unicode == 0`) to `"^"`, and folds the 43 composed
+/// circumflex/superscript code points to `"^<ascii>"`.
+pub fn gui_input_key_action(
+    pressed: bool,
+    echo: bool,
+    key_label: u32,
+    unicode: u32,
+) -> Option<String> {
+    read_key(pressed, || echo, || key_label, || unicode).map(Cow::into_owned)
+}
+
 /// Formats the vertical offset string displayed in `OffsetLabel` for the active soldier.
 pub fn format_offset_label(
     text: &str,
@@ -222,8 +293,8 @@ impl FunctionInputCore {
     }
 
     /// Dispatches the `"fire"` button command and reclaims keyboard focus.
-    pub fn on_text_submitted(&mut self, text: &str, host: &mut dyn FunctionInputHost) {
-        host.on_button_callback(submit_intent(text).0);
+    pub fn on_text_submitted(&mut self, _text: &str, host: &mut dyn FunctionInputHost) {
+        host.on_button_callback(SUBMIT_COMMAND);
         host.grab_focus();
     }
 

@@ -20666,3 +20666,51 @@ done
 "$P" -B re/tools/audio_frame_scene.py --check --negative --client "$PLAYER_DEBUG_CLIENT" --player || exit 1
 PYTHONPATH=re/tools "$P" -B -m unittest test_audio_frame_scene test_audio_mix_scene
 ```
+
+## 838. 光标在末尾时按下向前删除
+
+〔观测〕Linux 2.0.60。上一层[命令派发](#260-键盘派发与光标编辑的临时量)能看到输入框请求的列号。要知道玩家实际删掉了什么，还要让 `LineEdit` 处理列号和延迟调用。两层均以原件独立取值。
+
+### 838.1 屏幕按钮和键盘事件
+
+〔观测〕[回调检查](../tools/keypad_dispatch.py)在末尾发出屏幕按钮 `⌦` 的命令。`0x4f4a60` 进入向前删除，`0x4f4f97` 比较字符列和 UTF-8 字节长度。例如 `π+x` 和 `1+π` 都有 3 个字符、4 个字节，原件均请求设列 4，再经 `0x4f4410` 排一次 `delete_char_at_caret`。`ππ` 在列 2 请求设列 3，仍只排一次。`1+x` 没有这两步。对照共 12 个末尾状态。
+
+〔观测〕[双场景](../tools/function_button_live.py)沿用真实输入框和信号，停住根节点更新，使用屏幕键写入初始文本。发出命令后立即采样，再取接下来两次 `process_frame` 的文本、光标和焦点。末尾的屏幕键当场不改文本，接下来的两次读数相同，光标均在新文本的末尾。表中每列给出等待两次采样后的结果。最后一列另从初值出发，在同一帧内连发四次 `pressed`，用于区分排队和执行。
+
+| 初值 | 第一次 | 第二次 | 第三次 | 第四次 | 同帧发四次 |
+|---|---|---|---|---|---|
+| `1+x` | `1+x` | `1+x` | `1+x` | `1+x` | `1+x` |
+| `π+x` | `π+` | `π` | 空 | 空 | 空 |
+| `1+π` | `1+` | `1+` | `1+` | `1+` | 空 |
+| `πsin(` | `πsin` | `πsi` | `πs` | `π` | `π` |
+
+〔观测〕对同四个初值改向有焦点的控件派发 `KEY_DELETE` 按下及释放，末尾四次均未改变文本。把光标放在 `1+x` 或 `1+π` 的列 1 可作阳性对照。第一次当场删去 `+`，第二次当场删去末字符，两次都留在列 1。共 14 条序列、146 个采样点，开发库、普通玩家库和录像玩家库分别与原件一致。每份捕获都单独删行、重复行，逐点去掉采样、取消焦点、改字和改列，另把 15 次变化各向前移一个采样。检查均拒绝。未测物理键盘设备或玩家点击频率。
+
+### 838.2 回车提交和研究接口
+
+〔观测〕[原件回调](../tools/function_button_oracle.py)先让后端收到含空格的 ` x + π `，再以独立的占位实参调用 `0x4f4250`。按钮回调收到 `fire`，后端取此前的原文，随后控件重新取得焦点。见[原件序列](../fixtures/function_button_truth.jsonl)第 7 行。复原端直接把命令传给回调。测试用的命令与文本二元组、信号表查询、字符折叠子表、延迟计划、两种长度查询和按键投影保留在[研究模型](../scaffold/graphwar_function_input_model.rs)。
+
+〔观测〕以 `fd2693fe` 为修改前参照，对两次玩家构建分别用空文档目录生成 Rust 1.99.1 的模块公开项。`graphwar_function_input` 减少七个函数和五个常量，保留实际的删除、光标和输入处理。该差值描述复原仓库的接口整理，无法据此断定原作者的局部辅助写法。Rust 1.96.0 的回调对照需对整条编译链使用 `RUSTFLAGS=-Csymbol-mangling-version=v0`。只改顶层库时检查器无法识别依赖中的借用符号，这次未执行的对照不计为通过。
+
+在仅回环的环境使用已导入目录和未剥符号的玩家库，`P` 为研究 Python。命令按 §260 的前提运行。
+
+```sh
+for tool in function_button_oracle function_input_oracle input_callbacks input_text_sites keypad_sites; do
+  "$P" -B "re/tools/$tool.py" --check || exit 1
+done
+for client in "$DEBUG_CLIENT" "$PLAYER_CLIENT" "$VIDEO_CLIENT"; do
+  "$P" -B re/tools/function_button_live.py --client "$client" --negative || exit 1
+done
+for client in "$PLAYER_CLIENT" "$VIDEO_CLIENT"; do
+  for tool in keypad_dispatch input_ime_pair input_signal_lifetime input_setter_order; do
+    "$P" -B "re/tools/$tool.py" --check --player "$client/libgw2_rebuild.so" || exit 1
+  done
+done
+cargo doc --offline --locked --release --no-deps -p gw2-rebuild --lib --no-default-features --features player-build
+```
+
+### 838.3 同一版自检的绘制错误
+
+〔观测〕同一批 Linux 开发库（SHA-256 前缀 `4e102dcb36f044ce`）的完整自检首轮失败。24 个脚本通过，34 组 783 项断言通过，仍在第 34、36 行各报一次 `Invalid polygon data, triangulation failed.`。两次都在 `level_rules` 和 `fire_fx` 的组尾标记之间。另一次未插桩的完整检查通过，保留两次结果。
+
+〔观测〕用同一开发库、测试服务端和 Godot 按 §808 另跑[独立诊断](../tools/selftest_polygons.py)。一次普通诊断和六次 `--watch` 都完成 34 组 783 项，未报错。六次观察分别记下 71,374、68,163、63,432、63,665、71,634、67,272 次提交。〔未知〕首轮没有记录被拒顶点、粒子或调用者。组尾位置不能确定绘制来源，不能从 §814 的独立命中倒推这两次的原因。C-35 继续保留。
