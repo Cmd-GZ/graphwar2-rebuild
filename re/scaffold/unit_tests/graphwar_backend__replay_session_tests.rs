@@ -7,18 +7,13 @@
         let client = b.client.as_ref().expect("replay client installed");
         assert!(b.replay.is_some(), "replay player installed");
         let conn = client.get_module::<crate::graphwar_client_connection_handler::GraphwarClientConnectionHandler<std::net::TcpStream>>();
-        assert_eq!(
-            conn.borrow().addr,
-            std::net::SocketAddr::from((std::net::Ipv6Addr::from(REPLAY_CLIENT_ADDR.0), REPLAY_CLIENT_ADDR.1))
-        );
-        assert_eq!(
-            REPLAY_CLIENT_ADDR.0[15], 1,
-            "IPv6 环回 ::1（0x19d440 的 16 字节）"
-        );
-        assert_eq!(
-            REPLAY_CLIENT_ADDR.1, 0,
-            "端口 0（0x514f38 的 qword 0 覆盖出来）"
-        );
+        let addr = conn.borrow().addr;
+        assert_eq!(addr, "[::1]:0".parse::<std::net::SocketAddr>().unwrap());
+        let std::net::SocketAddr::V6(loopback) = addr else {
+            panic!("expected IPv6 for a replay client");
+        };
+        assert_eq!(loopback.ip().octets()[15], 1, "IPv6 环回 ::1（0x19d440）");
+        assert_eq!(loopback.port(), 0, "端口（0x514f38）");
         assert_eq!(Rc::strong_count(&b.player_config), 2, "0x514f4f + 0x5178d6");
     }
 

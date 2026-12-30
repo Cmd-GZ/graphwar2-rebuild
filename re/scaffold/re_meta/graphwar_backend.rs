@@ -5,6 +5,12 @@ pub use crate::_scaffold::re_meta::graphwar_client_connection_handler::Link;
 pub const MODULE: &str = "graphwar_backend";
 pub const SOURCE_FILE: &str = "src/graphwar_backend.rs";
 
+/// IPv6 loopback octets (`::1`) used when connecting to an embedded local server.
+pub const LOCAL_SERVER_IP: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+
+/// `SocketAddr` variant discriminant for IPv6 (`SocketAddr::V6`).
+pub const SOCKET_ADDR_V6: u16 = 1;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Func {
     pub name: &'static str,

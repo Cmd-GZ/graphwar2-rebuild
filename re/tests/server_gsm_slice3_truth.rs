@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use gw2_rebuild::_scaffold::events::Event;
 use gw2_rebuild::_scaffold::offline_match::GraphwarGameStateManager;
 use gw2_rebuild::_scaffold::function_probe::{button_requests, ButtonRequest};
-use gw2_rebuild::graphwar_backend::{GraphwarBackend, DEFAULT_ROOM_NAME, LOCAL_SERVER_IP};
+use gw2_rebuild::_scaffold::re_meta::graphwar_backend::LOCAL_SERVER_IP;
+use gw2_rebuild::graphwar_backend::{GraphwarBackend, DEFAULT_ROOM_NAME};
 use gw2_rebuild::_scaffold::re_meta::graphwar_client_connection_handler::GAME_STATE_ON_CONNECT_FAILED;
 use gw2_rebuild::graphwar_client_connection_handler::{
     ConnectionState, GraphwarClientConnectionHandler, EVENT_CONNECTED_TO_SERVER_NAME, EVENT_TICK,

@@ -169,10 +169,32 @@ fn backend_frame_matches_all_native_slot_combinations() {
 /// 与抓包 `"address":"[::1]:35245"` 一致（`docs/09` §1.1）。
 #[test]
 fn local_server_address_is_ipv6_loopback() {
-    let ip = be::LOCAL_SERVER_IP;
+    use gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler;
+    use gw2_rebuild::graphwar_game_server::GraphwarGameServer;
+    use std::net::{SocketAddr, TcpStream};
+
+    let mut backend = be::GraphwarBackend::default();
+    let mut server = GraphwarGameServer::new(None, false);
+    server.cached_port = Some(35245);
+    backend.server = Some(server);
+    assert!(backend.connect_local_server());
+    let conn = backend
+        .client
+        .as_ref()
+        .unwrap()
+        .get_module::<GraphwarClientConnectionHandler<TcpStream>>();
+    let SocketAddr::V6(addr) = conn.borrow().addr else {
+        panic!("expected an IPv6 loopback address");
+    };
+    assert_eq!(
+        (addr.port(), addr.flowinfo(), addr.scope_id()),
+        (35245, 0, 0)
+    );
+    let ip = addr.ip().octets();
+    assert_eq!(ip, be_meta::LOCAL_SERVER_IP);
     assert_eq!(ip[15], 1);
     assert!(ip[..15].iter().all(|b| *b == 0));
-    assert_eq!(be::SOCKET_ADDR_V6, 1);
+    assert_eq!(be_meta::SOCKET_ADDR_V6, 1);
     // 事件订阅示例中的地址，与本机对局和 Global 目录失败分支无关。
     assert_eq!(be::FALLBACK_SOCKET_ADDR, "127.0.0.1:8080");
     assert!(be_meta::ClientTarget::Local { server_port: 35245 }.opens_socket());
@@ -198,7 +220,7 @@ fn remote_address_is_parsed_not_resolved() {
     assert!(be_meta::ClientTarget::Local { server_port: 1 }.address_source().contains("get_server_port"));
     assert_eq!(be::GLOBAL_SERVER_URL, "https://graphwar.com/graphwar_II_ip.txt");
     assert_eq!(be::GLOBAL_SERVER_URL.len(), 39); // mov w1,#0x27
-    assert_eq!(be::LOCAL_IP_CACHE, "user://local_ip.config");
+    assert_eq!(gw2_rebuild::graphwar_setup_control::LOCAL_IP_CONFIG_PATH, "user://local_ip.config");
     assert_eq!(be::MSG_NO_GLOBAL_ADDR.len(), 36); // 日志文案长度
 }
 
@@ -222,8 +244,8 @@ fn lan_and_broker_are_two_independent_channels() {
     assert!(Broker.transport().contains("u16"));
     assert_ne!(LanBroadcast.transport(), Broker.transport());
     // 组播组与本地常量（ff02::1 / ::1，由 IpAddr::from_str 解析）
-    assert_eq!(be::LAN_MULTICAST, "ff02::1");
-    assert_eq!(be::LAN_LOOPBACK, "::1");
+    assert_eq!(gw2_rebuild::graphwar_lan_broadcaster_v6::GROUP_ADDR_V6, "ff02::1");
+    assert_eq!(gw2_rebuild::graphwar_lan_broadcaster_v6::LOCAL_ADDR, "::1");
 }
 
 /// 判据 6：本机联机**必须先起服务端**：端口是现取的，且 `state == 4` 直接返回。

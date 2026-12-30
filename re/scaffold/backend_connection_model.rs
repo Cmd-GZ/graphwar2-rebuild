@@ -1,6 +1,18 @@
 // Transport overrides for standalone clients and session diagnostics.
 
 impl GraphwarBackend {
+    /// Returns `(subscription_id, event_name)` pairs sorted by ID for inspection.
+    pub fn subscription_names(&self) -> Vec<(u32, String)> {
+        let mut names = self
+            .subscriptions
+            .borrow()
+            .iter()
+            .map(|(&id, (name, _))| (id, name.clone()))
+            .collect::<Vec<_>>();
+        names.sort_unstable_by_key(|v| v.0);
+        names
+    }
+
     /// Returns `true` if a game client is currently installed.
     pub fn has_client(&self) -> bool {
         self.client.is_some()

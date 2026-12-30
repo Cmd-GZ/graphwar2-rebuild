@@ -16,23 +16,8 @@ use crate::graphwar_server_broker_handler::{BrokerEndpoint, GraphwarServerBroker
 /// Default room name initialized on backend construction and local server connection.
 pub const DEFAULT_ROOM_NAME: &str = "Graphwar Game";
 
-/// IPv6 loopback octets (`::1`) used when connecting to an embedded local server.
-pub const LOCAL_SERVER_IP: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
-
-/// `SocketAddr` variant discriminant for IPv6 (`SocketAddr::V6`).
-pub const SOCKET_ADDR_V6: u16 = 1;
-
-/// Link-local all-nodes IPv6 multicast address used for LAN room broadcasts.
-pub const LAN_MULTICAST: &str = "ff02::1";
-
-/// IPv6 loopback address literal used by the LAN broadcaster.
-pub const LAN_LOOPBACK: &str = "::1";
-
 /// HTTPS endpoint serving the plain-text global broker `SocketAddr`.
 pub const GLOBAL_SERVER_URL: &str = "https://graphwar.com/graphwar_II_ip.txt";
-
-/// Crash-guard cache path written before querying the local IP address in setup controls.
-pub const LOCAL_IP_CACHE: &str = "user://local_ip.config";
 
 /// Placeholder socket address literal used in event-handler sample payloads.
 pub const FALLBACK_SOCKET_ADDR: &str = "127.0.0.1:8080";
@@ -81,10 +66,6 @@ const _: () = {
     assert!(offset_of!(GraphwarBackend, client) == 0x1e0 + extra);
     assert!(offset_of!(GraphwarBackend, broker) == 0x228 + extra);
 };
-
-/// Placeholder `[::1]:0` address passed when constructing an offline replay client.
-pub const REPLAY_CLIENT_ADDR: ([u8; 16], u16) =
-    ([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1], 0);
 
 impl std::fmt::Debug for GraphwarBackend {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -187,18 +168,6 @@ impl GraphwarBackend {
             #[cfg(not(feature = "player-build"))]
             self.record_broker_diagnostics(&tick);
         }
-    }
-
-    /// Returns `(subscription_id, event_name)` pairs sorted by ID for inspection.
-    pub fn subscription_names(&self) -> Vec<(u32, String)> {
-        let mut names = self
-            .subscriptions
-            .borrow()
-            .iter()
-            .map(|(&id, (name, _))| (id, name.clone()))
-            .collect::<Vec<_>>();
-        names.sort_unstable_by_key(|v| v.0);
-        names
     }
 
     /// Waits for local players on the active client, then configures `level` on the embedded server.
