@@ -16,6 +16,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import clean_player as clean
 import asset_pack
+import build_client
 import client_assets
 import client_toolchain as tools
 
@@ -34,14 +35,26 @@ class CleanPlayer(unittest.TestCase):
     def make_sounds(self, client):
         cache = client / "assets/sounds"
         cache.mkdir(parents=True, exist_ok=True)
-        for file in ("project.godot", "gw2rebuild.gdextension"):
-            (client / file).write_bytes((tools.ROOT / "client" / file).read_bytes())
         root = client.parents[1]
-        for staged, original in (("smoke.gd", "build_support/client_smoke.gd"),
-                                 ("scenes/main.tscn", "client/scenes/main.tscn")):
-            for path in (client / staged, root / original):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes((tools.ROOT / original).read_bytes())
+        build_client.stage_views(tools.ROOT / "client", client)
+        source = root / "client"
+        for folder, pattern in (("scenes", "*.tscn"), ("scenes", "*.tres"), ("src/views", "*.gd")):
+            for path in (tools.ROOT / "client" / folder).rglob(pattern):
+                target = source / path.relative_to(tools.ROOT / "client")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(path.read_bytes())
+        for pattern in ("*.remap", "*.ttf.import", "**/*.svg.import"):
+            for path in (tools.ROOT / "client").glob(pattern):
+                target = source / path.relative_to(tools.ROOT / "client")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(path.read_bytes())
+        for name in ("name_label.tscn", "tools/recovered_ad_holder_stub.gd"):
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((tools.ROOT / "client" / name).read_bytes())
+        for path in (client / "smoke.gd", root / "build_support/client_smoke.gd"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((tools.ROOT / "build_support/client_smoke.gd").read_bytes())
         imported = client / ".godot/imported"
         imported.mkdir(parents=True)
         (imported.parent / "extension_list.cfg").write_text("res://gw2rebuild.gdextension\n")

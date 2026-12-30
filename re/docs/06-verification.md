@@ -21318,3 +21318,42 @@ done
 "$P" -B re/tools/shot_crater_edges.py --check --player "$PLAYER"
 "$P" -B re/tools/shot_count_transfer.py --check --player "$PLAYER"
 ```
+
+## 857. 独立副本会不会启动错误的场景
+
+〔观测〕只比较两棵树的文件，无法发现来源提交本身就配错的场景。用同一处改动同时更新暂存输入和待比较的文件表，分别把对局页改指玩家资料页、把游戏菜单图标主题改指坐标轴按钮主题、把按钮字体改指该主题。目标文件都存在。原有脚本名和场景字节检查仍全部通过。现在[导出检查](../tools/check_player_export.py)按逻辑名追踪资源，要求 38 条重定向与桌面目标一一对应。[构建检查](../../build_support/player_smoke.py)从暂存屏幕和主题反推应有的重定向，独立检查三个反例，六次都拒绝。
+
+〔观测〕另在临时副本删去 `ButtonGrid.gd` 和它的别名，旧的两个文件名集合仍相同。现在构建器从场景外部引用找到缺少的脚本。若改成另一个已经存在的脚本，暂存器只验证路径可用。要判断是否用了原定脚本，另由导出检查比对选中提交的回收文本。只换 `play_screen.tscn` 的对象为同版 `player_screen.tscn` 会被拒绝。模块表也取自所选提交，工作目录临时缺台账仍可导出，选中台账多一行或替换一个模块则失败。
+
+〔逐位〕以本地 2.0.60 的 Linux PCK 复核 692 条清单与 105 份回收脚本的词元。六个提交均有 44 份桌面视图、22 份场景和 15 份资源，Git 对象各自与该版回收文本相同。另两份主题用桌面适配文本，广告入口用替身，三者只核对所选提交和实际暂存内容。没有将这些文本和原包内的二进制资源直接判为字节相同。
+
+〔观测〕同一检查器导出 `ba5204af` 的 475 个普通文件、另五版各 479 个，每版另有 45 个链接。分别试过删脚本和别名、拼错路径、改用已有脚本。六版均拒绝相对于原提交的三种改动。以上是结构核对，编译、导入和启动仍需单独验收。
+
+### 857.1. 字节相同也不能互换的两份资源
+
+〔逐位〕`graphwar_style_box_flat_pressed.tres` 与 `graphwar_style_box_flat.tres` 在上述六版及 `a6d11d06` 的回收文本中均为 Git 对象 `2353d45416ba48a3922fb00f4ce78058999eaa60`。桌面用前者。模拟来源同时换掉文件名和重定向，目标数、字节和映射关系仍符合，实际却有 3 个场景和 5 份主题找不到旧名。按符号链接和 Windows 文本链接分别导出，七版的两种正常副本都通过。14 组替换在增查外部引用前均被接受，补上后均被导出、暂存、启动文件检查拒绝。Windows 文本形式由 Linux 上的临时目录模拟。
+
+〔观测〕重查 22 个场景和 17 份主题的 285 条外部引用，按行读取这组文件使用的 `ext_resource` 形式。97 条脚本，108 条场景或资源，68 条 SVG、10 条 TTF、2 条导入后的字体。导出端从所选清单核对 142 条图像导入以及两份桌面字体导入。另试把机器人 0 的导入指到 1、把粗体导入改指另一种字体、把关卡按钮的字体路径少写一个字母。三个反例在三处检查分别由接受变为拒绝。检查名称和路径不能证明纹理或字形正确，也不能代替启动。这些反例只改临时副本和供检查的文件表。
+
+### 857.2. 把源码放在 Windows 盘符根目录
+
+〔观测〕原依赖检查先用 POSIX 规则把 `X:/` 规整成 `X:`，从而跳过盘符大小写归一化。同一目录从 `X:/src/lib.rs` 推导时却得到 `x:`。用 Wine 11.23 和 Windows x64 Python 3.14.11，在临时盘根和带空格的子目录各放两份空输入、一个空库及一份合成 `.d` 文件。把依赖中的盘符分别写成大写和小写，核对现存文件、显式根目录和仅凭归档推导三种读取。原实现根目录六次没有得到预期相对路径，子目录六次符合。先保留卷根再归一化后，十二次均符合。混入另一盘符仍会被直接构建检查拒绝。没有运行原生 Windows 编译器。
+
+### 857.3. 复跑
+
+```bash
+P=.reference/venv/bin/python
+D=$(mktemp -d)
+"$P" -B re/tools/recover_source.py --pck "$PACKAGE" --check
+"$P" -B re/tools/pck_extract.py --pck "$PACKAGE" --out "$D/pck" --verify
+cmp rsc/MANIFEST.tsv "$D/pck/MANIFEST.tsv"
+"$P" -B re/tools/gdc_verify_source.py --gdc "$D/pck" --gd re/recovered-src
+for v in ba5204af 7b913ce1 141db476 34d3a777 4b3e3c93 87d70991 a6d11d06; do
+    rev=$(git rev-parse "$v^{commit}")
+    "$P" -B re/tools/clean_player.py --export "$D/$v" --commit "$rev"
+    "$P" -B re/tools/check_player_export.py "$rev" "$D/$v"
+done
+PYTHONPATH=re/tools "$P" -B -m unittest test_player_export test_player_build_isolation test_player_ci test_clean_player test_client_build
+```
+
+这里 `PACKAGE` 指自备 Linux `Graphwar.pck`。最后一行在完整工作区执行，Windows 路径单测使用 `PureWindowsPath`。原生与 Wine 的实目录实验需另外准备测试卷。

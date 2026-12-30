@@ -939,6 +939,19 @@ class Installation(TempCase):
                              [f'path="res://assets/{asset}"'], name)
         self.assertFalse(list(stage.rglob("*.ctex")) or list(stage.rglob("*.svg")))
 
+    def test_scene_referencing_a_missing_desktop_view(self):
+        source = self.tmp / "client"
+        (source / "src/views").mkdir(parents=True)
+        (source / "tools").mkdir()
+        for file in ("project.godot", "gw2rebuild.gdextension", "gw2rebuild.gdextension.uid",
+                     "tools/recovered_ad_holder_stub.gd", "Ad_holder.gd"):
+            (source / file).touch()
+        # Deleting both the source and alias leaves the two file lists equal.
+        (source / "name_label.tscn").write_text(
+            '[ext_resource type="Script" path="res://missing.gd" id="1"]\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing desktop script.*missing.gd"):
+            build.stage_views(source, self.tmp / "client-stage")
+
     def test_windows_text_checkout(self):
         source, stage = self.tmp / "client", self.tmp / "build"
         (source / "src/views").mkdir(parents=True)
@@ -950,6 +963,8 @@ class Installation(TempCase):
             (source / "src/views" / file.name).write_bytes(file.read_bytes())
         (source / "Ad_holder.gd").write_bytes(b"tools/recovered_ad_holder_stub.gd")
         (source / "tools/recovered_ad_holder_stub.gd").write_bytes(b"extends Node\n")
+        font = "button_font.tres.remap"
+        (source / font).write_bytes((build.ROOT / "client" / font).read_bytes())
         build.stage_views(source, stage)
         self.assertEqual(len(list(stage.glob("*.gd"))), 45)
         for alias in source.glob("*.gd"):

@@ -174,6 +174,69 @@ def verify_import(client: Path):
     verify_imported_audio(client)
 
 
+def verify_views(stage: Path, *, source: Path):
+    """Verify staged desktop resources before import and on the published client."""
+    views = unlinked(unlinked(source / "src") / "views")
+    scripts = {f.name: f for f in views.glob("*.gd")}
+    scripts["Ad_holder.gd"] = unlinked(source / "tools") / "recovered_ad_holder_stub.gd"
+    scenes = unlinked(source / "scenes")
+    resources = [source / "name_label.tscn", *scenes.rglob("*.tscn"), *scenes.rglob("*.tres")]
+    remaps = {"button_font.tres.remap": "assets/button_font.res"}
+    referenced = set()
+    for original in resources:
+        name = original.relative_to(source)
+        target = stage
+        for part in name.parts:
+            target = unlinked(target / part)
+        data = target.read_bytes() if target.is_file() else None
+        if data is None or data != unlinked(original).read_bytes():
+            raise ValueError(f"unexpected staged file: {name}")
+        if name.parent in (Path("scenes/screens"), Path("scenes/aliases")):
+            logical = "GameSetup.tscn" if name.name == "game_setup.tscn" else name.name
+            remaps[logical + ".remap"] = name.as_posix()
+        # Recovered resources have one ext_resource per line. Resolve the
+        # published basename even when Git checked out the aliases as text.
+        for line in data.decode("utf-8").splitlines():
+            if not re.match(r"\s*\[ext_resource\b", line):
+                continue
+            fields = dict(re.findall(r'\b(type|path)\s*=\s*"([^"]*)"', line))
+            path = fields.get("path", "")
+            if fields.get("type") == "Script":
+                if not path.startswith("res://") or path[6:] not in scripts:
+                    raise ValueError(f"missing desktop script in {name}: {path}")
+            else:
+                referenced.add(path)
+    available = {"res://" + p.relative_to(source).as_posix() for p in resources}
+    available.update("res://" + name.removesuffix(".remap") for name in remaps)
+    # No Godot import cache or artwork is required to follow the resource names.
+    for folder in ("", "faces", "skins", "hats", "ranks"):
+        for src in unlinked(source / folder).glob("*.import"):
+            logical = src.relative_to(source).with_suffix("")
+            if logical.suffix not in (".svg", ".ttf"):
+                raise ValueError(f"unexpected desktop import: {logical}")
+            suffix = ".ctex" if logical.suffix == ".svg" else ".fontdata"
+            target = "res://assets/" + logical.with_suffix(suffix).as_posix()
+            staged = unlinked(unlinked(stage / folder) / src.name)
+            for path in (unlinked(src), staged):
+                lines = path.read_text(encoding="utf-8").splitlines()
+                if [line for line in lines if re.match(r"\s*path\s*=", line)] != [f'path="{target}"']:
+                    raise ValueError(f"wrong desktop import: {logical}")
+            available.update(("res://" + logical.as_posix(), target))
+    if missing := referenced - available:
+        raise ValueError(f"missing desktop resource: {min(missing)}")
+    for folder in (source, stage):
+        if {p.name for p in folder.glob("*.remap")} != remaps.keys():
+            raise ValueError("unexpected desktop remap list")
+        for name, path in remaps.items():
+            lines = unlinked(folder / name).read_text(encoding="utf-8").splitlines()
+            if lines != ["[remap]", "", f'path="res://{path}"']:
+                raise ValueError(f"wrong desktop remap: {name}")
+    for name, canonical in scripts.items():
+        staged = unlinked(stage / name)
+        if not staged.is_file() or staged.read_bytes() != unlinked(canonical).read_bytes():
+            raise ValueError(f"unexpected staged script: {name}")
+
+
 def verify_launch_files(client: Path, *, source: Path):
     """Tie the checked library and scene to this project's desktop selectors."""
     def config(name):
@@ -200,17 +263,14 @@ def verify_launch_files(client: Path, *, source: Path):
     desktop = {k: v for k, v in ext["libraries"].items() if not k.startswith("android.")}
     if desktop != expected or ext["configuration"]["entry_symbol"] != '"gdext_rust_init"':
         raise ValueError("unexpected desktop GDExtension mapping")
-    for published, original in (
-        ("smoke.gd", "build_support/client_smoke.gd"),
-        ("scenes/main.tscn", "client/scenes/main.tscn"),
-    ):
-        path, ref = client / published, source / original
-        for base, relative in ((client, published), (source, original)):
-            entry = base
-            for part in Path(relative).parts:
-                entry = unlinked(entry / part)
-        if not path.is_file() or not ref.is_file() or path.read_bytes() != ref.read_bytes():
-            raise ValueError(f"unexpected staged file: {published}")
+    actual = unlinked(client / "smoke.gd")
+    expected = unlinked(unlinked(source / "build_support") / "client_smoke.gd")
+    if not actual.is_file() or not expected.is_file() or actual.read_bytes() != expected.read_bytes():
+        raise ValueError("unexpected staged file: smoke.gd")
+    views = unlinked(source / "client")
+    if not (views / "scenes/main.tscn").is_file():
+        raise ValueError("missing scenes/main.tscn")
+    verify_views(client, source=views)
 
 
 _WINDOWS_GNU = "x86_64-pc-windows-gnu"

@@ -15,7 +15,7 @@ import tempfile
 from check_player_export import check_export
 from player_readmes import export_readmes
 from player_workflow import standalone
-from check_player_build_isolation import REPO_ROOT, audited_modules
+from check_player_build_isolation import REPO_ROOT
 from player_checks import INPUTS, check_tree, source_modules
 import player_smoke
 from player_smoke import (
@@ -87,8 +87,7 @@ def export_player(destination: Path, *, commit: str | None = None) -> str:
         path = unlinked(destination / workflow)
         path.write_bytes(standalone(path.read_bytes().decode("utf-8")).encode("utf-8"))
     check_tree(destination)
-    if source_modules(destination) != audited_modules():
-        raise ValueError("exported modules differ from the original module ledger")
+    source_modules(destination)  # The Git-object check binds these names to the selected ledger.
     counts = check_export(REPO_ROOT, commit, destination)
     print(f"Checked {commit} against Git objects: {counts}", flush=True)
     return commit

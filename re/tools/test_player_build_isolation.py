@@ -8,7 +8,7 @@ import io
 import json
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import subprocess
 import sys
 import tempfile
@@ -229,6 +229,18 @@ class PlayerBuildIsolationUnitTest(unittest.TestCase):
             iso.parse_dep_info_files(r"D:\out\gw2_rebuild.d: src\lib.rs src\..\compat\math\mod.rs"),
             ["compat/math/mod.rs", "src/lib.rs"],
         )
+
+    def test_player_at_windows_volume_root(self):
+        for drive in ("X:/", "x:/"):
+            root = PureWindowsPath(drive)
+            for src in ("src/lib.rs", "../src/lib.rs"):
+                line = f"lib: {root / src} {root / 'compat/math/mod.rs'}"
+                with self.subTest(drive=drive, src=src):
+                    expected = ["compat/math/mod.rs", "src/lib.rs"]
+                    self.assertEqual(iso.parse_dep_info_files(line, root, require_direct=True), expected)
+                    self.assertEqual(iso.parse_dep_info_files(line), expected)
+        with self.assertRaises(ValueError):
+            iso.parse_dep_info_files("lib: X:/src/lib.rs Y:/src/lib.rs", root, require_direct=True)
 
     def test_profile_inputs_are_not_interchangeable(self):
         with tempfile.TemporaryDirectory() as tmp:

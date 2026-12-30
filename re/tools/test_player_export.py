@@ -63,6 +63,44 @@ class ExportAudit(unittest.TestCase):
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Cargo features"):
                     _expected("Cargo.toml", bad)
 
+    def test_module_names_belong_to_the_selected_commit(self):
+        from unittest.mock import patch
+        import check_player_build_isolation as iso
+        from check_player_export import _check_modules
+
+        # The local ledger can differ from the selected commit or be missing.
+        with patch.object(iso, "REPO_ROOT", self.root):
+            self.assertEqual(export_player(self.root.parent / "pinned", commit=self.commit), self.commit)
+        ledger = subprocess.check_output(
+            ["git", "--no-replace-objects", "cat-file", "blob",
+             self.commit + ":re/fixtures/module_denom_audit.tsv"], cwd=REPO_ROOT
+        )
+        _check_modules(self.files, ledger)
+        duplicate = next(row for row in ledger.splitlines() if row.startswith(b"graphwar_backend.rs\t"))
+        with self.assertRaisesRegex(ValueError, "82 original modules"):
+            _check_modules(self.files, ledger + b"\n" + duplicate + b"\n")
+        wrong = (set(self.files) - {"src/graphwar_backend.rs"}) | {"src/main.rs"}
+        with self.assertRaisesRegex(ValueError, "82 original modules"):
+            _check_modules(wrong, ledger)
+
+    def test_valid_existing_script_substitution_is_not_the_selected_scene(self):
+        from unittest.mock import patch
+
+        # Alias names and even the set of referenced scripts can be unchanged.
+        # Replace just one blob ID in the Git listing. There is no checkout read.
+        old = "client/scenes/screens/play_screen.tscn"
+        new = "client/scenes/screens/player_screen.tscn"
+        raw = subprocess.check_output(
+            ["git", "ls-tree", "-rz", "--full-tree", self.commit], cwd=REPO_ROOT
+        )
+        entries = {p: info for row in raw.split(b"\0")[:-1] for info, p in [row.split(b"\t", 1)]}
+        marker = b"\t" + old.encode() + b"\0"
+        bad = raw.replace(entries[old.encode()] + marker, entries[new.encode()] + marker)
+        self.assertNotEqual(bad, raw)
+        with patch("check_player_export.subprocess.check_output", side_effect=[b"commit", bad]):
+            with self.assertRaisesRegex(ValueError, "recovered text.*play_screen.tscn"):
+                _manifest(REPO_ROOT, self.commit)
+
     def test_current_ignore_rules_allow_the_export_to_be_indexed(self):
         # Exercise current rules before committing them, using a separate, empty index.
         shutil.copyfile(REPO_ROOT / ".gitignore", self.root / ".gitignore")
@@ -118,6 +156,86 @@ class ExportAudit(unittest.TestCase):
                 path.write_bytes(files[name][1])
             else:
                 path.symlink_to(files[name][1].decode())
+
+    def test_missing_reference_after_renaming_an_identical_resource(self):
+        import build_client
+
+        # The two recovered resources have identical bytes but different paths.
+        old = "graphwar_style_box_flat_pressed.tres"
+        new = "graphwar_style_box_flat.tres"
+        files = self.files.copy()
+        for src in (f"client/scenes/aliases/{old}", f"client/{old}.remap"):
+            dst = src.replace(old, new)
+            mode, data = files.pop(src)
+            data = data.replace(old.encode(), new.encode())
+            files[dst] = mode, data
+            (self.root / src).rename(self.root / dst)
+            (self.root / dst).write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "missing desktop resource.*" + old):
+            _check_tree(self.root, files, windows=os.name == "nt")
+        with self.assertRaisesRegex(ValueError, "missing desktop resource.*" + old):
+            build_client.stage_views(self.root / "client", self.root.parent / "stage")
+
+    def test_imported_textures_and_fonts_follow_the_source_name(self):
+        import build_client
+        import player_smoke
+
+        for rel, old, new, error in (
+            ("skins/bot_0.svg.import", "skins/bot_0.ctex", "skins/bot_1.ctex", "desktop import"),
+            ("ComicRelief-Bold.ttf.import", "ComicRelief-Bold.fontdata", "EraserRegular.fontdata", "desktop import"),
+            ("scenes/aliases/campaign_button_theme_2.tres", "EraserRegular.fontdata",
+             "EraserRegula.fontdata", "desktop resource"),
+        ):
+            with self.subTest(name=rel), TemporaryDirectory() as temp:
+                client = self.root / "client"
+                staged = Path(temp) / "client"
+                build_client.stage_views(client, staged)
+                key = "client/" + rel
+                mode, src = self.files[key]
+                bad = src.replace(old.encode(), new.encode())
+                self.assertNotEqual(src, bad)
+                (client / rel).write_bytes(bad)
+                try:
+                    with self.assertRaisesRegex(ValueError, error):
+                        _check_tree(self.root, {**self.files, key: (mode, bad)}, windows=os.name == "nt")
+                    with self.assertRaisesRegex(ValueError, error):
+                        build_client.stage_views(client, Path(temp) / "new")
+                finally:
+                    (client / rel).write_bytes(src)
+                (staged / rel).write_bytes(bad)
+                with self.assertRaisesRegex(ValueError, error + "|unexpected staged file"):
+                    player_smoke.verify_views(staged, source=client)
+
+    def test_wrong_remap_to_another_exported_file(self):
+        for name, other in (
+            ("play_screen.tscn", "player_screen.tscn"),
+            ("game_menu_icon_theme.tres", "axis_button_theme.tres"),
+            ("button_font.tres", "axis_button_theme.tres"),
+        ):
+            path = f"client/{name}.remap"
+            bad = self.files[f"client/{other}.remap"]
+            with self.subTest(name=name):
+                (self.root / path).write_bytes(bad[1])
+                with self.assertRaisesRegex(ValueError, "wrong desktop remap"):
+                    _check_tree(self.root, {**self.files, path: bad}, windows=os.name == "nt")
+                (self.root / path).write_bytes(self.files[path][1])
+
+    def test_reject_matching_loss_of_script_and_alias(self):
+        files = self.files.copy()
+        for name in ("client/ButtonGrid.gd", "client/src/views/ButtonGrid.gd"):
+            del files[name]
+            (self.root / name).unlink()
+        with self.assertRaisesRegex(ValueError, "44 flat desktop views"):
+            _check_tree(self.root, files, windows=os.name == "nt")
+
+    def test_check_staged_scene_script_names_even_when_files_match(self):
+        name = "client/scenes/screens/play_screen.tscn"
+        mode, data = self.files[name]
+        bad = data.replace(b"res://ButtonGrid.gd", b"res://ButtonGrdi.gd")
+        self.assertNotEqual(data, bad)
+        (self.root / name).write_bytes(bad)
+        with self.assertRaisesRegex(ValueError, "desktop script references"):
+            _check_tree(self.root, {**self.files, name: (mode, bad)}, windows=os.name == "nt")
 
     def test_reject_matching_link_outside_desktop_aliases(self):
         name = "client/scenes/main.tscn"

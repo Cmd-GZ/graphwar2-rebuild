@@ -150,8 +150,12 @@ def check_tree(root: Path, *, checkout: bool = False):
 
 def _dep_path(value: str) -> PurePosixPath:
     """Normalize paths lexically. The standalone build removes its staging tree."""
-    path = posixpath.normpath(value.replace("\\", "/"))
-    if re.match(r"^[A-Za-z]:/|^//", path):
+    path = value.replace("\\", "/")
+    if re.match(r"^[A-Za-z]:/", path):
+        # Preserve the volume root when normalizing X:/ and X:/../src.
+        return PurePosixPath((path[:2] + posixpath.normpath(path[2:])).lower())
+    path = posixpath.normpath(path)
+    if path.startswith("//"):
         # Match pathlib's Windows spelling. casefold() merges distinct
         # names, for example "Straße" and "Strasse".
         path = path.lower()
@@ -237,7 +241,7 @@ def parse_dep_info_files(
             _check_live_file(raw, path, "missing or linked input")
     if len(bases) == 1:
         base = next(iter(bases))
-        absolute = base.is_absolute() or re.match(r"^[a-z]:/", str(base))
+        absolute = base.is_absolute() or re.match(r"^[a-z]:(?:/|$)", str(base))
         if absolute and not base.is_relative_to(root / "re"):
             root = base
     return sorted({str(p.relative_to(root) if p.is_relative_to(root) else p) for p in paths})

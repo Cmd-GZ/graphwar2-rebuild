@@ -20,7 +20,7 @@ from client_assets import (DEFAULT_PCK, dump_raw_rsc, stage_sounds, verified_pac
 from client_toolchain import MAC_HOSTS, ROOT, WINDOWS, WORK, compile_library, godot_path
 from extract_assets import prepare_assets
 from player_checks import check_video_variant
-from player_smoke import check_engine_output, verify_import
+from player_smoke import check_engine_output, verify_import, verify_views
 
 CLIENT = WORK / "client"
 MARKER = ".gw2-ready"
@@ -110,6 +110,7 @@ def stage_views(client, stage):
         raise ValueError("客户端脚本与 src/views 不匹配，请检查 Git 检出是否完整")
     for name, src in aliases.items():
         shutil.copyfile(src, stage / name)
+    verify_views(stage, source=client)
 
 
 def check_engine(engine, stage):

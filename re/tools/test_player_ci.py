@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_player_build_isolation as iso
 from check_player_export import _expected, WORKFLOW
 import client_toolchain
+import build_client
 import native_ci
 import player_checks
 import player_ci
@@ -251,17 +252,18 @@ class StandaloneChecks(unittest.TestCase):
         script = client / "smoke.gd"
         script.write_bytes((player_checks.ROOT / "build_support/client_smoke.gd").read_bytes())
         scene = client / "scenes/main.tscn"
-        scene.parent.mkdir()
-        scene.write_bytes((player_checks.ROOT / "client/scenes/main.tscn").read_bytes())
+        build_client.stage_views(player_checks.ROOT / "client", client)
         project = client / "project.godot"
         descriptor = client / "gw2rebuild.gdextension"
-        for file in (project, descriptor):
-            file.write_bytes((player_checks.ROOT / "client" / file.name).read_bytes())
         player_smoke.verify_launch_files(client, source=player_checks.ROOT)
         config = descriptor.read_bytes()
         for file, bad in [
             (script, b'print("GW2_CLIENT_READY")\n'),
             (scene, scene.read_bytes() + b"\n"),
+            (client / "ButtonGrid.gd", (client / "AdContainer.gd").read_bytes()),
+            (client / "play_screen.tscn.remap", (client / "player_screen.tscn.remap").read_bytes()),
+            (client / "Ad_holder.gd", b"extends Node\n# changed\n"),
+            (client / "scenes/screens/play_screen.tscn", scene.read_bytes()),
             (project, project.read_bytes().replace(b"scenes/main.tscn", b"empty.tscn")),
             (descriptor, config + b'macos.debug.arm64 = "res://old.dylib"\n'),
             (descriptor, config.replace(b"gdext_rust_init", b"other")),
