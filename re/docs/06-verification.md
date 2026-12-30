@@ -20442,3 +20442,30 @@ P=.reference/venv/bin/python
 # 按库重复传参。旧库须少最后的等长写入，新库须与原件一致。
 "$P" -B re/tools/randomizer_truncate.py --check --previous "$OLD" --player "$PLAYER" --player "$VIDEO"
 ```
+
+## 831. 哪一次优化消去了普通机器人的替换检查
+
+〔观测〕[§829](#829-机器人两种搜索各在哪里检查候选) 的 Android 1.99.1 普通库缺一个替换位置。为区分源码缺失和编译消除，[固定 `346843cd` 构建](../tools/bot_replacement_build.sh) 同一份玩家源码，只给第二次构建加 LLVM 输出参数。四组各用新目录，Android 的两种工具链分别用 NDK r27-beta2、r27c。
+
+〔逐位〕每组普通构建和诊断构建的库文件完全相同。未要求不同目录的产物具有相同摘要。
+
+〔观测〕[按定义、阶段和前驱复核](../tools/bot_replacement_passes.py) `calculate_functions` 的 16 段输出。首两段在内联前，尚无这个 `Option` 失败入口。两轮各截取内联后、`EarlyCSEPass` 前后以及两次 `JumpThreadingPass` 前后。下表是第二轮的关键位置，均检查最终库的方法及定位记录。
+
+| 目标和 Rust 版本 | 第二轮 EarlyCSE 前 | EarlyCSE 后及首次跳转优化前 | 首次跳转优化后 | 不同行列对 |
+|---|---|---|---|---:|
+| Linux 1.96.0、1.99.1 和 Android 1.96.0 | 三个读长判断 | 三个读长判断 | 三个读长判断 | 19 |
+| Android 1.99.1 | 三个读长判断 | 三个常量条件 | 无此失败块 | 18 |
+
+〔观测〕三名候选的替换处从同一向量偏移 16 取长度。第 0 名检查等于零时走失败边，第 1、2 名分别在长度不大于 1、2 时走失败边。Android 1.99.1 上，三个条件依名次折叠成 `false / true / true`，均绕过失败块。精评前的三次读取资格检查依然存在，此时共用一个长度值，缺项时去同一个出口。不能据失败位置消失删去替换处的 `unwrap`，也不能把它解释为所有读取都没有检查。
+
+〔观测〕每组故意颠倒是否消除的判据、交换编译版本或架构、删除一段输出或更换方法名，均被拒绝。另改 Android 1.99.1 的失败边方向、一个长度地址、一个折叠常量及一个共用条件，四次均被拒。库及日志只在本机生成。〔未知〕原件完整编译参数，以及影响该优化的最小参数组合。这里定位的是复原构建的一次消除，原件的三条替换分支由 §829 单独核验。
+
+```bash
+P=.reference/venv/bin/python
+D=$(mktemp -d)
+for k in arm96 arm99 linux96 linux99; do
+    bash re/tools/bot_replacement_build.sh "$k" "$D/$k" || exit 1
+done
+"$P" -B re/tools/bot_replacement_passes.py --check --build "$D"
+PYTHONPATH=re/tools "$P" -B -m unittest test_bot_replacement_passes
+```
