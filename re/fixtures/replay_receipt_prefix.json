@@ -1,0 +1,56 @@
+{
+  "counts": {
+    "alive": 847,
+    "bare": 0,
+    "death_changed": 1038,
+    "deaths": 1187,
+    "either_clock_windows": 499,
+    "hole_clock_changed": 407,
+    "hole_clock_windows": 294,
+    "holes": 503,
+    "life_first": 0,
+    "max_stamp_gap": 709,
+    "max_start": 515118,
+    "prefix_ticks": 499,
+    "repeated_deaths": 340,
+    "retained": 847,
+    "retained_changed": 699,
+    "retained_windows_changed": 300,
+    "rows": 4034,
+    "run_ticks": 182441,
+    "same_tick_repeated_deaths": 135,
+    "same_tick_repeated_holes": 92,
+    "setup": 499,
+    "stamp_windows": 363,
+    "start_notices": 0,
+    "windows": 499,
+    "windows_with_death": 363,
+    "windows_with_hole": 294
+  },
+  "first": {
+    "stamp": [
+      1,
+      3,
+      350,
+      3515,
+      3428
+    ]
+  },
+  "guest": {
+    "snapshots_seek": 2495,
+    "snapshots_step": 184936,
+    "traces_sha256": "c89c4e3a785ddc393f97a3a7e40fac14c46b94febb0d96432ea40186ddf850ff"
+  },
+  "input_sha256": "3e345de659a934533d891d9a728ba64f1fe32eed38d83a036f64e2dfa06003d8",
+  "pairs": {
+    "counts": {
+      "alive": 340,
+      "executing": 127,
+      "extra_ticks": 7878216,
+      "max_extra": 504824,
+      "setup": 32
+    },
+    "indices_sha256": "4ae42a42fc3ad9a20d22399013109740ac1d43a442a63b73d65c29bcdabe7bd3"
+  },
+  "projection_sha256": "081a71379987ab0aab98f8d580ad17ac1ff212f360cdf5a9503f13e139548275"
+}

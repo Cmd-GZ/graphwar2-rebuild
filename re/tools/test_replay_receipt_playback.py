@@ -15,6 +15,7 @@ from unittest.mock import patch
 import replay_joint_schedule as schedule
 import replay_receipt_guest as guest
 import replay_receipt_playback as receipt
+import replay_receipt_prefix as prefix
 
 X = ["state", "ExecutingResults"]
 END = ["state", "EndingGame"]
@@ -23,6 +24,95 @@ REMOVE = ["remove", 7]
 HOLE = ["hole", 0, 1 << 63, 0x3FE0000000000000]
 ROWS = [[5, X], [7, DEAD], [7, DEAD], [8, REMOVE], [8, HOLE], [9, END]]
 PROJECTION = dict(decoded=ROWS, step=[7, 7], seek=[5, 7])
+
+
+class RecorderPrefixTests(unittest.TestCase):
+    @staticmethod
+    def saved(*rows):
+        return gzip.compress(b"".join(row + b"\n" for row in rows), mtime=0)
+
+    def setUp(self):
+        self.setup = b'{"tick":4,"event":{"GameStateInfo":{"game_state":"Setup"}}}'
+        self.live = b'{"tick":4,"event":{"LifeInfo":{"entity_id":2,"alive":true}}}'
+        self.go = (
+            b'{"tick":5,"event":{"GameStateInfo":{"game_state":"ExecutingResults"}}}'
+        )
+        self.end = b'{"tick":7,"event":{"GameStateInfo":{"game_state":"EndingGame"}}}'
+
+    def test_initial_and_reused_offsets(self):
+        for rows, expected in [
+            ([self.go, self.end], ("executing", 4)),
+            ([self.live, self.go, self.end], ("alive", 0)),
+        ]:
+            with self.subTest(expected=expected):
+                fresh = self.saved(self.setup, *rows)
+                old = self.saved(*rows)
+                self.assertEqual(prefix.contrast(fresh, fresh, 5, True), ("setup", 0))
+                self.assertEqual(prefix.contrast(old, fresh, 5, False), expected)
+                with self.assertRaises(ValueError):
+                    prefix.contrast(fresh, fresh, 5, False)
+                with self.assertRaises(ValueError):
+                    prefix.contrast(old, fresh, 5, True)
+
+    def test_only_one_row_can_change(self):
+        after = self.saved(self.setup, self.live, self.go, self.end)
+        for other in [
+            self.saved(self.live, self.end),
+            self.saved(self.go, self.end),
+            self.saved(self.live, self.go, self.end + b" "),
+            self.saved(self.live, self.go, self.end, self.end),
+        ]:
+            with self.assertRaises(ValueError):
+                prefix.contrast(other, after, 5, False)
+
+    def test_first_row_controls_the_clock(self):
+        for first in [
+            self.live.replace(b"true", b"false"),
+            self.live.replace(b"true", b"1"),
+            self.live.replace(b"4", b"5"),
+            self.go.replace(b"5", b"4"),
+            self.go.replace(b"ExecutingResults", b"Setup"),
+            self.go.replace(b'"tick":5', b'"tick":0,"tick":5'),
+        ]:
+            with self.assertRaises(ValueError):
+                prefix.contrast(
+                    self.saved(first, self.end),
+                    self.saved(self.setup, first, self.end),
+                    5,
+                    False,
+                )
+        for first in (self.live, self.setup.replace(b"4", b"3")):
+            with self.assertRaises(ValueError):
+                prefix.contrast(
+                    self.saved(self.go, self.end),
+                    self.saved(first, self.go, self.end),
+                    5,
+                    False,
+                )
+
+    def test_pair_in_execution_order_after_filtering(self):
+        # Window b starts a new batch between a cut and window a.
+        a, b, cut = (SimpleNamespace(start=5, raw=[]) for _ in range(3))
+        first = self.saved(self.setup, self.go, self.end)
+        next_record = self.saved(self.go, self.end)
+        stamps = dict(step=[], seek=[])
+        before = [(0, first, stamps), (1, first, stamps), (2, next_record, stamps)]
+        after = [(0, first, stamps), (1, first, stamps)]
+        with (
+            patch(
+                "replay_confirmation_guest.batches",
+                return_value=[(0, [cut]), (1, [b, a])],
+            ),
+            patch.object(prefix.iv, "solve", return_value=[("sample", [a, b], {}, 1)]),
+        ):
+            counts = prefix.pair_windows({}, before, after)["counts"]
+            self.assertEqual((counts["setup"], counts["executing"]), (1, 1))
+            with self.assertRaises(ValueError):
+                prefix.pair_windows({}, before, after[:-1])
+            for name in stamps:
+                changed = dict(stamps, **{name: [1]})
+                with self.assertRaisesRegex(ValueError, "changed death stamp"):
+                    prefix.pair_windows({}, before, [after[0], (1, first, changed)])
 
 
 class RecorderTests(unittest.TestCase):

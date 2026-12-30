@@ -20528,3 +20528,30 @@ PYTHONPATH=re/tools "$P" -B -m unittest test_replay_ack_intervals test_replay_co
 "$P" -B re/tools/replay_ack_extremes.py --check --snapshot "$R" --joined "$J" \
   --jobs 8 "${L[@]}" --save-stream "$OUT/fresh.bin"
 ```
+
+## 834. 复用录制器时哪一行会改变播放时钟
+
+〔观测〕[§751](#751-从同一房主排期到受控确认和存档) 的 518 窗按订阅次序分批，批内沿用客户端。每批最多 20 窗，遇截尾提前换批。[§833](#833-同一段录制允许多少种确认时刻) 对完整、无移除、有排期的 499 窗分别新建客户端。两种受控录制都在执行起点 `s` 前一刻发 `Setup`。[配对检查](../tools/replay_receipt_prefix.py)先还原旧分批，再按同一个窗口取两份录制。若先删 19 窗再分批，批首位置就可能改变。
+
+〔逐位〕新建时共 4,034 行。旧批中对应的 499 窗有 3,567 行。32 个批首窗的 gzip 字节与新建时相同。其余 467 窗解压后只少开头一行 `Setup`，后续逐行连换行符都相同。与[上次状态检查](#568-录制器何时读取上一状态)一致。上一窗已到 `EndingGame`，录制器先追加 `Setup` 再清空，连刚追加的那行一起清掉。
+
+〔观测〕沿用[§754](#754-同一批录制通知在逐刻播放和跳转时的写入时刻) 的逐刻和直接跳转。两份存档打开时均定位到 `s`，有 `Setup` 的状态字节为 1，少了该行的为 0。第一个常规帧都进入 `ExecutingResults`。以 `T = 16,666,666 ns` 计，打开时的已过时长为 `(s − offset) × T`，基准值取其相反数。有前缀时 `offset` 取首行时刻，否则为 0。
+
+| 旧录制首行 | 窗数 | 旧批比新建多出的已过时长 |
+|---|---:|---:|
+| `Setup` | 32 | 0 |
+| 存活的 `LifeInfo` | 340 | 0，首行仍在 `s − 1` |
+| `ExecutingResults` | 127 | `(s − 1) × T`，最大为 504,824 个 `T` |
+
+〔逐位〕重新核对旧批完整的 518 窗。新建一组每份库另查逐刻 184,936 个快照、跳转 2,495 个快照。Linux 原件与四份玩家库在同一输入、同一路径下的受测时钟、队列、游标、状态及提交记录相符。固定播放方式后，配对窗口的死亡写入刻序列不变。改在新建一组内比较逐刻与跳转，1,187 次死亡有 1,038 次写入刻不同，503 次挖洞有 407 次不同。见[核对结果](../fixtures/replay_receipt_prefix.json)和[前缀反例](../tools/test_replay_receipt_playback.py)。
+
+〔未知〕原房间实际分局方式与录制前缀。上表是播放基准的差量，没有额外走过这些帧。合成结尾无队伍，不能由此推定原局胜负或地形。事后配对不改变事前预测分数。
+
+先按 §754 和 §833 分别生成两个流，使用同一组玩家库和 §754 的读取器。
+
+```bash
+PYTHONPATH=re/tools "$P" -B -m unittest test_replay_receipt_playback
+"$P" -B re/tools/replay_receipt_prefix.py --check --snapshot "$R" --joined "$J" \
+  --reader "$B/replay_receipt_playback" --fresh "$OUT/fresh.bin" \
+  --reused "$OUT/receipts.bin" --jobs 9 "${L[@]}"
+```
