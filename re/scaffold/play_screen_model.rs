@@ -1,5 +1,42 @@
 // Offline controller, flow helpers and frame snapshots for tests and development tools.
 
+/// Node names of the three interactive play-mode widget containers.
+pub const PLAY_WIDGET_NODES: [&str; 3] = ["LeftButtonGrid", "RightButtonGrid", "FireContainer"];
+
+/// Node names of the two replay-mode control grids.
+pub const REPLAY_WIDGET_NODES: [&str; 2] =
+    ["LeftReplaysButtonsGrid", "RightReplaysButtonsGrid"];
+
+/// Node names bound during `GraphwarPlayScreenControl::new`.
+pub const ACTION_NODES: [&str; 5] = [
+    "TimerLabel",
+    "ViewFunctionButton",
+    "ShowNames",
+    "PlayPauseButton",
+    "YButton",
+];
+
+/// Rich-text overlay node displaying current and historical function expressions.
+pub const CONNECT_NODE: &str = "ViewFunctionsLabel";
+
+/// Resource path for the empty-set icon displayed on a draw (`Tie!`).
+pub const EMPTY_SET_ICON_PATH: &str = "res://empty_set.svg";
+
+/// End-game popup label node names (`TeamVictoryLabel`, `SelfVictoryLabel`).
+pub const VICTORY_LABELS: [&str; 2] = ["TeamVictoryLabel", "SelfVictoryLabel"];
+
+/// No frozen instant. All valid subsecond values denote a paused clock.
+pub const RUNNING_TICK_NANOS: u32 = crate::graphwar_tick_handler::NANOS_PER_SECOND;
+
+/// Ordered icon child node names inside each `VictoryPlayerContainer{index}` slot.
+pub const VICTORY_ICON_NODES: [&str; 3] = ["SkinIcon", "FaceIcon", "HatIcon"];
+
+/// Foreground color `(1, 1, 1, 1)` pushed by [`GraphwarPlayScreenControl::append_debug_text`].
+pub const DEBUG_TEXT_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
+
+/// Black text outline color `(0, 0, 0, 1)` pushed for debug and function history lines.
+pub const DEBUG_OUTLINE_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
 /// Target icon state for `PlayPauseButton` during replay playback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlayPauseIcon {

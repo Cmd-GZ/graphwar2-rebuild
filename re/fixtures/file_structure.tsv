@@ -176,16 +176,16 @@ src/graphwar_setup_control.rs	705	GraphwarSetupControl::ready	—	14	53	交叠(G
 src/graphwar_setup_control.rs	728	GraphwarSetupControl::ready	—	15	23	未匹配	22	1	728..728	1	是	0x4d1f10	—	hyb:fp:高置信同源:score=0.8279:margin=0.4517 src/graphwar_setup_control.rs:665	0	22	706..727
 src/graphwar_setup_control.rs	772	GraphwarSetupControl::ready	—	16	44	未匹配	43	1	772..772	1	是	0x4d2f70	—	hyb:fp:高置信同源:score=0.6702:margin=0.0847 src/graphwar_setup_control.rs:665	4	15	729..743,747..761,763..771
 src/graphwar_setup_control.rs	793	GraphwarSetupControl::ready	—	17	21	未匹配	20	3	793..802	1	是	0x4d2600	—	hyb:fp:高置信同源:score=0.8961:margin=0.5166 src/graphwar_setup_control.rs:665	1	11	773..780,782..792
-src/graphwar_play_screen_control.rs	71	GraphwarPlayScreenControl::new	src/graphwar_play_screen_control.rs:267	1	0	首个匹配	—	7	71..105	1	是	0x3dc7f0	S	—	—	—	—
-src/graphwar_play_screen_control.rs	79	GraphwarPlayScreenControl::new	src/graphwar_play_screen_control.rs:267	2	8	交叠(G2)	0	5	79..84	1	是	0x522070	A	—	—	—	—
-src/graphwar_play_screen_control.rs	119	GraphwarPlayScreenControl::update_end_game_pop_up	src/graphwar_play_screen_control.rs:333	3	40	顺序一致	34	11	119..222	1	是	0x3da130	S	—	6	13	85..93,96..96,99..103,106..118
-src/graphwar_play_screen_control.rs	233	GraphwarPlayScreenControl::add_player_victory_icon	src/graphwar_play_screen_control.rs:427	4	114	顺序一致	10	8	233..256	1	是	0x3db3e0	S	—	0	10	223..232
-src/graphwar_play_screen_control.rs	265	GraphwarPlayScreenControl::add_tie_icon	src/graphwar_play_screen_control.rs:467	5	32	顺序一致	8	3	265..270	1	是	0x3d9000	S	—	0	8	257..264
-src/graphwar_play_screen_control.rs	275	GraphwarPlayScreenControl::process	src/graphwar_play_screen_control.rs:485	6	10	顺序一致	4	18	275..544	1	是	0x3dcbb0	S	—	0	4	271..274
-src/graphwar_play_screen_control.rs	591	GraphwarPlayScreenControl::enable_replay_buttons	src/graphwar_play_screen_control.rs:688	7	316	顺序一致	46	5	591..600	1	是	0x3d9b50	S	—	0	46	545..590
-src/graphwar_play_screen_control.rs	605	GraphwarPlayScreenControl::disable_replay_buttons	src/graphwar_play_screen_control.rs:712	8	14	顺序一致	4	5	605..614	1	是	0x3d9e40	S	—	0	4	601..604
-src/graphwar_play_screen_control.rs	619	GraphwarPlayScreenControl::update_view_function_button_texture	src/graphwar_play_screen_control.rs:736	9	14	顺序一致	4	1	619..619	1	是	0x3dc630	S	—	0	4	615..618
-src/graphwar_play_screen_control.rs	625	GraphwarPlayScreenControl::update_names_button_texture	src/graphwar_play_screen_control.rs:743	10	6	顺序一致	5	1	625..625	1	是	0x3dc470	S	—	0	5	620..624
+src/graphwar_play_screen_control.rs	71	GraphwarPlayScreenControl::new	src/graphwar_play_screen_control.rs:225	1	0	首个匹配	—	7	71..105	1	是	0x3dc7f0	S	—	—	—	—
+src/graphwar_play_screen_control.rs	79	GraphwarPlayScreenControl::new	src/graphwar_play_screen_control.rs:225	2	8	交叠(G2)	0	5	79..84	1	是	0x522070	A	—	—	—	—
+src/graphwar_play_screen_control.rs	119	GraphwarPlayScreenControl::update_end_game_pop_up	src/graphwar_play_screen_control.rs:291	3	40	顺序一致	34	11	119..222	1	是	0x3da130	S	—	6	13	85..93,96..96,99..103,106..118
+src/graphwar_play_screen_control.rs	233	GraphwarPlayScreenControl::add_player_victory_icon	src/graphwar_play_screen_control.rs:385	4	114	顺序一致	10	8	233..256	1	是	0x3db3e0	S	—	0	10	223..232
+src/graphwar_play_screen_control.rs	265	GraphwarPlayScreenControl::add_tie_icon	src/graphwar_play_screen_control.rs:425	5	32	顺序一致	8	3	265..270	1	是	0x3d9000	S	—	0	8	257..264
+src/graphwar_play_screen_control.rs	275	GraphwarPlayScreenControl::process	src/graphwar_play_screen_control.rs:443	6	10	顺序一致	4	18	275..544	1	是	0x3dcbb0	S	—	0	4	271..274
+src/graphwar_play_screen_control.rs	591	GraphwarPlayScreenControl::enable_replay_buttons	src/graphwar_play_screen_control.rs:637	7	316	顺序一致	46	5	591..600	1	是	0x3d9b50	S	—	0	46	545..590
+src/graphwar_play_screen_control.rs	605	GraphwarPlayScreenControl::disable_replay_buttons	src/graphwar_play_screen_control.rs:661	8	14	顺序一致	4	5	605..614	1	是	0x3d9e40	S	—	0	4	601..604
+src/graphwar_play_screen_control.rs	619	GraphwarPlayScreenControl::update_view_function_button_texture	src/graphwar_play_screen_control.rs:685	9	14	顺序一致	4	1	619..619	1	是	0x3dc630	S	—	0	4	615..618
+src/graphwar_play_screen_control.rs	625	GraphwarPlayScreenControl::update_names_button_texture	src/graphwar_play_screen_control.rs:692	10	6	顺序一致	5	1	625..625	1	是	0x3dc470	S	—	0	5	620..624
 src/graphwar_game_client.rs	53	GraphwarGameClient::new	src/graphwar_game_client.rs:102	1	0	首个匹配	—	22	53..74	1	是	0x517690	S	—	—	—	—
 src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_local_server	src/graphwar_backend.rs:506	2	31	他在别文件	9	2	84..222	1	是	0x515590	A	—	0	9	75..83
 src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_remote_server	src/graphwar_backend.rs:542	3	0	交叠(G2)	0	1	84..84	1	是	0x5159a0	A	—	—	—	—

@@ -1,25 +1,6 @@
 //! In-game and replay play-screen UI controller (`GraphwarPlayScreenControl`).
 //! Synchronizes the turn timer, function history overlay, button textures, replay controls, and end-game victory popup.
 
-/// Node names of the three interactive play-mode widget containers.
-pub const PLAY_WIDGET_NODES: [&str; 3] = ["LeftButtonGrid", "RightButtonGrid", "FireContainer"];
-
-/// Node names of the two replay-mode control grids.
-pub const REPLAY_WIDGET_NODES: [&str; 2] =
-    ["LeftReplaysButtonsGrid", "RightReplaysButtonsGrid"];
-
-/// Node names bound during `GraphwarPlayScreenControl::new`.
-pub const ACTION_NODES: [&str; 5] = [
-    "TimerLabel",
-    "ViewFunctionButton",
-    "ShowNames",
-    "PlayPauseButton",
-    "YButton",
-];
-
-/// Event name for player connection info broadcasts.
-pub const PLAYER_INFO_SIGNAL: &str = "player_info_event";
-
 /// Display mode key for the function history toggle button texture table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ViewFunctionMode {
@@ -29,12 +10,6 @@ pub enum ViewFunctionMode {
 
 /// Backend event names subscribed to by [`GraphwarPlayScreenControl::new`].
 pub const SUBSCRIBED_SIGNALS: [&str; 2] = ["function_info_event", "function_fire_event"];
-
-/// Rich-text overlay node displaying current and historical function expressions.
-pub const CONNECT_NODE: &str = "ViewFunctionsLabel";
-
-/// Resource path for the empty-set icon displayed on a draw (`Tie!`).
-pub const EMPTY_SET_ICON_PATH: &str = "res://empty_set.svg";
 
 /// Slot container node populated by [`GraphwarPlayScreenControl::add_tie_icon`].
 pub const TIE_SLOT_CONTAINER: &str = "VictoryPlayerContainer1";
@@ -52,12 +27,6 @@ pub const VICTORY_TEXTS: [&str; 6] = [
     "Tie!",
 ];
 
-/// End-game popup label node names (`TeamVictoryLabel`, `SelfVictoryLabel`).
-pub const VICTORY_LABELS: [&str; 2] = ["TeamVictoryLabel", "SelfVictoryLabel"];
-
-/// Layered avatar icon child node names inside each `VictoryPlayerContainer{n}`.
-pub const VICTORY_ICONS: [&str; 3] = ["SkinIcon", "FaceIcon", "HatIcon"];
-
 use crate::graphwar_game_state_manager::GraphwarGameResult;
 
 #[cfg(all(test, not(feature = "player-build")))]
@@ -72,8 +41,6 @@ mod lifecycle_tests;
 pub const INITIAL_LAST_GAME_STATE: u8 = 7;
 /// `z_index` assigned to `ViewFunctionsLabel` during initialization.
 pub const VIEW_FUNCTIONS_LABEL_Z_INDEX: i32 = 10;
-/// No frozen instant. All valid subsecond values denote a paused clock.
-pub const RUNNING_TICK_NANOS: u32 = crate::graphwar_tick_handler::NANOS_PER_SECOND;
 /// Five-space placeholder displayed in `TimerLabel` when neither a turn timer nor a turn limit is active.
 pub const TIMER_BLANK_TEXT: &str = "     ";
 /// `GameState::WaitingForFunctions` discriminant byte.
@@ -82,9 +49,6 @@ pub const WAITING_FOR_FUNCTIONS_STATE: u8 = 2;
 pub const DIFF_EQ_FUNCTION_MODE: u8 = 1;
 /// Fallback normalized RGBA color `(50/255, 50/255, 50/255, 1.0)` when a player has no entry in `ColorManager`.
 pub const DEFAULT_ENTRY_COLOR: [f32; 4] = [50.0 / 255.0, 50.0 / 255.0, 50.0 / 255.0, 1.0];
-
-/// Ordered icon child node names inside each `VictoryPlayerContainer{index}` slot.
-pub const VICTORY_ICON_NODES: [&str; 3] = ["SkinIcon", "FaceIcon", "HatIcon"];
 
 /// Prefix used to format 1-based victory avatar container names (`"VictoryPlayerContainer{index}"`).
 pub const VICTORY_SLOT_PREFIX: &str = "VictoryPlayerContainer";
@@ -99,12 +63,6 @@ mod victory_icon_tests;
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_play_screen_control__f3_landing_tests.rs"]
 mod f3_landing_tests;
-
-/// Foreground color `(1, 1, 1, 1)` pushed by [`GraphwarPlayScreenControl::append_debug_text`].
-pub const DEBUG_TEXT_COLOR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
-
-/// Black text outline color `(0, 0, 0, 1)` pushed for debug and function history lines.
-pub const DEBUG_OUTLINE_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// Width divisor (`25.0`) used to compute the rich-text font size `(width / 25.0) as i32`.
 pub const FONT_SIZE_DIVISOR: f32 = 25.0;
@@ -621,15 +579,6 @@ impl GraphwarPlayScreenControl {
         self.view_functions_label.clear();
     }
 
-    /// Resets overlay dirty flags and clears `ViewFunctionsLabel` when entering or leaving a match.
-    pub fn reset_for_match(&mut self) {
-        self.refresh_tick = None;
-        self.view_functions_toggle_dirty = false;
-        self.function_event_dirty = true;
-        self.last_game_state = INITIAL_LAST_GAME_STATE;
-        self.clear_state();
-    }
-
     /// Leave the white text color on the stack until the next clear.
     pub fn append_debug_text(&mut self, text: String) {
         let label = &mut self.view_functions_label;
@@ -868,26 +817,6 @@ impl GraphwarPlayScreenControl {
     /// Marks `ViewFunctionsLabel` dirty upon receiving a function info or fire event.
     pub fn on_function_event(&mut self) {
         self.function_event_dirty = true;
-    }
-
-    /// Returns whether `YButton` is currently disabled.
-    pub fn y_button_is_disabled(&self) -> bool {
-        self.y_button.is_disabled()
-    }
-
-    /// Returns the optional scheduled refresh tick.
-    pub fn refresh_tick(&self) -> Option<u32> {
-        self.refresh_tick
-    }
-
-    /// Updates the optional scheduled refresh tick.
-    pub fn set_refresh_tick(&mut self, tick: Option<u32>) {
-        self.refresh_tick = tick;
-    }
-
-    /// Returns the game state discriminant observed during the last overlay refresh.
-    pub fn last_game_state(&self) -> u8 {
-        self.last_game_state
     }
 }
 

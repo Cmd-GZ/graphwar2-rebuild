@@ -20910,3 +20910,37 @@ cargo test --offline --test plane_drawers_slice2_truth obstacle_outside_left_edg
 ```
 
 两节的玩家库均保留符号。Linux 常规、录像构建之外的四份库按 §842 的 Linux 和 Android 两套工具链构建。以 `6020eac1` 为起点，替换 `src/obstacle_drawer.rs` 和 `src/graphwar_obstacle_manager.rs`。每个独立目录内回退和重放分别复现同输入的 ELF 字节。同一基线在别的目录重建时文件内含不同路径，整库哈希不同，跨目录按上面的执行结果比较。
+
+## 846. 公式面板怎样合并通知和更换回放客户端
+
+〔观测〕[分段派发](../tools/panel_transitions.py)让 Linux 2.0.60 在同一进程里接收合成事件。真实客户执行解码、远端事件处理（`0x3e2830`）、队列派发和面板更新（`0x3dcbb0`）。Godot 标签由替身接收调用，停在面板第三次查时钟处。以下“重画”指调用清空和按需追加，未测屏幕像素。
+
+- 〔观测〕27 帧中，单发 `FunctionInfo`（含无修正串）、单发 `FunctionFire` 都在派发时由 `0x3d22ce` 写面板 `+139`。一条带修正串的信息和两条发射同帧到达，入队未写，派发写三次，面板只清空一次。等待阶段依次追加当前原文 `x`、新历史 `x+3`、早一条历史 `x+2`。两次发射均未追加历史。
+- 〔观测〕逐帧改名、改颜色、切微分模式或重发当前阶段都未触发重画。一次面板调用前从等待切到计算再切回等待也未重画。单独进入计算时，`0x3dd117` 保存新阶段，`0x3dd11e` 同时清除切换和函数通知标志。此时两条旧记录都用新名字、颜色和微分模式。
+- 〔观测〕手工写入 `Some(130)`，129 不刷，连续两帧停在 130 都刷，131 也刷。切到隐藏仍逐帧清空，回到 129 停止。该序列未测到面板自行写入或消费这个可选时间。〔未知〕正常游玩是否会给它赋值。面板开关也由探针设置，两者均未当作按键实测。
+
+〔逐位〕再用 `0x514f20` 两次建立空回放客户端，在 `0x46b010` 取历史记录器。8 组更换过程中，每组面板本体的 144 字节保持各自换前的值。旧队列和含一条记录的记录器均释放，新记录器为空。原件和四份 Linux 玩家库的受测标志、调用参数与顺序一致。四库含普通和录像版，以及按 §841 构建的 Rust 1.96.0、1.99.1 两个隔离版本。隔离编译从 `8167961c` 的玩家源码出发，仅换 `src/graphwar_play_screen_control.rs`，复跑并还原一次，两个版本的各自产物均可复现。
+
+| 换前条件 | 新客户端进入同一等待阶段后第一次更新 |
+|---|---|
+| 无待刷标志，跳过中间帧 | 无标签调用 |
+| 旧队列尚有一条函数信息或发射未派发 | 无标签调用 |
+| 发射回调已置位，含随后另留一条信息未派发的情况 | 清空一次 |
+| 新客户端进入等待前先更新一帧 | 前一帧和进入等待后各清空一次 |
+| 在零刻人工设置刷新刻为 0 或 1 | 0 清空，1 不清空 |
+
+〔观测〕八组新客户端再收到发射时都清空且历史仍为空。收到自身的函数信息后均能显示第二个名字、原文和一条新历史。〔未知〕真实切屏是否会跳过中间帧。以上没有证明玩家能见到跨局残影。
+
+〔推断〕将合成对局重置和四个诊断读写方法留在[研究快照](../scaffold/play_screen_snapshot.rs)，保留[实际面板](../../src/graphwar_play_screen_control.rs)的 `clear_state`、回调、刷新判断和截图提示清除。模型用的节点表与颜色归入[离线实现](../scaffold/play_screen_model.rs)。[截图探针](../tools/hud_panel_lifetime.py)区分独立后端调用和内联路径，四库各 8 组 48 帧的控件调用与文本相符。另跑 §445 的行格式对照和 12 个改坏记录的反例。
+
+```bash
+P=.reference/venv/bin/python
+A=("$PLAYER" "$VIDEO" "$R96" "$R99")
+"$P" -B re/tools/panel_transitions.py --check --trace --player "${A[@]}"
+"$P" -B re/tools/panel_refresh_clock.py --check --player "${A[@]}"
+for lib in "${A[@]}"; do
+  "$P" -B re/tools/panel_history.py --check --player "$lib"
+  "$P" -B re/tools/hud_panel_lifetime.py --check --trace --require-timer-string --player "$lib"
+done
+"$P" -B re/tools/panel_rows.py --check --mac --negative --player "$PLAYER" --player "$VIDEO" --player "$R96" --player "$R99"
+```

@@ -1,6 +1,35 @@
 // Drive the control from synthetic snapshots in the development client.
 
 impl GraphwarPlayScreenControl {
+    /// Start a synthetic match with a clean label and a forced first refresh.
+    pub fn reset_for_match(&mut self) {
+        self.refresh_tick = None;
+        self.view_functions_toggle_dirty = false;
+        self.function_event_dirty = true;
+        self.last_game_state = INITIAL_LAST_GAME_STATE;
+        self.clear_state();
+    }
+
+    /// Returns whether `YButton` is currently disabled.
+    pub fn y_button_is_disabled(&self) -> bool {
+        self.y_button.is_disabled()
+    }
+
+    /// Returns the optional scheduled refresh tick.
+    pub fn refresh_tick(&self) -> Option<u32> {
+        self.refresh_tick
+    }
+
+    /// Updates the optional scheduled refresh tick.
+    pub fn set_refresh_tick(&mut self, tick: Option<u32>) {
+        self.refresh_tick = tick;
+    }
+
+    /// Returns the game state discriminant observed during the last overlay refresh.
+    pub fn last_game_state(&self) -> u8 {
+        self.last_game_state
+    }
+
     /// Snapshots `backend` according to this controller's dirty state so callers can drop backend borrows before Godot FFI.
     pub fn snapshot_for_backend(&self, backend: &GraphwarBackend) -> PlayScreenFrameSnapshot {
         snapshot_from_backend(

@@ -515,6 +515,18 @@ fn play_screen_source_has_zero_player_build_gated_fields_padding_cjk_or_hex() {
 
     let model = include_str!("../scaffold/play_screen_model.rs");
     assert!(!src.contains("pub struct PlayScreenState {"));
+    let snapshots = include_str!("../scaffold/play_screen_snapshot.rs");
+    for name in [
+        "reset_for_match",
+        "y_button_is_disabled",
+        "refresh_tick",
+        "set_refresh_tick",
+        "last_game_state",
+    ] {
+        let signature = format!("fn {name}(");
+        assert!(snapshots.contains(&signature), "missing diagnostic {name}");
+        assert!(!src.contains(&signature), "diagnostic {name} in player");
+    }
     let pure_body = extract_struct_body(model, "PlayScreenState");
     let live_body = extract_struct_body(src, "GraphwarPlayScreenControl");
 
@@ -663,18 +675,11 @@ fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures
     ) -> Rc<RefCell<GraphwarPlayScreenControl>> = GraphwarPlayScreenControl::new;
     let _process_live: fn(&mut GraphwarPlayScreenControl, &GraphwarBackend) =
         GraphwarPlayScreenControl::process;
-    #[cfg(not(feature = "player-build"))]
-    let _process_snap: fn(
-        &mut GraphwarPlayScreenControl,
-        &PlayScreenFrameSnapshot,
-    ) -> crate::play_model::ProcessReport =
-        GraphwarPlayScreenControl::process_snapshot;
     let _endgame_live: fn(&mut GraphwarPlayScreenControl, &GraphwarGameClient) =
         GraphwarPlayScreenControl::update_end_game_pop_up;
     let _victory_icon: fn(&mut GraphwarPlayScreenControl, u32, u32, &GraphwarGameClient) =
         GraphwarPlayScreenControl::add_player_victory_icon;
     let _clear_live: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::clear_state;
-    let _reset: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::reset_for_match;
     let _append_debug: fn(&mut GraphwarPlayScreenControl, String) =
         GraphwarPlayScreenControl::append_debug_text;
     let _append_function: fn(
@@ -694,9 +699,22 @@ fn live_play_screen_control_contract2_api_surface_compiles_with_exact_signatures
     let _show_names: fn(&GraphwarPlayScreenControl) -> bool = GraphwarPlayScreenControl::show_names;
     let _view_functions: fn(&GraphwarPlayScreenControl) -> bool = GraphwarPlayScreenControl::view_functions;
     let _on_fn: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::on_function_event;
+    let _tie_icon: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::add_tie_icon;
+}
+
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+#[test]
+fn development_panel_accessors_keep_their_snapshot_signatures() {
+    use gw2_rebuild::graphwar_play_screen_control::GraphwarPlayScreenControl;
+
+    let _process_snap: fn(
+        &mut GraphwarPlayScreenControl,
+        &PlayScreenFrameSnapshot,
+    ) -> crate::play_model::ProcessReport =
+        GraphwarPlayScreenControl::process_snapshot;
+    let _reset: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::reset_for_match;
     let _y_disabled: fn(&GraphwarPlayScreenControl) -> bool =
         GraphwarPlayScreenControl::y_button_is_disabled;
-    let _tie_icon: fn(&mut GraphwarPlayScreenControl) = GraphwarPlayScreenControl::add_tie_icon;
     let _get_rt: fn(&GraphwarPlayScreenControl) -> Option<u32> = GraphwarPlayScreenControl::refresh_tick;
     let _set_rt: fn(&mut GraphwarPlayScreenControl, Option<u32>) =
         GraphwarPlayScreenControl::set_refresh_tick;

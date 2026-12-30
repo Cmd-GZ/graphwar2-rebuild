@@ -108,13 +108,16 @@ class Panel(Guest):
             )
         )
 
-    def feed(self, items):
+    def enqueue(self, items):
         for name, data in items:
             raw = json.dumps({name: data}, separators=(",", ":")).encode()
             buf, ev = self.alloc(len(raw)), self.alloc(72)
             self.wr(buf, raw)
             self.invoke(self.codec, ev, buf, len(raw))
             self.invoke(self.remote, ev, self.client, self.client + 64)
+
+    def feed(self, items):
+        self.enqueue(items)
         self.invoke(self.pump, self.handler)
 
     def frame(self, toggle=False, refresh=None):

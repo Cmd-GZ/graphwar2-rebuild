@@ -22,7 +22,7 @@ from unicorn import UC_HOOK_CODE, x86_const
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 from player_node_misses import calls
 from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT, PlayerRoom
-from player_machine import Machine, DI, SI, DX, SP, IP, XMM0
+from player_machine import Machine, DI, SI, DX, SP, IP, XMM0, backend_process_entry
 import screenshot_lifetime as media
 from screenshot_lifetime import Probe, equal, words, MASK
 from play_screen_process_oracle import events
@@ -96,6 +96,7 @@ class Overlay(Probe):
                         ("rbx", BX),
                         ("rbp", x86_const.UC_X86_REG_RBP),
                         ("r12", x86_const.UC_X86_REG_R12),
+                        ("r13", x86_const.UC_X86_REG_R13),
                     ):
                         if op == "mov" and arg.endswith(f", qword ptr [{base} + {field:#x}]"):
                             return k, reg
@@ -105,16 +106,20 @@ class Overlay(Probe):
             # With the pump inlined, unrelated callback blocks can lie
             # between the pump entry and the final panel call.
             before = panel
-            if ops[panel - 1][2] == "inc":
+            # A single outlined backend call can also end in an immediate RefMut release.
+            backend = backend_process_entry(m)
+            direct = [] if backend is None else [
+                j for _, j in calls(m, self.frame, backend) if j < panel
+            ]
+            if not direct and ops[panel - 1][2] == "inc":
                 target = m.pick("::GraphwarReplayPlayer>::process")
                 [before] = [j for _, j in calls(m, self.frame, target) if j < panel]
             start, backend_reg = root_load(0x168, before)
             equal(backend_reg, self.root_reg, "shared root for backend and panel")
             assert all(op != "call" for _, _, op, _ in ops[panel:i]), "unexpected panel prelude"
-            targets = [arg for _, _, op, arg in ops[start:i] if op == "call"]
+            targets = [j for j in range(start, i) if ops[j][2] == "call"]
             if len(targets) == 1:
-                backend = int(targets[0], 16)
-                assert any(p == backend and "::GraphwarBackend>::process" in n for p, n in m.symbols)
+                equal(direct, targets, "backend call before panel")
                 self.hook(backend, lambda u: self.freeze(u.reg_read(DI)))
                 check_from = start
             else:
