@@ -68,10 +68,10 @@ def completed(rows, requests, spans):
             yield j, start, end, tuple(shots)
 
 
-def windows(locked):
+def windows(locked, *, all_games=False):
     for path, group in groupby(locked, lambda row: row[0]):
         rows = list(group)
-        if not any(map(relevant, rows)):
+        if not all_games and not any(map(relevant, rows)):
             continue
         history = list(pc.read(path))
         requests = list(pc.project(history))
@@ -152,18 +152,24 @@ def fields(raw):
 def project(wires, recorded):
     out, last = [], None
     for wire in wires:
-        event = dict(fields(wire.strip()))["event"] if recorded else wire
+        if recorded:
+            envelope = dict(fields(wire.strip()))
+            event = envelope["event"]
+        else:
+            event = wire
         ((kind, body),) = fields(event)
         parts = tuple(fields(body))
         if recorded:
-            if kind not in SEEN or event == last:
+            # compare_batch folds adjacent retained events only within one tick.
+            key = int(envelope["tick"]), kind, body
+            if kind not in SEEN or key == last:
                 continue
             if (
                 kind == "EffectInfo"
                 and json.loads(dict(parts)["effect_type"]) not in EFFECTS
             ):
                 continue
-            last = event
+            last = key
         elif kind in HIDDEN:
             continue
         if kind == "EffectInfo":

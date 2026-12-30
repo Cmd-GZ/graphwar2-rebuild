@@ -1,0 +1,126 @@
+{
+  "all_trials": {
+    "both": 16599,
+    "changed_batches": 0,
+    "neither": 769,
+    "outside_grade": 0,
+    "outside_impact": 0,
+    "same_impact_grade_partition": 1080
+  },
+  "compared_to_forced": {
+    "count": {
+      "changed": 4,
+      "changed_output": 0,
+      "gain": 0,
+      "loss": 0
+    },
+    "forced": {
+      "changed": 0,
+      "changed_output": 0,
+      "gain": 0,
+      "loss": 0
+    },
+    "mass": {
+      "changed": 4,
+      "changed_output": 0,
+      "gain": 0,
+      "loss": 0
+    },
+    "previous_full": {
+      "changed": 4,
+      "changed_output": 0,
+      "gain": 0,
+      "loss": 0
+    },
+    "survivor": {
+      "changed": 4,
+      "changed_output": 0,
+      "gain": 0,
+      "loss": 0
+    },
+    "weighted": {
+      "changed": 83,
+      "changed_output": 22,
+      "gain": 0,
+      "loss": 22
+    }
+  },
+  "forecast_digest": "6df51a8c2a9e5f6f49c9a2e9e6c72a169e72c9fc1d93663cc27b05d47e672077",
+  "games": {
+    "all": 282,
+    "empty": 1,
+    "miss": 25,
+    "one_output_many_origins": 51,
+    "one_output_many_origins_miss": 1,
+    "one_output_one_origin": 252,
+    "one_output_one_origin_miss": 1,
+    "several_outputs": 54,
+    "several_outputs_miss": 23
+  },
+  "groups": {
+    "empty": {
+      "batches": 2,
+      "compatible": 0,
+      "first": 0,
+      "forced": 2,
+      "weighted_removed": 2,
+      "wrong_first": 0
+    },
+    "one_output_many_origins": {
+      "batches": 62,
+      "compatible": 61,
+      "first": 31,
+      "forced": 61,
+      "weighted_removed": 2,
+      "wrong_first": 1
+    },
+    "one_output_one_origin": {
+      "batches": 958,
+      "compatible": 957,
+      "first": 218,
+      "forced": 957,
+      "weighted_removed": 83,
+      "wrong_first": 0
+    },
+    "several_outputs": {
+      "batches": 58,
+      "compatible": 58,
+      "first": 33,
+      "forced": 34,
+      "weighted_removed": 2,
+      "wrong_first": 13
+    }
+  },
+  "hits": {
+    "count": 1054,
+    "forced": 1054,
+    "mass": 1054,
+    "previous_full": 1054,
+    "survivor": 1054,
+    "weighted": 1032
+  },
+  "no_trial": 2,
+  "partition_differences": {
+    "impact": 0,
+    "origin": 67,
+    "predicted_messages": 0
+  },
+  "patterns": {
+    "0/0/0/0": 2,
+    "1/1/1/1": 958,
+    "2/1/1/1": 58,
+    "2/2/2/2": 51,
+    "4/1/1/1": 4,
+    "4/2/2/2": 3,
+    "4/4/4/4": 2,
+    "8/2/2/2": 2
+  },
+  "sample": {
+    "batches": 1080,
+    "cuts": 1089,
+    "prior_changed": 0,
+    "rows": 17368,
+    "shots": 1290
+  },
+  "sha256": "5dc839b720170a93b7af302f952018864b9579f2e00c1f7e48eaa4a405e8f0a5"
+}
