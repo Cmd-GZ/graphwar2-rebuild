@@ -69,15 +69,51 @@ impl GraphwarSoldierManager {
         soldier_id
     }
 
-    /// Registers `soldier_id` as owned by `player_id` and enqueues a `SoldierInfo` event.
+    /// Notify the queue on every insert, including replacements.
     pub fn add_soldier(&mut self, soldier_id: u32, player_id: u32) {
         self.owners.insert(soldier_id, player_id);
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
-                soldier_id,
-                player_id,
-            }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::SoldierInfo(
+            ge::SoldierInfoEvent { soldier_id, player_id },
+        ));
+    }
+
+    pub fn get_soldiers_from_owner(&self, owner_id: u32) -> Vec<u32> {
+        self.owners.iter()
+            .filter(|(_, owner)| **owner == owner_id)
+            .map(|(soldier, _)| *soldier)
+            .collect()
+    }
+
+    pub fn get_all_soldiers(&self) -> std::collections::hash_map::Keys<'_, u32, u32> {
+        self.owners.keys()
+    }
+
+    pub fn get_soldier_owner(&self, soldier_id: u32) -> Option<u32> {
+        self.owners.get(&soldier_id).copied()
+    }
+
+    pub fn send_all_info_events(&mut self) {
+        for (soldier_id, player_id) in &self.owners {
+            self.event_queue.borrow_mut().add_event(GraphwarEvent::SoldierInfo(
+                ge::SoldierInfoEvent { soldier_id: *soldier_id, player_id: *player_id },
+            ));
+        }
+    }
+
+    /// A removed owner queues removals for its soldiers. Removing a soldier alone is silent.
+    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
+        match *event {
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
+                self.owners.retain(|soldier, owner| {
+                    if entity_id == *owner {
+                        self.event_queue.borrow_mut().add_event(GraphwarEvent::EntityRemoved(
+                            ge::EntityRemovedEvent { entity_id: *soldier }));
+                    }
+                    entity_id != *owner && entity_id != *soldier
+                });
+            }
+            _ => panic!(),
+        }
     }
 
     /// Inserts or updates an ownership entry without emitting an event.
@@ -85,58 +121,10 @@ impl GraphwarSoldierManager {
         self.owners.insert(soldier_id, owner_id);
     }
 
-    /// Collects all soldier IDs belonging to `owner_id` in hash-table iteration order.
-    pub fn get_soldiers_from_owner(&self, owner_id: u32) -> Vec<u32> {
-        self.owners
-            .iter()
-            .filter(|(_, owner)| **owner == owner_id)
-            .map(|(soldier, _)| *soldier)
-            .collect()
-    }
-
-    /// Returns an iterator over all registered soldier IDs in hash-table iteration order.
-    pub fn get_all_soldiers(&self) -> std::collections::hash_map::Keys<'_, u32, u32> {
-        self.owners.keys()
-    }
-
-    /// Returns the player ID owning `soldier_id`, if registered.
-    pub fn get_soldier_owner(&self, soldier_id: u32) -> Option<u32> {
-        self.owners.get(&soldier_id).copied()
-    }
-
     #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     /// Iterates over `(soldier_id, owner_id)` pairs without enqueueing events.
     pub(crate) fn pairs(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.owners.iter().map(|(&id, &owner)| (id, owner))
-    }
-
-    /// Enqueues a `SoldierInfo` event for every registered soldier.
-    pub fn send_all_info_events(&mut self) {
-        for (soldier_id, player_id) in &self.owners {
-            self.event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
-                    soldier_id: *soldier_id,
-                    player_id: *player_id,
-                }));
-        }
-    }
-
-    /// Removes matching soldier or owner rows; emits `EntityRemoved` for each soldier whose owner was removed.
-    pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
-            panic!()
-        };
-        self.owners.retain(|&soldier, owner| {
-            if *owner == entity_id {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-                        entity_id: soldier,
-                    }));
-            }
-            *owner != entity_id && soldier != entity_id
-        });
     }
 
     /// Returns the number of registered soldiers.

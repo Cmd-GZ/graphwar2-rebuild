@@ -134,6 +134,31 @@ fn cascade_erases_rows() {
     assert_eq!(table.get_soldier_owner(10), None);
 }
 
+#[test]
+fn removal_checks_the_owner_even_when_the_key_also_matches() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let (owner, _handler, queue) = bound();
+    let mut table = owner.borrow_mut();
+    let id = 0x8000_0009;
+    let busy = queue.borrow();
+    table.send_all_info_events();
+    table.handle_entity_removed_event(&removed(id));
+    table.set_silent(id, 1);
+    table.handle_entity_removed_event(&removed(id));
+    assert!(table.is_empty());
+
+    table.set_silent(id, id);
+    let failed = catch_unwind(AssertUnwindSafe(|| table.handle_entity_removed_event(&removed(id))));
+    assert!(failed.is_err());
+    assert_eq!(table.get_soldier_owner(id), Some(id));
+    drop(busy);
+    let events = remove(&mut table, &queue, id);
+    assert!(matches!(&events[..], [GraphwarEvent::EntityRemoved(e)] if e.entity_id == id));
+    assert!(table.is_empty());
+    assert!(remove(&mut table, &queue, id).is_empty());
+}
+
 /// 新连接进来时的整表重发：一桶一条，载荷就是那一对 `(键, 值)`。
 #[test]
 fn soldier_info_is_the_raw_bucket() {
