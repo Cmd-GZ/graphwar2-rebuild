@@ -24100,3 +24100,32 @@ for p in arm96 arm99 linux96 win96; do
 done
 "$P" -B re/tools/owner_table_layout.py --players "$D/arm96"
 ```
+
+## 937. 房间广告与接纳玩家时的人数转换
+
+### 937.1 同一张表，两种读取
+
+〔观测〕[逐处记录](../fixtures/player_counts.tsv)覆盖 §936 的 41 个切片。Linux 2.0.60 的局域网广播在 `0x516006`、房间回调在 `0x44ea4d` 从玩家对象取低 32 位。申请新玩家、新连接和房主周期检查则分别在 `0x473a1f`、`0x47723e`、`0x452549` 取 64 位并检查。Android 对应前两处是 `0x408108`、`0x4821dc`，后三处是 `0x4a98e8`、`0x4ad4a0`、`0x485544`。偏移都按包含引用计数和借用标记的对象起点计为 72 字节。Windows 独立 getter 从管理器本身加 48 字节读同一位置，表内 Windows 地址包含首选映像基址。
+
+〔逐位，限读数与参数〕每处替换长度为 0、1、9、10、11、`u32::MAX`、2³²、2³² + 7、`u64::MAX`。82 处窄读的后三项依次得到 0、7、`u32::MAX`。117 处带检查的读数包括每片两处接入路径、从两份 .53 起的桌面与 Android 共 25 处周期路径、10 个 Windows 独立 getter。前六项过检查，后三项均停在 `Result::unwrap` 报错调用前，位置为 `src/graphwar_player_manager.rs:74:39`。合计 1,440 次停在读数后或检查通过分支，351 次停在报错调用前。没有创建数十亿个玩家，也未执行后续接纳判断或展开栈。早期桌面片未以该位置认出周期路径，不据此排除其他人数读取。
+
+〔观测〕§936 的四个候选玩家库和本机 Rust 1.99.1 的 Linux 普通、录像构建通过相同的分段实验。Windows 6 处，其他每份 5 处。〔推断〕保留广播和快照的 `len() as u32` 及其余三处的 `get_num_players()`。仅凭读数宽度无法确定窄读的源码拼写。§285 独立检查了完整快照的写入。
+
+### 937.2 从错误值定位一个格式化入口
+
+〔观测〕Linux 2.0.60 三个报错点均使用 `0x9573d0`，槽 +24 指向 `0x447530`。该入口从 `0x1c0a34` 取 15 字节 `TryFromIntError`，内层格式化表的槽指向 `0x43ac80`。在原库格式化器中单独送入合成参数，可见 `TryFromIntError(())`。测试外层使用另一条服务器模板，只核对嵌入值。其余切片只执行到格式化调用前，核对类型名与值指针。41 个切片中 12 个较晚的 Mac 切片错误值占 1 字节，其余占 0 字节。非空析构槽见于 Linux .45 和 Mac、Windows 的 .45 至 .50 共 12 片。尺寸与槽是否为空是不同的观测。
+
+〔观测〕全局表只将 `0x447530` 从按区域推断的 `na:gdext-glue` 改为 `L6-diagnostic` 的 `na:std-mono`。13,263 个起点、559 个实现入口不变。〔未知〕历史 Rust 源码中的具体格式化实现和类型声明。
+
+按 §936 产生 `D` 中的库，复核时固定为该节提交。缺原件或缺任一指定库均应报错。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/player_count_history.py --check
+"$P" -B re/tools/diagnostic_sites.py --check
+for p in arm96 arm99 linux96 win96; do
+    ext=so
+    if [ "$p" = win96 ]; then ext=dll; fi
+    "$P" -B re/tools/player_count_history.py --player "$p" "$D/$p/candidate.$ext"
+done
+```

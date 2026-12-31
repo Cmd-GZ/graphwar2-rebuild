@@ -1232,7 +1232,7 @@ addr	name	size	size_fde	module	attributed	cls	sub	layer	callers	caller_fns	indir
 0x446e30	tiny_http::response::write_message_header::<&mut &mut alloc::boxed::Box<dyn std::io::Write + core::marker::Send>>	0x140	0x139	—	entry	na:other	third-party	L6-m6-c	2	2	0	0	2	0	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
 0x446f70		0x500	0x4fa	—	—	na:other	third-party	L1-location	1	1	0	0	1	0	.cargo/registry Location ⇒ 三方 crate：/home/lucas/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tiny_http-0.12.0/src/response.rs
 0x447470		0xc0	0xc0	—	—	na:gdext-glue	region:gdext	L5-region	4	3	0	0	4	0	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
-0x447530		0x50	0x29	—	—	na:gdext-glue	region:gdext	L5-region	0	0	0	0	0	1	布局局部性推断：region 0x440000 内硬证据 70 条里 61 条是 gdext（≥85%） ⇒ 该 region 的未定函数判 gdext；**是推断不是观测**
+0x447530	<core::num::error::TryFromIntError as core::fmt::Debug>::fmt	0x50	0x29	—	entry	na:std-mono	spec-fmt	L6-diagnostic	0	0	0	0	0	1	观测 玩家计数溢出三处共用 0x9573d0，槽 +24 读 15 字节类型名，调用 0x43ac80 显示 ()。见 tools/diagnostic_sites.py
 0x447580	<alloc::ffi::c_str::NulError as core::fmt::Debug>::fmt	0x50	0x41	—	entry	na:std-mono	spec-fmt	L6-m6-c	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
 0x4475d0	<alloc::string::String as core::fmt::Write>::write_char	0x110	0x10e	—	entry	na:std-mono	spec-fmt	L6-m6-c	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py
 0x4476e0	<alloc::string::String as core::fmt::Write>::write_str	0x70	0x6c	—	entry	na:std-mono	spec-fmt	L6-m6-c	0	0	0	0	0	1	观测 行为与归类，Linux 完整符号名推断。见 fixtures/teamwork_followup.tsv 与 tools/teamwork_gdext_near.py

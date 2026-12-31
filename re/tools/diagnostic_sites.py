@@ -92,6 +92,29 @@ def exclusive(ctx, slots):
     return rows
 
 
+def player_error(ctx, rips):
+    # All three overflow paths use the same Debug entry and source position.
+    table, source = 0x9573d0, 0x956870
+    name = b'src/graphwar_player_manager.rs'
+    if (ctx.read(table, 24) != struct.pack('<QQQ', 0, 0, 1)
+            or ctx.read(ctx.rel[source], len(name)) != name
+            or ctx.read(source + 8, 16) != struct.pack('<QII', len(name), 74, 39)
+            or ctx.rel[0x9ba678] != 0x925430):
+        raise ValueError('player count unwrap')
+    refs = {0x4530d2, 0x473c4a, 0x47739b}
+    if (set(rips[table]) != refs or set(rips[source]) != {s + 7 for s in refs}
+            or not {s + 24 for s in refs} <= set(rips[0x9ba678])):
+        raise ValueError('player count error references')
+    pc = ctx.rel[table + 24]
+    if (pc != 0x447530 or ctx.fde_extent(pc) != (pc, 0x447559)
+            or 0x447538 not in rips[0x1c0a34] or ctx.read(0x1c0a34, 15) != b'TryFromIntError'
+            or ctx.read(0x447549, 5) != bytes.fromhex('ba 0f 00 00 00')
+            or 0x44753f not in rips[0x955c88] or ctx.rel[0x955ca0] != 0x43ac80
+            or 0x447551 not in rips[0x9ba650] or ctx.rel[0x9ba650] != 0x923430):
+        raise ValueError('TryFromIntError formatter')
+    return pc
+
+
 def formatters(ctx):
     _, rips, _ = ctx.index()
     bodies = {0x47f4d0: (0x47f516, (0x3e010c, 0x3e428d)),
@@ -110,6 +133,8 @@ def formatters(ctx):
             or 0x47f4f2 not in rips[0x95a0d0] or ctx.rel[0x95a0e8] != 0x461ca0):
         raise ValueError('Discriminant literal length or inner Debug slot')
     return {
+        player_error(ctx, rips): ('std', '<core::num::error::TryFromIntError as core::fmt::Debug>::fmt',
+                                  '玩家计数溢出三处共用 0x9573d0，槽 +24 读 15 字节类型名，调用 0x43ac80 显示 ()'),
         0x47f4d0: ('std', 'core::mem::Discriminant 的 Debug',
                    '0x3e010c、0x3e428d 引用，0x47f4da 只取 12 字节，0x95a0e8 分派内层整数'),
         0x461ca0: ('std', 'Discriminant 的有符号 64 位整数格式化',
@@ -161,6 +186,10 @@ def check_formats(vm, tables):
     for value in (-(1 << 63), -1, 0, 62, (1 << 63) - 1):
         s = text(0x47f4d0, 0x1a0187, struct.pack('<q', value))
         assert s == f'Server event handler can\'t handle event "Discriminant({value})".'
+
+    # Use this template only as a harness, never as the observed error message.
+    result = text(0x447530, 0x1a0187, bytes(8))
+    assert result == 'Server event handler can\'t handle event "TryFromIntError(())".'
 
     sample = b'fixture'
     p = vm.alloc(len(sample))
