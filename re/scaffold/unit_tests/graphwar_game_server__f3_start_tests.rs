@@ -1,4 +1,5 @@
     use super::*;
+    use crate::_scaffold::re_meta::graphwar_game_server::THREAD_NAME_PREFIX;
 
     /// 线程名与 `.rodata` 字面量：`Some(id)` ⇒ `room-{id}`；`None` ⇒ `room-auto`。
     #[test]
@@ -6,7 +7,10 @@
         assert_eq!(GraphwarGameServer::thread_name(None), "room-auto");
         assert_eq!(GraphwarGameServer::thread_name(Some(7)), "room-7");
         assert_eq!(GraphwarGameServer::thread_name(Some(0)), "room-0");
-        // 长度自校验：9 / 34（见两个常量的文档）。
+        for port in [0, 9, 10, 99, 100, 999, 1000, 9999, 10000, u16::MAX] {
+            let name = GraphwarGameServer::thread_name(Some(port));
+            assert_eq!(name, format!("{THREAD_NAME_PREFIX}{port}"));
+        }
         assert_eq!(AUTO_THREAD_NAME.len(), 9);
         assert_eq!(THREAD_NAME_PREFIX, "room-");
         assert_eq!(SPAWN_FAILED_MSG.len(), 34);

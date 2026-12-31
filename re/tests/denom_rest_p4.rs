@@ -21,10 +21,10 @@ use gw2_rebuild::graphwar_audio_control::{RecordingAudioControl, SoundSlot};
 use gw2_rebuild::_scaffold::campaign_model::{get_current_level, save_current_level};
 use gw2_rebuild::graphwar_function_input::clear as finput_clear;
 use gw2_rebuild::_scaffold::re_meta::graphwar_game_server::{
-    PORT_CHANNEL_OFFSET, PORT_CHANNEL_SENTINEL, PORT_FLAG_OFFSET, PORT_VALUE_OFFSET,
+    LOG_FMT_FILE_LINE, SERVER_BIND_FAILED_PREFIX, PORT_CHANNEL_OFFSET, PORT_CHANNEL_SENTINEL, PORT_FLAG_OFFSET, PORT_VALUE_OFFSET,
 };
 use gw2_rebuild::graphwar_game_server::{
-    GraphwarGameServer, LOG_FMT_FILE_LINE, SERVER_BIND_FAILED_PREFIX, SERVER_THREAD_DIED,
+    GraphwarGameServer, SERVER_THREAD_DIED,
 };
 use gw2_rebuild::graphwar_level_manager::{GraphwarLevelManager, LevelData, LEVEL_DATA_SIZE};
 
@@ -142,6 +142,16 @@ fn server_port_log_strings() {
     assert_eq!(SERVER_BIND_FAILED_PREFIX, "Server failed to bind: ");
     // 日志格式串里写着源码文件名与行号 —— 本模块第一条非 Location 的"源码级"证据
     assert_eq!(LOG_FMT_FILE_LINE, "src/graphwar_game_server.rs:175");
+    let src = include_str!("../../src/graphwar_game_server.rs");
+    let calls: Vec<_> = src.lines().enumerate()
+        .filter(|(_, line)| line.contains("room_log!("))
+        .map(|(i, line)| (i + 1, line.trim()))
+        .collect();
+    assert_eq!(calls, vec![
+        (164, "room_log!(SERVER_JOIN_FAILED_MSG.to_owned());"),
+        (175, r#"Ok(Err(err)) => room_log!(format!("Server failed to bind: {err}")),"#),
+        (176, "Err(_) => room_log!(SERVER_THREAD_DIED.to_owned()),"),
+    ]);
 }
 
 #[test]

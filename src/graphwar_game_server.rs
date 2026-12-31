@@ -20,23 +20,18 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::{mpsc, Arc, Mutex};
 
-/// Error message logged when the server thread exits before sending its bound port.
 pub const SERVER_THREAD_DIED: &str = "Server thread died before reporting port.";
-
-/// Prefix logged when the server thread fails to bind its TCP listener.
-pub const SERVER_BIND_FAILED_PREFIX: &str = "Server failed to bind: ";
-
-/// Source location logged when a server bind fails.
-pub const LOG_FMT_FILE_LINE: &str = "src/graphwar_game_server.rs:175";
-
-/// Thread name used when no explicit port is requested (`None`).
+/// Thread label when the caller leaves port selection to the OS.
 pub const AUTO_THREAD_NAME: &str = "room-auto";
-
-/// Thread name prefix used when an explicit port is requested (`room-<port>`).
-pub const THREAD_NAME_PREFIX: &str = "room-";
-
-/// Panic message emitted if `std::thread::Builder::spawn` fails for the game server thread.
+/// Failure to start the worker is fatal.
 pub const SPAWN_FAILED_MSG: &str = "Failed to spawn game server thread";
+
+// Take the timestamp before constructing the owned message.
+macro_rules! room_log {
+    ($message:expr) => {
+        println!(concat!("[{}] src/graphwar_game_server.rs:", line!(), " - {}"), Utc::now(), $message)
+    };
+}
 
 /// Control channel command payload exchanged between [`GraphwarGameServer`] and [`game_server_thread`].
 #[derive(Debug, PartialEq, Eq)]
@@ -58,7 +53,7 @@ pub struct GraphwarGameServer {
     /// Last room name passed to [`Self::set_name`].
     pub name: String,
     pub room_info: Arc<Mutex<GameInfo>>,
-    pub room_state: Arc<Mutex<bool>>,
+    pub room_info_updated: Arc<Mutex<bool>>,
     pub thread: Option<std::thread::JoinHandle<()>>,
     pub requested_port: Option<u16>,
     pub cached_port: Option<u16>,
@@ -87,7 +82,7 @@ impl GraphwarGameServer {
             port_rx: None,
             name: String::new(),
             room_info: Arc::new(Mutex::new(info)),
-            room_state: Arc::new(Mutex::new(false)),
+            room_info_updated: Arc::new(Mutex::new(false)),
             thread: None,
             requested_port,
             cached_port: None,
@@ -97,7 +92,7 @@ impl GraphwarGameServer {
 
     pub fn thread_name(port: Option<u16>) -> String {
         match port {
-            Some(n) => format!("{THREAD_NAME_PREFIX}{n}"),
+            Some(n) => format!("room-{n}"),
             None => AUTO_THREAD_NAME.to_owned(),
         }
     }
@@ -125,7 +120,7 @@ impl GraphwarGameServer {
             inbound,
             outbound,
             room_info: self.room_info.clone(),
-            room_state: self.room_state.clone(),
+            room_state: self.room_info_updated.clone(),
             requested_port: self.requested_port,
             check_single_connection: self.check_single_connection,
         };
@@ -151,28 +146,23 @@ impl GraphwarGameServer {
         }
     }
 
-    /// Check whether `room_info` has been updated since the last consumed read.
-    pub fn is_game_info_updated(&self) -> bool {
-        *self.room_state.lock().unwrap()
-    }
-
-    /// Clone the current [`GameInfo`] snapshot, clearing the update flag unless `keep_updated` is true.
-    pub fn get_game_info(&self, keep_updated: bool) -> GameInfo {
-        let mut updated = self.room_state.lock().unwrap();
-        if !keep_updated {
-            *updated = false;
-        }
-        let info = self.room_info.lock().unwrap();
-        let result = info.clone();
-        drop(updated);
-        drop(info);
-        result
-    }
-
     /// Forward a campaign level key (such as `"level_0"`) over the server control channel.
     pub fn setup_level(&self, name: &str) {
         if let Some(tx) = &self.to_server {
             let _ = tx.send(name.into());
+        }
+    }
+
+    /// Send `"stop"` and join the server thread if active, logging join failures without panicking.
+    pub fn stop(&mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        if let Some(tx) = &self.to_server {
+            let _ = tx.send(SERVER_STOP_CMD.into());
+            if let Err(_payload) = thread.join() {
+                room_log!(SERVER_JOIN_FAILED_MSG.to_owned());
+            }
         }
     }
 
@@ -182,22 +172,25 @@ impl GraphwarGameServer {
             let rx = self.port_rx.take()?;
             match rx.recv() {
                 Ok(Ok(port)) => self.cached_port = Some(port),
-                Ok(Err(err)) => println!("[{}] {LOG_FMT_FILE_LINE} - {SERVER_BIND_FAILED_PREFIX}{err}", Utc::now()),
-                Err(_) => println!("[{}] src/graphwar_game_server.rs:176 - {SERVER_THREAD_DIED}", Utc::now()),
+                Ok(Err(err)) => room_log!(format!("Server failed to bind: {err}")),
+                Err(_) => room_log!(SERVER_THREAD_DIED.to_owned()),
             }
         }
         self.cached_port
     }
 
-    /// Send `"stop"` and join the server thread if active, logging join failures without panicking.
-    pub fn stop(&mut self) {
-        let Some(thread) = self.thread.take() else { return };
-        if let Some(tx) = &self.to_server {
-            let _ = tx.send(SERVER_STOP_CMD.into());
-            if let Err(_payload) = thread.join() {
-                println!("[{}] src/graphwar_game_server.rs:164 - {SERVER_JOIN_FAILED_MSG}", Utc::now());
-            }
+    /// Check whether `room_info` has been updated since the last consumed read.
+    pub fn is_game_info_updated(&self) -> bool {
+        *self.room_info_updated.lock().unwrap()
+    }
+
+    /// Clone the current [`GameInfo`] snapshot, clearing the update flag unless `keep_updated` is true.
+    pub fn get_game_info(&self, keep_updated: bool) -> GameInfo {
+        let mut room_info_updated = self.room_info_updated.lock().unwrap();
+        if !keep_updated {
+            *room_info_updated = false;
         }
+        self.room_info.lock().unwrap().clone()
     }
 }
 

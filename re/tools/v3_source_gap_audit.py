@@ -730,8 +730,21 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
     ordered(ctor, "letlistener=bind().map_err(", "listener.local_addr().unwrap()",
             "connections:HashMap::new()", "last_received:HashMap::new()", ".set_nonblocking(true)")
     require((worker + ctor).count(".local_addr()") == 1, "SG-05: expected one listener address read")
-    for text, name, count in ((server, "get_server_port", 2), (server, "stop", 1),
-                              (server, "run_server", 1), (backend, "start_client_to_local_server", 1)):
+    # The three short messages are allocated after the timestamp.
+    template = ('macro_rules!room_log{($message:expr)=>{'
+                'println!(concat!("",line!(),""),Utc::now(),$message)};}')
+    require("".join(rust_code(server).split()).count(template) == 1,
+            "SG-05: room_log must timestamp before evaluating the message on stdout")
+    port = body(server, "get_server_port")
+    stop = body(server, "stop")
+    ordered(port, "self.cached_port.is_none()", "self.port_rx.take()?", "rx.recv()",
+            "Ok(Ok(port))=>self.cached_port=Some(port)",
+            'Ok(Err(err))=>room_log!(format!(""))', "Err(_)=>room_log!(SERVER_THREAD_DIED.to_owned())")
+    ordered(stop, "thread.join()", "room_log!(SERVER_JOIN_FAILED_MSG.to_owned())")
+    require(port.count("room_log!(") == 2 and stop.count("room_log!(") == 1 and
+            "println!(" not in port + stop and "Utc::now()" not in port + stop,
+            "SG-05: unexpected duplicate room logs or timestamp")
+    for text, name, count in ((server, "run_server", 1), (backend, "start_client_to_local_server", 1)):
         code = body(text, name)
         require(code.count("println!(") == count and "eprintln!(" not in code and
                 code.count("Utc::now()") == count, f"SG-05: missing UTC stdout in {name}")

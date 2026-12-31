@@ -250,7 +250,7 @@ fn run_worker(case: &'static str) {
         inbound,
         outbound,
         room_info: server.room_info.clone(),
-        room_state: server.room_state.clone(),
+        room_state: server.room_info_updated.clone(),
         requested_port: (case != "stop").then_some(9876),
         check_single_connection: false,
     };
@@ -308,7 +308,7 @@ fn run_worker(case: &'static str) {
         run.unwrap();
         maps.record("port_error");
         assert_eq!(std::sync::Arc::strong_count(&server.room_info), 1);
-        assert_eq!(std::sync::Arc::strong_count(&server.room_state), 1);
+        assert_eq!(std::sync::Arc::strong_count(&server.room_info_updated), 1);
         // There was no listener. Inspect the channels after return.
         witness.unwrap()();
         assert_eq!(at_drop.get(), Some((true, true, false, true, None)));

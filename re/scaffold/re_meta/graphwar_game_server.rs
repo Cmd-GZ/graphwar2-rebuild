@@ -2,6 +2,12 @@
 
 use crate::graphwar_game_server::GameServerData;
 
+pub const SERVER_BIND_FAILED_PREFIX: &str = "Server failed to bind: ";
+pub const THREAD_NAME_PREFIX: &str = "room-";
+
+/// Bind failure site embedded in the original log template.
+pub const LOG_FMT_FILE_LINE: &str = "src/graphwar_game_server.rs:175";
+
 /// Byte offset of the cached port discriminant in the ARM64 `GraphwarGameServer` layout.
 pub const PORT_FLAG_OFFSET: usize = 0x74;
 /// Byte offset of the cached `u16` port value in the ARM64 `GraphwarGameServer` layout.

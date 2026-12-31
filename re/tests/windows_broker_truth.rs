@@ -438,7 +438,7 @@ fn room_provider_matches_original_commands_writes_and_failure_state() {
         for update in row["updates"].as_array().unwrap() {
             let room = &p.rooms[update[0].as_u64().unwrap() as usize];
             *room.room_info.lock().unwrap() = serde_json::from_value(update[2].clone()).unwrap();
-            *room.room_state.lock().unwrap() = update[1].as_bool().unwrap();
+            *room.room_info_updated.lock().unwrap() = update[1].as_bool().unwrap();
         }
         let before: Vec<_> = p.rooms.iter().map(|r| r.get_game_info(true)).collect();
         let start = epoch + Duration::from_nanos(row["ns"].as_u64().unwrap());

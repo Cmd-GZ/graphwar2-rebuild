@@ -38,11 +38,11 @@ fn compare(server: &Server, expected: &Value) {
     assert_eq!(
         json!([
             Arc::strong_count(&server.room_info),
-            Arc::strong_count(&server.room_state)
+            Arc::strong_count(&server.room_info_updated)
         ]),
         expected["refs"]
     );
-    assert_eq!(*server.room_state.lock().unwrap(), expected["dirty"]);
+    assert_eq!(*server.room_info_updated.lock().unwrap(), expected["dirty"]);
     assert_eq!(json!(*server.room_info.lock().unwrap()), expected["info"]);
     assert_eq!(server.thread.is_some(), expected["thread"]);
     assert_eq!(json!(server.requested_port), expected["requested"]);
@@ -60,7 +60,7 @@ fn server_and_capture_offsets() {
     assert_eq!(offset_of!(Server, port_rx), 0x20);
     assert_eq!(offset_of!(Server, name), 0x30);
     assert_eq!(offset_of!(Server, room_info), 0x48);
-    assert_eq!(offset_of!(Server, room_state), 0x50);
+    assert_eq!(offset_of!(Server, room_info_updated), 0x50);
     assert_eq!(offset_of!(Server, thread), 0x58);
     assert_eq!(offset_of!(Server, requested_port), 0x70);
     assert_eq!(offset_of!(Server, cached_port), 0x74);
@@ -408,22 +408,22 @@ fn poisoned_room_locks_preserve_the_snapshot_read_order() {
 
     for keep in [false, true] {
         let server = Server::new(Some(8341), false);
-        *server.room_state.lock().unwrap() = true;
-        poison(&server.room_state);
+        *server.room_info_updated.lock().unwrap() = true;
+        poison(&server.room_info_updated);
         fails_on_lock(|| {
             server.is_game_info_updated();
         });
         fails_on_lock(|| drop(server.get_game_info(keep)));
-        assert!(*server.room_state.lock().unwrap_err().into_inner());
+        assert!(*server.room_info_updated.lock().unwrap_err().into_inner());
         assert!(!server.room_info.is_poisoned());
 
         let server = Server::new(Some(8341), false);
-        *server.room_state.lock().unwrap() = true;
+        *server.room_info_updated.lock().unwrap() = true;
         poison(&server.room_info);
         assert!(server.is_game_info_updated());
         fails_on_lock(|| drop(server.get_game_info(keep)));
         // Inspect the flag even if unwinding poisoned the first lock.
-        let flag = server.room_state.lock().unwrap_or_else(|e| e.into_inner());
+        let flag = server.room_info_updated.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(*flag, keep);
     }
 }
@@ -436,7 +436,7 @@ fn room_snapshot_preserves_or_consumes_an_update() {
         let data = row["json"].as_str().unwrap();
         *server.room_info.lock().unwrap() = serde_json::from_str(data).unwrap();
         let before = row["before"].as_bool().unwrap();
-        *server.room_state.lock().unwrap() = before;
+        *server.room_info_updated.lock().unwrap() = before;
         for _ in 0..2 {
             assert_eq!(server.is_game_info_updated(), before);
         }
@@ -455,7 +455,7 @@ fn room_snapshot_preserves_or_consumes_an_update() {
 fn room_commands_and_stored_name_follow_the_original_channel_lifetime() {
     let mut server = Server::new(Some(8341), false);
     let info = server.get_game_info(true);
-    *server.room_state.lock().unwrap() = true;
+    *server.room_info_updated.lock().unwrap() = true;
     assert!(server.name.is_empty());
     let mut receiver = None;
     let mut stages = Vec::new();

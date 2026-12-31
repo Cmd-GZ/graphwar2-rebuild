@@ -24224,3 +24224,81 @@ done
 "$P" -B re/tools/team_choice.py --check --player "$PLAYER" --player "$VIDEO"
 "$P" -B re/tools/team_swap_choice.py --check --player "$PLAYER" --player "$VIDEO"
 ```
+
+## 940. 读房间快照时谁持有锁
+
+### 940.1 返回区和临界区
+
+〔观测〕[十份 Windows 原件](../fixtures/room_readers.tsv)均从自己的构造函数取得两把锁。记更新标志为 F，房间详情为 I。2.0.45、.47、.48、.50 的句柄偏移分别为 `+0x28`、`+0x20`。两份 .53 至 .60 为 `+0x50`、`+0x48`。表中为 RVA，沿用[桌面清单](../fixtures/desktop_history.tsv)的版本键。
+
+〔观测〕Windows 2.0.60 的 `is_game_info_updated` 从 `0x16fd90` 进入，取 F，读一次标志，放 F。详情锁中毒不影响该查询。`get_game_info` 从 `0x16f7f0` 进入，以下步骤按执行顺序排列。
+
+| 操作 | Windows 2.0.60 |
+|---|---|
+| 取 F，若调用方消费本次更新则清标志 | `0x16f810`、`0x16f84b` |
+| 取 I，克隆房名 | `0x16f862`、`0x16f89d` |
+| 持有 F 和 I，写返回区 | `0x16f8b5..0x16f8e0` |
+| 先放 F，再放 I | `0x16f8f6`、`0x16f918` |
+
+〔逐位〕[读者探针](../tools/room_reader_history.py)逐次核对标志位、锁字节和写地址。每库 20 次返回，其中四次查标志，十六次取快照。后者交叉两种初始标志、保留与消费、普通空串、有预留容量的空串、中文和内嵌 NUL。克隆容量等于长度，空串的指针为 1。非空串单独分配，再改源字节不影响返回内容。返回对象的写集合恰为 `[0,66)`，前 24 字节按字符串三字段核对，接着 42 字节与快照相同，末六字节保留哨兵。
+
+〔观测〕另每库 16 次停在 `unwrap_failed`。仅 I 中毒时能先消费更新，两者都中毒时先在 F 停下，不碰 I。三处定位在早四版为 `162:40`、`167:67`、`171:31`，后六版为 `184:40`、`189:67`、`193:31`，与 [§701](#701-游戏服务器读取房间快照时的更新标志) 相接。未模拟竞争唤醒和异常展开。
+
+### 940.2 同一个返回值对应几种源码
+
+〔观测〕在 `6e17ca46` 的独立玩家导出上只替换 `src/graphwar_game_server.rs`。以下为 Windows x86_64 GNU、rustc 1.96.0，长度取 PE 运行时函数表。所有对照都通过相同的返回内容检查。
+
+| 版本 | `get_game_info` 字节 | 写返回区时 | 解锁 | 取 I 的定位 |
+|---|---:|---|---|---|
+| `baseline`，克隆到局部结果，显式释放 | 909 | 均已释放 | F、I | `165:42` |
+| `eager`，同上但换成新行序和字段 | 909 | 均已释放 | F、I | `193:42` |
+| `named`，把详情锁绑定到局部变量 | 682 | 持两锁 | I、F | `193:42` |
+| `deferred`，先声明详情变量，取 F 后再赋值 | 728 | 持两锁 | F、I | `194:38` |
+| `candidate`，直接以锁后克隆表达式收尾 | 715 | 持两锁 | F、I | `193:31` |
+
+〔逐位，限归一化指令〕候选的查询 245 字节、读取 715 字节，分别只抹去 12 和 27 个四字节的非局部调用或 RIP 相对位移。与 .60 原件的位移位置及剩余字节全同。另核对全局 panic 计数导入与本体、地点、错误文字、虚表及调用目标。I 的中毒保护析构槽在原件保留另一种互斥保护实例的名字，候选保留 `GameInfo`，不能用折叠后残留的名字给 I 改类型。其余写法的查询也能匹配，需另看调用时传入的行列。
+
+〔推断〕保留 Rust 2021 的尾表达式 `self.room_info.lock().unwrap().clone()`。`room_info_updated` 与 `other` 对照的 `game_info_updated` 等长，两者均复现三处行列和两个指令主体。字段原名仍未知。`interpolated` 只改日志和线程名的前缀，也能匹配两个读者。命中范围不延伸到写入回调。复跑命令见下一节。
+
+## 941. 房主端口交接和三条失败日志
+
+### 941.1 等待零端口和缓存零端口
+
+〔观测〕[端口记录](../fixtures/room_ports.tsv)覆盖 31 份已取得的 Steam 正式包中的 40 个 Rust 切片，以及 Android 2.0.60。Windows 用 RVA，其他平台用映像虚拟地址。[探针](../tools/room_port_history.py)经方法名或 Linux 的三处日志与创建线程失败文字找到入口。
+
+- 2.0.45 到 .50 共 16 片。持锁从房间地址读取 IPv4 或 IPv6 端口，零值时解锁，请求睡眠 100 ms，再次加锁读取。切换地址族后能改读另一个字段。每片五次返回，一次中毒停在 `149:42`，没有实际等待。
+- 两份 .53 及之后的桌面包共 24 片，另加 Android 一片。先查缓存，未命中时取走接收端。成功返回的 0、8341、65535 都会缓存。绑定失败和断开均不缓存，再读没有第二次接收或日志。缓存为 `Some(0)` 时即使另有接收端也不取。停止房间后旧缓存和接收端仍在。
+- 每个新版切片执行 11 次取端口、4 次停止和 12 次启动到 `Builder::name` 的入口。启动时桌面先写入新接收端，再清除缓存标签。Android 在 `0x483260` 先清标签，`0x483264` 再一次写两个字。复原侧同一源码也出现这两种次序。〔推断〕仅凭两条存储的前后次序无法确定原始赋值语句顺序。
+
+### 941.2 字符串何时构造和释放
+
+〔观测〕Linux .60 的 `get_server_port` 在 `0x44f302` 调接收。绑定失败时 `0x44f413` 取 UTC，`0x44f440` 调用内层格式化。`0x44f480` 输出后，`0x44f499` 释放临时消息，`0x44f4b3` 释放输入错误，再于 `0x44f4c0` 处处理接收端。断开和 `stop` 的 join 失败也先取时间，分别分配 41 和 29 字节，在 `0x44f3bf`、`0x44f8b0` 输出。后者先释放消息，再处理异常载荷。
+
+〔逐位，限参数和输出缓冲〕新版 25 片在三个打印入口都收到时间和独立字符串。外层格式串分别含 `src/graphwar_game_server.rs` 的 175、176、164 行。以 `Address already in use` 作输入，内层格式串含 23 字节字面前缀，分配 46 字节，写入 45 字节。线程名自动选择时为 9 字节，显式端口 0、1、9、10、99、100、999、1000、9999、10000、65535 都先分配 10 字节。
+
+〔观测〕[构建对照](../tools/room_reader_build.sh)的 `baseline` 在三个输出点直接借用或插值。`interpolated` 已构造独立消息，但把两个前缀当成参数，报错时容量从 23 增至 46。两者构造显式端口的线程名均先分配 8 字节，四、五位数再扩到 16。新版将前缀写入格式串。Linux、Windows、Android 的 1.96.0 玩家库及 Android 1.99.1 对照均能区分这三组。Linux 1.99.1 普通和录像版也通过候选检查。〔推断〕共用的日志宏为复原写法，未证实原版宏的名称与定义。
+
+〔观测〕模拟器执行消息格式化和返回分支，模拟堆分配、部分复制、线程、通道边界、时间和标准输出。较早 macOS 的 pthread 互斥操作用桩。另在隔离网络以 Linux 原版和调试、普通、录像三份客户端分别从大厅和战役触发端口占用，再释放端口重试，核对本地日志和返回页面。未验证其他平台的系统调度。
+
+### 941.3 复跑
+
+从仓库根执行。`D` 指向新建的空目录。跨提交复跑时把 `ROOM_READER_REVISION` 设为本节初次提交的完整哈希。`DEBUG_CLIENT`、`PLAYER_CLIENT`、`VIDEO_CLIENT` 指向对应 Linux 客户端的独立副本。
+
+```bash
+P=.reference/venv/bin/python
+for p in linux96 win96 arm96 arm99; do
+    bash re/tools/room_reader_build.sh "$p" "$D/$p"
+    ext=so
+    if [ "$p" = win96 ]; then ext=dll; fi
+    "$P" -B re/tools/room_registration_history.py --player "$p" "$D/$p/candidate.$ext"
+done
+"$P" -B re/tools/room_reader_history.py --check --players "$D/win96"
+"$P" -B re/tools/room_port_history.py --check
+"$P" -B re/tools/room_port_history.py --players "$D"
+"$P" -B re/tools/server_room_oracle.py --check
+"$P" -B re/tools/host_retry_scene.py --check --trace-debug --client "$DEBUG_CLIENT"
+for c in "$PLAYER_CLIENT" "$VIDEO_CLIENT"; do
+    "$P" -B re/tools/room_port_history.py --player linux99 "$c/libgw2_rebuild.so"
+    "$P" -B re/tools/host_retry_scene.py --check --client "$c"
+done
+```
