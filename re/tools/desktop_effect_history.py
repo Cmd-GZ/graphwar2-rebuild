@@ -47,12 +47,24 @@ def q(*vals):
     return pack("<" + "Q" * len(vals), *vals)
 
 
+REPLACEMENT = {
+    13: (BEFORE[13][0], AFTER[13][1]),
+    44: (-0.0, unpack("<d", q(0x4038FF82FDC84013))[0], BEFORE[44][2], *AFTER[44][3:]),
+    56: (BEFORE[56][0], AFTER[56][1]),
+}
+
+
 def event(t, words):
     return pack("<Q" + FORMAT[t], HIGH + t, *words[t])
 
 
 class Trial:
     """Reuse the original dispatcher. Replace only module lookup and imported slot copies."""
+
+    caller = 0
+    locations = None
+    first_key = ()
+    replace = False
 
     def __init__(self, img):
         self.img = img
@@ -190,6 +202,8 @@ class Trial:
 
     def read_queue(self, u, op, p, n, value, _):
         require(p == QUEUE + 16 and n == 8, ("borrow", p, n))
+        if not self.queued_read:
+            self.at_read = len(self.writes)
         self.queued_read = True
 
     def read(self, u, op, p, n, value, _):
@@ -198,7 +212,29 @@ class Trial:
     def write(self, u, op, p, n, value, _):
         self.writes.append((p, n, value, u.reg_read(self.pc)))
 
-    def run(self, t, stage=None, staged=False, busy=False):
+    def dispatch(self):
+        u = self.u
+        u.mem_write(SP - 8, q(END))
+        u.reg_write(self.sp, SP if self.img.arm else SP - 8)
+        if self.img.arm:
+            u.reg_write(arm.UC_ARM64_REG_LR, END)
+        for reg, v in zip(self.args, (EVENT, self.caller, WEAK), strict=True):
+            u.reg_write(reg, v)
+        u.emu_start(self.img.entry, END, count=12000)
+
+    def payload_fields(self, t):
+        if t == 44:
+            require(self.id_first == (self.abi == "stack"), "manager ABI")
+        return fields(t, t == 44 and self.id_first)
+
+    def run(self, t, stage=None, staged=False, busy=False, *, replace=False):
+        if replace:
+            require(stage is None, "ambiguous payload")
+            # Keep the populated map made by this same image, then drain the test queue.
+            self.run(t)
+            self.seed = bytes(self.u.mem_read(MANAGER + 48, 48))
+            self.old = bytes(self.u.mem_read(CONTROL - 512, 544))
+        self.replace = replace
         self.stage = stage
         self.visits = 0
         self.changed = False
@@ -215,7 +251,7 @@ class Trial:
 
         self.writes = []
         u = self.u
-        raw = event(t, BEFORE)
+        raw = initial = event(t, REPLACEMENT if replace else BEFORE)
         other = event(t, AFTER)
         # Build the payload expected after a single substitution at a selected boundary.
         if stage == "entry":
@@ -228,22 +264,19 @@ class Trial:
         if stage == "argument":
             raw = raw[:8] + self.repl + raw[24:]
         self.expect = raw
-        u.mem_write(EVENT, event(t, BEFORE).ljust(72, b"\xfc"))
-        # Rc headers followed by an empty, preallocated table and two queue destinations.
+        u.mem_write(EVENT, initial.ljust(72, b"\xfc"))
+        # Rebuild the Rc headers and both queue destinations for each dispatch.
         u.mem_write(
             MANAGER, q(2, 5, 0, MANAGER, QUEUE, WEAK, CONTROL, 15, 14, 0, 14, 38)
         )
-        u.mem_write(CONTROL - 512, b"\xaa" * 512 + b"\xff" * 32)
+        if replace:
+            u.mem_write(MANAGER + 48, self.seed)
+        else:
+            u.mem_write(CONTROL - 512, b"\xaa" * 512 + b"\xff" * 32)
         u.mem_write(QUEUE, q(3, 1, int(busy), 4, RING, 0, 0, 4, BUFFER, 0, int(staged)))
         for b in (RING, BUFFER):
             u.mem_write(b, b"\x88" * 288)
-        u.mem_write(SP - 8, q(END))
-        u.reg_write(self.sp, SP if self.img.arm else SP - 8)
-        if self.img.arm:
-            u.reg_write(arm.UC_ARM64_REG_LR, END)
-        for reg, v in zip(self.args, (EVENT, 0, WEAK), strict=True):
-            u.reg_write(reg, v)
-        u.emu_start(self.img.entry, END, count=12000)
+        self.dispatch()
 
         require(self.case and self.lookup and self.queued_read, "incomplete")
         require(
@@ -253,9 +286,8 @@ class Trial:
         require(self.before == len(self.reads), "late input access")
         if t == 44 and stage is None and not busy:
             self.id_first = self.reads[1][0] == 24
-            require(self.id_first == (self.abi == "stack"), "manager ABI")
         require(
-            [x[:2] for x in self.reads] == fields(t, t == 44 and self.id_first),
+            [x[:2] for x in self.reads] == self.payload_fields(t),
             ("fields", self.reads),
         )
         if self.img.names is not None:
@@ -271,7 +303,10 @@ class Trial:
                 and (not self.queue or self.add == self.queue[1]),
                 "queue visits",
             )
-        self.check_map(raw, not busy or t != 56)
+        if replace:
+            self.check_replacement(raw)
+        else:
+            self.check_map(raw, not busy or t != 56)
         if busy:
             require(
                 [
@@ -279,7 +314,7 @@ class Trial:
                     for p, n, v, _ in self.writes
                     if p in (MANAGER + 16, MANAGER + 72, QUEUE + 16)
                 ]
-                == ([(16, MASK)] + ([(72, 1)] if t != 56 else [])),
+                == ([(16, MASK)] + ([(72, 1)] if not replace and t != 56 else [])),
                 "manager and map before failure",
             )
             require(
@@ -290,12 +325,15 @@ class Trial:
                 "write before queue available",
             )
             require(
-                self.panic and self.panic[1] and self.panic[3:] == LOC[t],
+                self.panic
+                and self.panic[1]
+                and self.panic[3:] == (self.locations or LOC)[t],
                 ("location", self.panic),
             )
             require(u.mem_read(MANAGER, 24) == q(2, 5, MASK), "held manager")
             require(
-                u.mem_read(QUEUE, 88) == q(3, 1, 1, 4, RING, 0, 0, 4, BUFFER, 0, 0),
+                u.mem_read(QUEUE, 88)
+                == q(3, 1, 1, 4, RING, 0, 0, 4, BUFFER, 0, int(staged)),
                 "busy",
             )
             require(
@@ -356,6 +394,29 @@ class Trial:
                 "unexpected insertion",
             )
 
+    def value_offset(self):
+        if not self.replace:
+            return 0
+        return 8 if self.t == 44 else 4
+
+    def check_replacement(self, raw):
+        require(self.u.mem_read(MANAGER + 48, 48) == self.seed, "changed table")
+        check_overwrite(self.writes, self.t, self.bucket, self.busy, self.at_read)
+        expect = bytearray(self.old)
+        if self.t != 56 or not self.busy:
+            pos = self.bucket - (CONTROL - 512)
+            if self.t == 44:
+                expect[pos + 8 : pos + 29] = raw[8:24] + raw[28:]
+                # Padding after the discriminant may be overwritten by a wide store.
+                expect[pos + 29 : pos + 32] = self.u.mem_read(self.bucket + 29, 3)
+            else:
+                value = raw[12:]
+                expect[pos + 4 : pos + 4 + len(value)] = value
+        require(
+            self.u.mem_read(CONTROL - 512, 544) == expect,
+            "old/new value or adjacent bucket",
+        )
+
     def order(self, staged, slot):
         length = QUEUE + (72 if staged else 48)
         markers = {
@@ -363,7 +424,7 @@ class Trial:
             MANAGER + 72: "L",
             QUEUE + 16: "Q",
             length: "n",
-            self.bucket: "I",
+            self.bucket + self.value_offset(): "I",
         }
         seq = []
         seen = set()
@@ -385,7 +446,12 @@ class Trial:
                 if len(seen) == 72:
                     seq.append("e")
         require(seen == set(range(72)), "slot coverage")
-        first = check_writes(self.t, staged, "".join(seq))
+        first = check_writes(
+            self.t,
+            staged,
+            "".join(seq),
+            edit="I" if self.replace else ("IL" if self.t in self.first_key else "LI"),
+        )
         return sites["I"], sites["s"], sites["n"], "length" if first else "slot"
 
     def close(self):
@@ -437,12 +503,42 @@ def check_insert(writes, tag, bucket, *, busy):
     require(phase == (0 if busy else 2) and wanted <= covered, "incomplete map entry")
 
 
-def check_writes(t, staged, sequence):
+def check_overwrite(writes, t, p, busy, at_read):
+    # Check all stores, including unchanged bytes. Map header/key changes are forbidden.
+    expected = {
+        13: [(4, 4)],
+        44: [(8, 8), (16, 8), (24, 8)],
+        56: [] if busy else [(4, 1)],
+    }[t]
+    seen = []
+    phase = 0
+    for i, (a, n, v, pc) in enumerate(writes):
+        if a == QUEUE + 16:
+            phase += 1
+        elif MANAGER + 48 <= a < MANAGER + 96 or CONTROL - 512 <= a < CONTROL + 32:
+            require(
+                (i < at_read and phase == 0)
+                if t != 56
+                else (i > at_read and phase == 2),
+                "overwrite across queue boundary",
+            )
+            seen.append((a - p, n))
+    require(
+        phase == (0 if busy else 2)
+        and (
+            seen == expected
+            or (t == 44 and seen == [(8, 8), (16, 8), (24, 4), (28, 1)])
+        ),
+        ("overwrite stores", t, seen),
+    )
+
+
+def check_writes(t, staged, sequence, *, edit="LI"):
     # Capital letters describe manager/queue borrow changes and map writes.
     # s..e is a full queue slot. An imported memory move counts as one copy.
     first = "nse" in sequence
     slot = "QnseQ" if first else "QsenQ"
-    wanted = "M" + (slot + "LI" if t == 56 else "LI" + slot) + "M"
+    wanted = "M" + (slot + edit if t == 56 else edit + slot) + "M"
     require(
         sequence == wanted and not (first and staged), ("write sequence", t, sequence)
     )

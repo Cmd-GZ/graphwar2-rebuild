@@ -164,13 +164,17 @@ class ReplayRoom(RecorderSymbols, PlayerRoom):
     """Keep PlayerRoom's offline host for both mangling schemes."""
 
 
-def legacy_getters(m, registry, clock, game):
+def legacy_getters(m, registry, clock, game, *, weak_at=None):
     """Identify erased get_module<T> by the Rc returned for this client's registry."""
     check(m.rq(registry + 16) == 0 and clock != game, "registry or modules")
     wanted = {clock: ("T", "GraphwarTickHandler"), game: ("S", "GraphwarGameStateManager")}
     result = {}
-    for pc in m.sites(REGISTRY + "::get_module"):
-        rc = m.invoke(pc, registry + 24)
+    method, receiver = "::get_module", registry + 24
+    if weak_at is not None:
+        check(m.rq(weak_at) == registry, "weak registry")
+        method, receiver = "::get_module_wk", weak_at
+    for pc in m.sites(REGISTRY + method):
+        rc = m.invoke(pc, receiver)
         check(m.rq(registry + 16) == 0, "unbalanced registry")
         if not rc:
             continue
@@ -186,11 +190,11 @@ def legacy_getters(m, registry, clock, game):
 
 
 class Run:
-    def __init__(self, path: Path | None, data: Case, *, video=False):
+    def __init__(self, path: Path | None, data: Case, *, video=False, seed=77):
         self.inline_step = video and data.op == "step"
         self.player = bool(path)
         self.data = data
-        m = self.m = ReplayRoom(path, 77) if path else Client(77)
+        m = self.m = ReplayRoom(path, seed) if path else Client(seed)
         self.modules = m.rq(m.client + 64)
         check(m.rq(self.modules + 48) == 22, "registry size")
         self.h = m.managers[1] - 24

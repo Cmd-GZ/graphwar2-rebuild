@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 
 #[path = "support/event_sample.rs"]
 mod event_sample;
+#[path = "support/effect_replacements.rs"]
+mod effect_replacements;
 use event_sample::event_sample;
 
 use gw2_rebuild::_scaffold::events::{ALL_VARIANTS, Event};

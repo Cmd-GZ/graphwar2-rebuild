@@ -22,7 +22,7 @@ from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_RE
 import replay_injection_scope as replay
 from linux_oracle import LinuxOracle, _require as check
 from player_machine import DI, IP, SP
-from replay_injection_scope import Client, MASK, PlayerRoom, TESTS, U32, writeq
+from replay_injection_scope import Client, MASK, TESTS, U32, writeq
 
 MAX_READERS = (1 << 63) - 1
 # Values in the Tick subscription map, with the effect callback first, fifth or last.
@@ -68,11 +68,9 @@ class Trial(replay.Run):
             for i, start in enumerate(starts)
         }
         # Only change guest initialization. Use unmodified replay entry points, queues and traps.
-        with (
-            patch.object(replay, "Client", lambda _: SingleTLS(seed)),
-            patch.object(replay, "PlayerRoom", lambda p, _: PlayerRoom(p, seed)),
-        ):
-            super().__init__(path, replace(case, busy=hold if hold.startswith("tick-") else ""))
+        with patch.object(replay, "Client", SingleTLS):
+            data = replace(case, busy=hold if hold.startswith("tick-") else "")
+            super().__init__(path, data, seed=seed)
 
         m = self.m
         [row] = [a for a in LinuxOracle.buckets(m, m.handler + 8, 56) if m.rq(a) == 0]
@@ -86,7 +84,10 @@ class Trial(replay.Run):
             callbacks[m.rq(m.rq(a + 16) + 32)] = index
         self.order = tuple(callbacks.values())
         check(self.order == ORDERS[seed], ("Tick map order", seed, self.order))
-        if self.player:
+        if self.player and m.legacy:
+            clock, state = self.weak_targets["T"], self.weak_targets["S"]
+            effect = m.one(replay.arm_owner("GraphwarEffectManager") + "::tick")
+        elif self.player:
             weak = "::GraphwarModuleContainer>::get_module_wk::<gw2_rebuild::graphwar_"
             clock = m.pick(weak + "tick_handler::GraphwarTickHandler>")
             state = m.pick(weak + "game_state_manager::GraphwarGameStateManager>")
@@ -121,6 +122,9 @@ class Trial(replay.Run):
         self.fx = m.managers[14]
         if self.player:
             m.modules = self.client + 64
+            if m.legacy:
+                targets = replay.legacy_getters(m, self.modules, self.h, self.s, weak_at=m.modules)
+                self.weak_targets = {role: pc for pc, role in targets.items()}
         for eid, value in self.initial.items():
             m.step(44, value[:16] + struct.pack("<I", eid) + value[16:])
         self.initial_order = self.rows()

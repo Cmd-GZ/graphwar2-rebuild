@@ -24541,3 +24541,54 @@ cargo test --offline -p gw2-rebuild --lib removal_in_a_running_room_matches_the_
 cargo test --offline --test windows_broker_truth live_publications_reach_the_expected_room_and_leave_heartbeats_local
 unshare -Urn sh -ec 'ip link set lo up && .reference/venv/bin/python -B re/tools/server_live_scene.py --client "$1"' sh "$PLAYER"
 ```
+
+## 947. 重复编号会先改表还是先通知
+
+〔观测〕[旧键探针](../tools/effect_replacement_history.py)沿用 [§911](#911-桌面各版的特效读取和队列写入次序) 的 40 个桌面切片，另加 Android ARM64 2.0.60。先用标签 5（`NewConnection`）确认分派器的队列参数能接到 7，核对编号 123 和队列长度。Linux .45 与 Windows .45、.47、.48 直接传队列分配地址，其余 37 份先解引用。这是调用处的传参形式，不能单凭它还原形参类型。
+
+〔观测〕随后占住这条队列，另给管理器一条队列，替代模块查询和必要的外部复制调用。先由原件在预分配的空表上插入，保留原桶和表头，重设队列后用同一编号换值。三类事件各测立即与暂存、可写与被占用，41 份合计 492 对派发。两轮均无对分派器另一条队列及其参数槽的访存。246 次受控冲突只执行到借用报错调用点，未执行展开。
+
+| 事件 | 同键写入时点 | 管理器队列被占用时的表 | Linux .60 写点与冲突调用点 |
+|---|---|---|---|
+| 13 玩家 | 检查队列借用前 | 新连接号 | `0x442429`、`0x3e4c03` |
+| 44 普通特效 | 检查队列借用前 | 新位置、起点和种类 | `0x4420c5 / 0x4420ce`、`0x3e4c27` |
+| 56 实体特效 | 归还队列借用后 | 原种类 | `0x441f2a`、`0x3e4b61` |
+
+〔逐位，限受测字段〕[逐切片记录](../fixtures/effect_replacement_history.tsv)按分派、覆写和出错分列。表长仍为 1，表头、键和其他桶不变。成功时恰好一条新通知进入指定队列，含横坐标负零及纵坐标 `0x4038ff82fdc84013` 的原位型。冲突时两个目的区均未写。44 的末次写入在 Linux .53 第二份及 .54 分开写 4 和 1 字节，其余 39 份覆盖 8 字节。未比较末尾三字节填充。未测扩容、跨线程或输入被异步替换。
+
+### 947.1 两份管理器的行列依据
+
+〔观测〕按文件指针核对映像内 `Location`。玩家、[普通特效](../../src/graphwar_effect_manager.rs)、[实体特效](../../src/graphwar_entity_effect_manager.rs) 各有 241、152、158 个记录，同一位置在不同切片重复计。两份特效文件分别给出 `64:24、87:26、103:105、104:41` 与 `35:31、57:26、67:30、77:18`。部分切片没有第一项。普通特效的入队行号小于查找与借用时钟的行号，实体特效三处依次为设置、补发、移除。借用冲突的实际文件、行列及定位指针另从报错实参读取。
+
+〔推断〕据此把 `tick` 放在 `add_effect` 后，把 `send_all_info_events` 放在 `handle_entity_removed_event` 前。用同仓的命名习惯解释列号，如 `effect_manager.borrow_mut()` 和 `entity_effect_manager.borrow_mut()`。变量名、没有定位的辅助方法顺序和具体换行仍有其他解释。控制实验把移除键直接取自事件引用，1.99 下散列与比较期间两次读取原字段，违背原件 `0x478403` 在散列前取一次、在栈上保留副本的顺序。保留按值复制编号，补发也保留先借队列再读键值。
+
+〔观测〕[从 `067f2754` 导出](../tools/effect_replacement_build.sh)五份无 `re/` 玩家树。Linux、Android 用 rustc 1.96.0 和 1.99.1，Windows GNU 用 1.96.0。基线与仅替换两份管理器的候选各跑一轮。两类特效各有 18 个定位保留，基线分别在 `96/150/115/116`、`49/73/105/96` 行，候选全部命中上列对应行列。另见 29 个玩家定位。与目标切片保留哪些构造检查仍有区别。Linux 普通与录像玩家库另测，不计入五份。两轮的旧键行为均符合上表。
+
+〔观测〕[完整入站](../tools/effect_ingress.py)在五份原件、十份对照库和两份 Linux 玩家库各发布 11 条 44、6 条 56。Android 两组重建仍按 `12534` 读取，原件 `34125`，Linux 和 Windows 两轮均为 `12345`（编号见 [§826](#826-三条特效读取指令能否确定源码写法)）。Windows 原件可见独立 `add_effect`，这次两份 Windows 库都没走独立入口。C-40 的读取、传参与调用边界仍待核。旧键相容不解决这些差异。
+
+### 947.2 移除键与时钟的独立复查
+
+〔观测〕[实体特效检查](../tools/entity_effect_order.py)对 1.96 由具名移除方法定位实际取散列和删表的目标，登记时核对只遇到一个模块查询实例。1.99 经两个订阅回调进入。Linux 原件和六份库各核 24 次设置、6 次补发、8 次移除，含 3 次在报错入口停止。〔逐位〕77 条消息有效字段和每步表内容一致。只有 [Rust 测试](../tests/support/effect_replacements.rs) 在捕获借用异常后重借管理器，不能外推为原件的展开行为。
+
+〔观测〕`edf6a156` 之后，[回放驱动](../tools/replay_injection_scope.py)构造 `ReplayRoom`，旧的[特效监听检查](../tools/replay_tick_listener.py)仍替换 `PlayerRoom`，复跑四份 Linux 库在首个非 77 种子断言处停止。这四次未计通过。改为显式传种子，普通回放驱动默认仍为 77。1.96 的两个弱查询用实际返回的管理器识别。保留种子、回调顺序和借用断言，分别复跑两版本的基线和候选。每份 102 组（含 54 次预期冲突）、132 次进入、63 次读时钟、720 次读桶，访问序列均与原件一致。另跑普通回放注入，两份候选和常规库各比 52 例，录像库比 68 例。
+
+```bash
+P=.reference/venv/bin/python
+B=$(mktemp -d "$PWD/.reference/effect-compare.XXXXXXXX")
+for p in arm96 arm99 linux96 linux99 win96; do
+    bash re/tools/effect_replacement_build.sh "$p" "$B/$p" || exit 1
+done
+"$P" -B re/tools/desktop_effect_history.py --check
+"$P" -B re/tools/effect_replacement_history.py --check
+"$P" -B re/tools/effect_replacement_history.py --players "$B"
+L=()
+for f in "$B"/linux{96,99}/{baseline,candidate}.so; do
+    L+=(--player "$f")
+    "$P" -B re/tools/replay_tick_listener.py --check --strict-clock --drain --player "$f" || exit 1
+done
+"$P" -B re/tools/entity_effect_order.py --check --negative "${L[@]}"
+"$P" -B re/tools/effect_ingress.py --check --negative "${L[@]}" \
+    --player "$B/arm96/baseline.so" --player "$B/arm96/candidate.so" \
+    --player "$B/arm99/baseline.so" --player "$B/arm99/candidate.so" \
+    --windows-player "$B/win96/baseline.dll" --windows-player "$B/win96/candidate.dll"
+```

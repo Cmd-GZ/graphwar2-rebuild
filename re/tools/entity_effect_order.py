@@ -8,11 +8,11 @@ import argparse
 from pathlib import Path
 from struct import pack, unpack
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_64
+from capstone import Cs, CS_ARCH_X86, CS_MODE_64, CS_OP_IMM
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 from linux_oracle import REF_DIR, LinuxOracle, _require as check
 from manager_callbacks import seed_map
-from player_machine import DI, SI, DX, IP, SP, Machine
+from player_machine import DI, SI, DX, IP, SP, Machine, rustc_196
 
 TAG, BUSY = 1 << 63, (1 << 64) - 1
 A, B = 0x7312ACBA, 0x7312ACFF  # Same H2 and start index 31 with seeds 11, 22.
@@ -112,6 +112,31 @@ def setter_sites(vm):
     print(len(blocks), "Linux setter call sites")
 
 
+def legacy_calls(vm, remove):
+    # Rust 1.96 omits the type parameters from legacy symbol names. Resolve
+    # the actual hash and remove_entry targets from the named method.
+    end = min(pc for pc, n in vm.symbols if pc > remove)
+    check(end - remove < 1024, "unexpected method span")
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    md.detail = True
+    direct = {
+        i.operands[0].imm
+        for i in md.disasm(vm.rd(remove, end - remove), remove)
+        if i.mnemonic in ("call", "jmp") and i.operands[0].type == CS_OP_IMM
+    }
+    [key] = {
+        pc
+        for pc, n in vm.symbols
+        if pc in direct and n == "core::hash::BuildHasher::hash_one"
+    }
+    [helper] = {
+        pc
+        for pc, n in vm.symbols
+        if pc in direct and n == "hashbrown::raw::RawTable<T,A>::remove_entry"
+    }
+    return key, helper
+
+
 class Probe:
     def __init__(self, linux, vm, old, hashes):
         self.vm, self.old, self.ref = vm, old, vm is linux
@@ -123,35 +148,56 @@ class Probe:
         # The optimized player can inline both methods. Enter its two
         # subscribers with a real Weak and verify the owner counts on return.
         callback = OWNER + "subscribe_to_events_event_handler::"
-        self.send = site(0x4782F0, callback + "{closure#0}")
-        self.remove = site(0x4783F0, callback + "{closure#1}")
+        legacy = not self.ref and rustc_196(vm.binary_file)
+        self.methods = legacy or self.ref
+        if legacy:
+            self.send = vm.pick(TYPE + "::send_all_info_events")
+            self.remove = vm.pick(TYPE + "::handle_entity_removed_event")
+        else:
+            self.send = site(0x4782F0, callback + "{closure#0}")
+            self.remove = site(0x4783F0, callback + "{closure#1}")
         # In the 1.99 inline subscriber the payload load can precede both
         # the RefCell borrow and the tag check. Pin the two consecutive loads.
         self.prefetch = None
-        if not self.ref:
+        if not self.methods:
             entry = vm.rd(self.remove, 112)
             loads = bytes.fromhex("48 8b 0e 8b 46 08")
             if loads in entry:
                 check(entry.count(loads) == 1 and not old, "ambiguous removal prefetch")
                 self.prefetch = self.remove + entry.index(loads) + 3
-        self.remote = site(
-            0x3E2830, "::GraphwarRemoteEventHandler>::handle_server_remote_event"
-        )
-        self.lookup = site(0x46DAE0, "::get_module_wk::<" + TYPE + ">")
-        self.hash = site(0x47DEC0, "BuildHasher>::hash_one::<&u32>")
-        self.add = site(0x3D3530, "::GraphwarEventQueue>::add_event")
+        if legacy:
+            self.remote = vm.pick(
+                "::GraphwarRemoteEventHandler::handle_server_remote_event"
+            )
+            self.add = vm.pick("::GraphwarEventQueue::add_event")
+            self.hash, remove_entry = legacy_calls(vm, self.remove)
+            self.helpers = {remove_entry}
+            self.lookups = {
+                pc
+                for pc, n in vm.symbols
+                if n.endswith("::GraphwarModuleContainer::get_module_wk")
+            }
+            check(self.lookups, "missing registry lookups")
+        else:
+            self.remote = site(
+                0x3E2830, "::GraphwarRemoteEventHandler>::handle_server_remote_event"
+            )
+            self.lookups = {site(0x46DAE0, "::get_module_wk::<" + TYPE + ">")}
+            self.hash = site(0x47DEC0, "BuildHasher>::hash_one::<&u32>")
+            self.add = site(0x3D3530, "::GraphwarEventQueue>::add_event")
+            self.helpers = (
+                {0x486AC0}
+                if self.ref
+                else {
+                    p
+                    for p, n in vm.symbols
+                    if "RawTable<(u32, gw2_rebuild::graphwar_effect_manager::EffectType)>>::remove_entry"
+                    in n
+                }
+            )
         self.busy = site(0x9252F0, "core::cell::panic_already_borrowed")
         self.panic = site(0x925660, "core::panicking::panic")
-        self.helpers = (
-            {0x486AC0}
-            if self.ref
-            else {
-                p
-                for p, n in vm.symbols
-                if "RawTable<(u32, gw2_rebuild::graphwar_effect_manager::EffectType)>>::remove_entry"
-                in n
-            }
-        )
+        self.visited = set()
         self.rc, self.q, self.e, self.mod, self.qp, self.buf, self.tmp = [
             vm.alloc(sz) for sz in (96, 88, 72, 8, 8, 64 * 72, 64 * 72)
         ]
@@ -167,12 +213,12 @@ class Probe:
         self.hooks = []
         for pc in {self.hash, self.add, self.busy, self.panic, *self.helpers}:
             self.hooks.append(vm.uc.hook_add(UC_HOOK_CODE, self.code, begin=pc, end=pc))
-        vm.hooks[self.lookup] = self.get_module
-        self.hooks.append(
-            vm.uc.hook_add(
-                UC_HOOK_CODE, vm._dispatch, begin=self.lookup, end=self.lookup
+        for lookup in self.lookups:
+            check(lookup not in vm.hooks, "lookup already intercepted")
+            vm.hooks[lookup] = self.get_module
+            self.hooks.append(
+                vm.uc.hook_add(UC_HOOK_CODE, vm._dispatch, begin=lookup, end=lookup)
             )
-        )
         self.hooks.append(
             vm.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, self.memory)
         )
@@ -182,6 +228,7 @@ class Probe:
 
     def get_module(self, u):
         check(self.op == "set" and u.reg_read(DI) == self.mod, "module lookup")
+        self.visited.add(u.reg_read(IP))
         self.log.append("lookup")
         self.vm.wr(self.rc, words(2))
         return self.rc
@@ -286,7 +333,7 @@ class Probe:
         vm.wr(self.e, (words(TAG + tag) + pack("<IB", k, value)).ljust(72, b"\0"))
         if op == "set":
             vm.invoke(self.remote, self.e, self.qp, self.mod)
-        elif not self.ref:
+        elif not self.methods:
             vm.invoke(self.send if op == "send" else self.remove, self.env, self.e)
         elif op == "send":
             vm.invoke(self.send, self.rc + 24)
@@ -306,7 +353,10 @@ class Probe:
         if failure:
             prefix = ["lookup"] if op == "set" else []
             if failure == "panic" and self.prefetch is not None:
-                check(self.sites["remove.input"][-1] == hex(self.prefetch), "payload prefetch")
+                check(
+                    self.sites["remove.input"][-1] == hex(self.prefetch),
+                    "payload prefetch",
+                )
                 print("wrong-tag input read before panic", hex(self.prefetch))
                 prefix.append("input")
             expected = ["panic"] if failure == "panic" else ["blocked", "busy"]
@@ -391,7 +441,12 @@ class Probe:
         step("set", B, 0, failure="busy")
         for hook in self.hooks:
             self.vm.uc.hook_del(hook)
-        del self.vm.hooks[self.lookup]
+        for lookup in self.lookups:
+            del self.vm.hooks[lookup]
+        check(
+            len(self.visited) == 1 and self.visited <= self.lookups,
+            ("lookup", self.visited),
+        )
         print(
             "previous" if self.old else "strict",
             {name: list(dict.fromkeys(vals)) for name, vals in self.sites.items()},
