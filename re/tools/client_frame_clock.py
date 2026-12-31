@@ -278,8 +278,8 @@ class Run:
                 check(p == self.h + 24)
             if name in ("get", "bot"):
                 check(p == self.reg + 24)
-                # The player calls get_module inside get_module_wk. The original
-                # inlines the inner lookup. Count the weak acquisition once.
+                # Older player builds called get_module from get_module_wk.
+                # Count one weak acquisition in either form.
                 if name == "get" and m.rq(self.reg) > 1:
                     check(self.actions[-1][0] == "get_wk")
                     return

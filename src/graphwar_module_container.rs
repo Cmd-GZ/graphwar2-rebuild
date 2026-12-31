@@ -1,50 +1,35 @@
-//! Type-erased module registry (`GraphwarModuleContainer`) storing shared
-//! `Rc<RefCell<M>>` game managers keyed by `TypeId`.
-//!
-//! Both client and embedded server containers own their manager singletons through
-//! this table while managers hold a `Weak<RefCell<Self>>` back-reference for
-//! cross-manager lookups without forming strong reference cycles.
-//!
-//! Managers are registered once during container initialization and queried by concrete type.
-//! Lookups downcast the type-erased `Rc<dyn Any>` handle back to `Rc<RefCell<M>>`.
+//! Client and room managers, keyed by their concrete type.
 
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
-/// Type-erased registry mapping each manager type `M` to its shared `Rc<RefCell<M>>`.
 #[derive(Default)]
 pub struct GraphwarModuleContainer {
-    /// Registered manager instances indexed by concrete `TypeId`.
     modules: HashMap<TypeId, Rc<dyn Any>>,
 }
 
 impl GraphwarModuleContainer {
-    /// Creates an empty module container.
     pub fn new() -> Self {
-        Self {
-            modules: HashMap::new(),
-        }
+        Self { modules: HashMap::new() }
     }
 
-    /// Registers `module` under `TypeId::of::<M>()`, replacing and dropping any previous instance.
     pub fn add_module<M: 'static>(&mut self, module: Rc<RefCell<M>>) {
-        // Keep the incoming handle alive until the replaced entry is dropped.
+        // Retain the input until the replaced instance has been dropped.
         self.modules.insert(TypeId::of::<M>(), module.clone());
     }
 
-    /// Looks up the registered manager of type `M` and returns a cloned strong reference.
     pub fn get_module<M: 'static>(&self) -> Option<Rc<RefCell<M>>> {
-        let any: &Rc<dyn Any> = self.modules.get(&TypeId::of::<M>())?;
-        Rc::clone(any).downcast::<RefCell<M>>().ok()
+        let module = self.modules.get(&TypeId::of::<M>())?;
+        module.clone().downcast::<RefCell<M>>().ok()
     }
 
-    /// Upgrades a weak container handle, borrows the container immutably, and looks up `M`.
     pub fn get_module_wk<M: 'static>(container: &Weak<RefCell<Self>>) -> Option<Rc<RefCell<M>>> {
-        let this = container.upgrade()?;
-        let guard = this.borrow();
-        guard.get_module::<M>()
+        let parent = container.upgrade()?;
+        let guard = parent.borrow();
+        let module = guard.modules.get(&TypeId::of::<M>())?;
+        module.clone().downcast::<RefCell<M>>().ok()
     }
 
     /// Returns the number of registered modules.

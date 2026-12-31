@@ -1820,8 +1820,25 @@ impl LiveGameClient {
     }
 
     pub fn team_overview(&self) -> crate::graphwar_draw_util::TeamOverview {
+        use crate::graphwar_draw_util::TeamOverview;
+        use crate::graphwar_turn_manager::GraphwarTurnManager;
+
+        // This handle belongs to one session even if the backend has reconnected.
         let modules = self.remote_host.modules().upgrade().unwrap();
-        crate::graphwar_draw_util::GraphwarDrawUtil::from_modules(&modules)
+        let local = modules.borrow().get_module::<GraphwarLocalPlayerManager>().unwrap();
+        let bots = modules.borrow().get_module::<ComputerPlayers>().unwrap();
+        let teams = modules.borrow().get_module::<GraphwarTeamManager>().unwrap();
+        let turns = modules.borrow().get_module::<GraphwarTurnManager>().unwrap();
+        let current = turns.borrow().get_current_turn_players();
+        let mut overview = TeamOverview::default();
+        for &id in &local.borrow().player_ids {
+            let team = teams.borrow().get_team(id);
+            let on_turn = current.contains(&id);
+            if !bots.borrow().is_computer_player(id) {
+                overview.include_local(team, on_turn);
+            }
+        }
+        overview
     }
 
     pub fn mirror_x(&self) -> bool {

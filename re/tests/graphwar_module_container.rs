@@ -626,3 +626,33 @@ fn lookup_is_purely_type_based() {
     assert_eq!(a.len(), 1);
     assert_eq!(b.len(), 1);
 }
+
+#[test]
+fn repeated_registration_and_lookup_keep_the_source_container() {
+    fn session(id: u32) -> Rc<RefCell<GraphwarModuleContainer>> {
+        let registry = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        let value = Rc::new(RefCell::new(id));
+        let mut table = registry.borrow_mut();
+        table.add_module(value.clone());
+        table.add_module(value.clone());
+        assert_eq!(Rc::strong_count(&value), 2);
+        drop(table);
+        registry
+    }
+
+    let old = session(1);
+    let weak = Rc::downgrade(&old);
+    let held = GraphwarModuleContainer::get_module_wk::<u32>(&weak).unwrap();
+    {
+        let _registered = old.borrow();
+        let _busy = held.borrow_mut();
+        let same = GraphwarModuleContainer::get_module_wk::<u32>(&weak).unwrap();
+        assert!(Rc::ptr_eq(&held, &same));
+        assert_eq!(Rc::strong_count(&old), 1);
+    }
+    drop(old);
+    let next = session(2);
+    assert!(GraphwarModuleContainer::get_module_wk::<u32>(&weak).is_none());
+    let new = GraphwarModuleContainer::get_module_wk::<u32>(&Rc::downgrade(&next)).unwrap();
+    assert_eq!((*held.borrow(), *new.borrow()), (1, 2));
+}

@@ -3,7 +3,6 @@
 use crate::graphwar_computer_player_manager::ComputerPlayers;
 use crate::graphwar_game_client::GraphwarGameClient;
 use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_turn_manager::GraphwarTurnManager;
 
@@ -15,6 +14,30 @@ pub struct TeamOverview {
     pub has_local_team2: bool,
     pub team1_on_turn: bool,
     pub team2_on_turn: bool,
+}
+
+pub struct GraphwarDrawUtil;
+impl GraphwarDrawUtil {
+    pub fn get_team_overview(client: Option<&GraphwarGameClient>) -> TeamOverview {
+        let mut overview = TeamOverview::default();
+        if let Some(client) = client {
+            let local_player_manager = client.get_module::<GraphwarLocalPlayerManager>();
+            let bot_manager = client.get_module::<ComputerPlayers>();
+            let team_manager = client.get_module::<GraphwarTeamManager>();
+            let turn_manager = client.get_module::<GraphwarTurnManager>();
+            let current_turn_players = turn_manager.borrow().get_current_turn_players();
+
+            for player_id in local_player_manager.borrow().player_ids.iter() {
+                let team = team_manager.borrow().get_team(*player_id);
+                let on_turn = current_turn_players.contains(player_id);
+                let is_bot = bot_manager.borrow().is_computer_player(*player_id);
+                if !is_bot {
+                    overview.include_local(team, on_turn);
+                }
+            }
+        }
+        overview
+    }
 }
 
 impl TeamOverview {
@@ -39,38 +62,5 @@ impl TeamOverview {
             }
             None => {}
         }
-    }
-}
-
-pub struct GraphwarDrawUtil;
-
-impl GraphwarDrawUtil {
-    pub fn get_team_overview(client: Option<&GraphwarGameClient>) -> TeamOverview {
-        let Some(client) = client else {
-            return TeamOverview::default();
-        };
-        Self::from_modules(&client.modules)
-    }
-
-    pub(crate) fn from_modules(modules: &std::cell::RefCell<GraphwarModuleContainer>) -> TeamOverview {
-        let mut overview = TeamOverview::default();
-        let local = modules.borrow().get_module::<GraphwarLocalPlayerManager>().unwrap();
-        let bots = modules.borrow().get_module::<ComputerPlayers>().unwrap();
-        let teams = modules.borrow().get_module::<GraphwarTeamManager>().unwrap();
-        let turns = modules.borrow().get_module::<GraphwarTurnManager>().unwrap();
-        let current = turns.borrow().get_current_turn_players();
-        for player in &local.borrow().player_ids {
-            let (id, team) = {
-                let teams = teams.borrow();
-                let id = *player;
-                (id, teams.get_team(id))
-            };
-            let on_turn = current.contains(player);
-            // Computer-controlled players do not contribute to local human orientation flags.
-            if !bots.borrow().is_computer_player(id) {
-                overview.include_local(team, on_turn);
-            }
-        }
-        overview
     }
 }
