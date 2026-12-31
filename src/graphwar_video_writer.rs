@@ -19,8 +19,8 @@ pub struct GraphwarVideoWriter {
     timestamp: Timestamp,
     width: i32,
     height: i32,
-    frame_width: i32,
-    frame_height: i32,
+    frame_width: u32,
+    frame_height: u32,
     summary: bool,
 }
 
@@ -39,8 +39,8 @@ impl GraphwarVideoWriter {
             timestamp: Timestamp::ZERO,
             width,
             height,
-            frame_width,
-            frame_height,
+            frame_width: frame_width as u32,
+            frame_height: frame_height as u32,
             summary,
         }
     }
@@ -138,7 +138,12 @@ impl GraphwarVideoWriter {
     ) -> io::Result<()> {
         let mut cursor = Cursor::new(Vec::new());
         let mut muxer = Mp4Muxer::new(&mut cursor);
-        muxer.init_video(self.frame_width, self.frame_height, false, TRACK_NAME);
+        muxer.init_video(
+            self.frame_width.try_into().unwrap(),
+            self.frame_height.try_into().unwrap(),
+            false,
+            TRACK_NAME,
+        );
         muxer.write_video_with_fps(&self.stream, FPS);
         muxer.close();
         cursor.set_position(0);

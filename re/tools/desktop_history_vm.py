@@ -3,6 +3,7 @@
 import re
 import subprocess
 from dataclasses import dataclass
+from functools import cached_property
 from hashlib import sha256
 from struct import pack, unpack, unpack_from
 
@@ -63,6 +64,15 @@ class Image:
     location: int | None
     base: int
     producer: str
+    mac_rebased: bool = False
+
+    @cached_property
+    def mac_file_slots(self):
+        listing = subprocess.check_output(
+            ["llvm-objdump", "--macho", "--dyld-info", "--rebase", "-"],
+            input=mac_slice(self),
+        ).decode()
+        return file_slots(listing)
 
     @property
     def early(self):
@@ -117,13 +127,17 @@ def mac_copies(img):
     return mac_stubs(img, {"_memcpy", "_memmove"})
 
 
-def mac_stubs(img, wanted):
-    if not isinstance(img, Image) or not img.tag.startswith("m"):
-        return {}
+def mac_slice(img):
     row = releases()[img.tag]
     blob = release_path(row, RUST).read_bytes()
     require(sha256(blob).hexdigest() == row["rust_sha256"], img.tag)
-    buf = mac_inputs(blob, img.tag)[img.arch]
+    return mac_inputs(blob, img.tag)[img.arch]
+
+
+def mac_stubs(img, wanted):
+    if not isinstance(img, Image) or not img.tag.startswith("m"):
+        return {}
+    buf = mac_slice(img)
     lines = subprocess.check_output(
         ["llvm-objdump", "--macho", "--indirect-symbols", "-"], input=buf
     ).decode()
@@ -135,15 +149,58 @@ def mac_stubs(img, wanted):
     }
 
 
-def source_locations(img, names):
-    """Collect complete Location records for exact filenames in the mapped image."""
-    require(names and len(set(names.values())) == len(names), "duplicate owner")
+def file_slots(listing):
+    """Index local __const rebases. Classic entries already hold the target VA."""
+    slots = {}
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) < 2 or fields[1] != "__const":
+            continue
+        if len(fields) == 4 and fields[3] == "pointer":
+            target = None
+        elif len(fields) == 6 and fields[4] == "rebase":
+            target = int(fields[3], 16), int(fields[5], 16)
+        elif len(fields) >= 5 and fields[4] == "bind":
+            continue
+        else:
+            raise ValueError(("unexpected Mach-O slot", line))
+        slot = int(fields[2], 16)
+        require(slot not in slots, ("duplicate Mach-O slot", slot))
+        slots[slot] = target
+    require(slots, "missing Mach-O __const rebases")
+    return slots
+
+
+def file_address(img, slot, raw):
+    # Follow the rebase at this location. The chain distance varies, and an
+    # unrelated integer with the same high bits is not a pointer.
+    if not isinstance(img, Image) or not img.tag.startswith("m"):
+        return raw
+    slots = img.mac_file_slots
+    if slot not in slots:
+        return None
+    pair = slots[slot]
+    if pair is None:
+        return raw
+    expected = pair[1] if img.mac_rebased else pair[0]
+    require(expected == raw, ("changed Mach-O slot", slot))
+    return pair[1]
+
+
+def read_location(img, slot):
+    raw, size, line, col = unpack("<QQII", img.vm.mem_read(slot, 24))
+    path = file_address(img, slot, raw)
+    require(path is not None, ("unrelocated Location", slot))
+    return path, size, line, col
+
+
+def location_rows(img, names):
+    """Yield physical records, including separate copies of the same line and column."""
     size_pattern = re.compile(
         b"|".join(
             re.escape(pack("<Q", n)) for n in sorted({len(name) for name in names})
         )
     )
-    found = {k: {} for k in names.values()}
     blocks = [(lo, hi + 1) for lo, hi, _ in img.vm.mem_regions()]
     step = 1 << 20
     for lo, hi in blocks:
@@ -155,15 +212,24 @@ def source_locations(img, names):
                 if i < 8 or i + 16 > len(raw) or start + i >= a + step:
                     continue
                 ptr, n, r, c = unpack_from("<QQII", raw, i - 8)
-                if img.tag.startswith("m") and ptr >> 48 == 0x30:
-                    ptr -= 0x30000000000000
+                ptr = file_address(img, start + i - 8, ptr)
+                if ptr is None:
+                    continue
                 if not any(x <= ptr and ptr + n <= y for x, y in blocks):
                     continue
                 key = bytes(img.vm.mem_read(ptr, n))
                 if key in names:
-                    result = found[names[key]]
-                    require((r, c) not in result, ("duplicate", img.tag, r, c))
-                    result[r, c] = start + i - 8
+                    yield key, r, c, start + i - 8
+
+
+def source_locations(img, names):
+    """Require a unique Location for each file, line and column."""
+    require(names and len(set(names.values())) == len(names), "duplicate owner")
+    found = {k: {} for k in names.values()}
+    for key, r, c, slot in location_rows(img, names):
+        result = found[names[key]]
+        require((r, c) not in result, ("duplicate", img.tag, r, c))
+        result[r, c] = slot
     return found
 
 

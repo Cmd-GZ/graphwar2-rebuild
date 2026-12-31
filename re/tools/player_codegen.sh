@@ -79,11 +79,15 @@ fi
 cd "$out/source"
 
 build_variant() {
-    local name=$1 previous=none log=$out/$1.log
+    local name=$1 previous=none log=$out/$1.log features=player-build
     shift
+    if [[ ${1:-} == --video-codecs ]]; then
+        features+=,video-codecs
+        shift
+    fi
     if [[ -s "$lib" ]]; then previous=$(stat -c '%i/%y/%s' -- "$lib"); fi
     "$tc/bin/cargo" rustc --locked --offline --release -p gw2-rebuild --lib \
-        --no-default-features --features player-build "${target[@]}" -- "$@" >"$log" 2>&1 \
+        --no-default-features --features "$features" "${target[@]}" -- "$@" >"$log" 2>&1 \
         || { tail -n 20 "$log" >&2; return 1; }
     grep -q 'Finished .*release' "$log"
     if grep -m 4 -E '^warning:|^error:' "$log"; then return 1; fi

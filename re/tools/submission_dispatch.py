@@ -9,10 +9,9 @@ from csv import DictReader
 from pathlib import Path
 import pending_fire_history as f
 from opening_history import AND
-from struct import unpack
 from unicorn import UC_MEM_WRITE, arm64_const as arm
 from itch_reference import require
-from desktop_history_vm import EVENT, HIGH, LOOKUP, WEAK, Image, images
+from desktop_history_vm import EVENT, HIGH, LOOKUP, WEAK, Image, images, read_location
 from pending_fire_history import Report, q, G, SP, END
 
 
@@ -43,9 +42,7 @@ class Dispatch(Report):
             u.reg_write(self.pc, pc + n)
         else:
             self.mark("stop")
-            path, size, line, column = unpack("<QQII", u.mem_read(a, 24))
-            if self.img.tag.startswith("m") and path >> 48 == 0x30:
-                path -= 0x30000000000000
+            path, size, line, column = read_location(self.img, a)
             self.loc = line, column
             self.fail = dst
             require(

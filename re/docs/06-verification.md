@@ -25083,3 +25083,80 @@ for t in server_constructor_loans subscription_prototypes; do
   "$P" -B "re/tools/$t.py" --check "${libs[@]}"
 done
 ```
+
+## 967. Mac 同一源码位置的文件指针
+
+〔观测〕[位置收集器](../tools/desktop_history_vm.py)原先把高 16 位等于 `0x30` 的字统一减去一个常量。早期链式重定位的步距会变化。2.0.45、.47、.48 Intel 的 `graphwar_audio_control.rs:253:99` 和 .50 Intel 的 `button_manager.rs:29:26`、`graphwar_ad_switch.rs:45:1` 都用 `0x50`。以 .45 为例，槽 `0x69b2d8` 的字 `0x50000000546fe4` 指向 `0x546fe4`。仅凭字值还会误收没有重定位记录的同值整数。
+
+〔逐位，限位置记录〕改查每个 `__const` 槽的本地重定位。[独立遍历](../tools/mac_location_history.py)从 7 个切片的 `LC_DYLD_CHAINED_FIXUPS` 按格式 6 走链，与 LLVM 列出的 156,950 个槽逐个核对。另 12 个切片使用经典重定位。19 个切片的项目路径记录从 38,464 条补到 38,469 条。同一切片内按文件、行、列合并重复项后为 38,407 个位置。多出的 62 份拷贝仍保留各自地址。要求位置唯一的查询遇到重复时继续报错。
+
+〔观测〕开局代码有时在模拟器已写回重定位结果后才读位置。分别按原始字和写回字核对，开局所用游戏状态、回合管理器分别读到 3,891 和 855 条，早期切片复读 1,722 条中有 1,716 个字改变，三元组均不变。合成的链式 `0x30`、`0x50` 和经典指针各设一对同值异址记录，只有实际带重定位的槽获接受。
+
+〔观测〕重跑特效 40 个切片的 120 条路径、待发函数 41 个映像各 10 次分派和提交处理各 4 个位置，结果与修正前一致。开局、同步、队列发布、名册和士兵数各自按原样本复核。新增五条属于定位资料，未据此新增五个源码函数。
+
+## 968. 嗡鸣插值的折回和末次加法
+
+〔观测〕[分段执行](../tools/audio_pcm_history.py)覆盖桌面 40 个映像与 Android arm64 2.0.60。早期 16 个映像在读取第二项时有单独的越界出口。自 2.0.53 起的 25 个映像在这一段只保留波形为空时的取余失败位置 `170:19`。Linux 2.0.60 的 `GraphwarAudioControl::process` 在 `0x4c08eb` 读第一项，`0x4c091b` 取带符号小数，`0x4c0921..0x4c093a` 把末尾的下一项折回开头，随后直接读取。
+
+〔观测〕41 个发行映像在两项加权和之后都再加正零。2.0.60 的末次加法分别在 Linux `0x4c096d`、Windows `0x1800d04e0`、macOS Intel `0x55c12`、arm64 `0xf7ef0` 和 Android `0x4c5914`。以 `38209e57` 为基线，六份旧玩家库多了 `182:28` 的检查，少了末次加法。改用 `(idx + 1) % len` 并补加 `0.0` 后，六份新库都保留相等时折回、直接读第二项和末次加法。两份新 ARM 库在两次加法之间用 `movi` 清零，核对加数时兼查寄存器和常量内存。
+
+〔逐位，限样本〕每个映像都查空波形停止点，并用长度 1、2、3、7 交叉 18 种相位。每例的两个下标和输出 `f32` 位型与同一逐步舍入参照一致，含旧玩家库。另在有末次加法的映像中把第一个和单独设为负零，结果均为正零。未证明这种人为中间值可由实际波形产生。外部 `fmodf` 由探针按实参代答，未使用音频设备。
+
+〔未知〕28 个发行映像调用外部取余时已读取一项，另 13 个在内部计算。每组四份桌面玩家库在调用前读取零项，两份 ARM 库在内部计算。源码先写第一次读取。只凭本次指令调度不能唯一还原源表达式，未认定这些调用次序一致。
+
+## 969. 音频观察器怎样确认首尾帧
+
+〔观测〕[逐帧观察器](../tools/audio_frame_scene.py)要求脚本依次报告开始安装和安装完成，再让等待中的合成场景继续。入口与出口按同一次调用配对，弱回调在原序列中核对所属根帧。拒绝缺安装标记、只有出口、解析方法前已有非空采样、非有限采样和跨帧回调。仅界面路径仍不安装观察器。
+
+〔逐位，限公共区间〕Linux 2.0.60 与两份调试库各跑水平线和斜线，安装延迟分别为 0 与 550 ms。下表每格依次是原版、复原端和两侧共有的立体声帧数。只比较较短端覆盖的区间，每对在该区间内逐字相同。
+
+| 复原端 | 延迟 ms | 水平线 | 斜线 |
+| --- | ---: | --- | --- |
+| 研究调试 | 0 | 4991 / 3583 / 3583 | 10879 / 10879 / 10879 |
+| 研究调试 | 550 | 3583 / 4094 / 3583 | 10879 / 10879 / 10879 |
+| 无 `re/` 玩家调试 | 0 | 4991 / 4991 / 4991 | 10879 / 10879 / 10879 |
+| 无 `re/` 玩家调试 | 550 | 4991 / 4991 / 4991 | 10879 / 11007 / 10879 |
+
+〔观测〕16 次执行各见 24 次直接弱回调、3 帧尚无客户端、9 帧暂停、4 个单发时刻。每次分别拒绝 5 个删帧和 6 个回调移帧反例。普通和带录像的优化玩家库另跑两种场景，只对照界面。〔未知〕C-32 原始入口异常未复现。采样总长度随调度变化，不能补判旧日志的线程、挂接时刻或缺失原因。
+
+## 970. 录像写入前先检查哪个尺寸
+
+〔观测〕[录像入口](../tools/video_mux_dimensions.py)核对早期 16 个桌面映像的 `60:37`、`124:41`、`153:56`、`153:93`，其余 24 个桌面映像及 Android 2.0.60 各向后移一行。Linux 2.0.60 在 `0x4f0610` 的写入路径中，初始化 `0x461470` 前有两个失败位置。顺序为补齐后的宽、高。旧版只有编码器构造和像素访问两处。12 个不带录像的构建中核对根节点源码路径为阳性，同时未找到录像写入器的源码路径，未计作录像验收。
+
+〔观测〕取构造器的 38 组头字段和额外 10 组人工尺寸。Linux 原件和两份新库在第一批均有 12 组进入解包失败，26 组到初始化。第二批 7 组解包失败，含宽高同时置高位且先报宽的例子。两份旧库分别为 0、0 组失败。这里停在初始化、检查失败或解包失败入口，未为极大尺寸分配画布，也未声称玩家能实际触发这些值。
+
+〔推断〕保留对外的有符号视口与偶数尺寸接口，补齐后的两个私有字段用 `u32`，调用封装器时按顺序尝试转换为 `i32`。新库增加 `142:41` 与 `143:42`，行列与原件有别。控制流和头字段不足以唯一决定原版类型声明。常规帧另跑 `graphwar_video_writer` 的 5 项回归，含原件编码结果对照。
+
+## 971. 复跑媒体和位置检查
+
+本节修订以 `38209e57` 为源基线。后续可将 `MEDIA_REVISION` 设成本节提交的完整哈希。每种配置使用独立的新目录。四份录像库中的两个来自干净导出，两个来自完整仓库。仅在有本地发行包、工具链及对应依赖时执行。
+
+```bash
+set -eu
+P=.reference/venv/bin/python
+OUT=$(mktemp -d "$PWD/.reference/media.XXXXXXXX")
+for t in mac_location_history desktop_effect_history pending_fire_history submission_dispatch \
+    opening_history opening_sync_history queue_publication roster_history soldier_count_history; do
+  "$P" -B "re/tools/$t.py" --check
+done
+for p in linux99 linux96 linux96v0 arm96 arm99 win96 video99; do
+  bash re/tools/media_path_build.sh "$p" "$OUT/$p"
+done
+"$P" -B re/tools/audio_pcm_history.py --check --negative --players "$OUT"
+"$P" -B re/tools/video_mux_dimensions.py --check --pairs "$OUT" \
+  --previous "$OLD_VIDEO_LIB" --player "$NEW_VIDEO_LIB"
+cargo test --locked --offline -p gw2-re --test graphwar_video_writer
+cargo test --locked --offline -p gw2-re --features gdext-bindings --test graphwar_video_writer
+```
+
+`OLD_VIDEO_LIB`、`NEW_VIDEO_LIB` 分别取基线和本节完整工作区的 `cargo build --offline --locked --release -p gw2-rebuild --features player-build` 产物。两份调试目录分别使用完整仓库的 `--features gdext-bindings` 和独立导出目录的 `--no-default-features --features player-build`。每份客户端先完成导入，按本次对应产物替换动态库。普通优化玩家目录使用 `--release --no-default-features --features player-build`。
+
+```bash
+for ms in 0 550; do
+  "$P" -B re/tools/audio_frame_scene.py --check --negative --install-delay-ms "$ms" --client "$DEBUG_CLIENT"
+  "$P" -B re/tools/audio_frame_scene.py --check --negative --install-delay-ms "$ms" --player --client "$DEBUG_PLAYER"
+done
+for client in "$PLAYER" "$VIDEO_PLAYER"; do
+  "$P" -B re/tools/audio_frame_scene.py --check --ui-only --client "$client"
+done
+```

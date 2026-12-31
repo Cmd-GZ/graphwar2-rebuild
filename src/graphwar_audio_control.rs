@@ -178,9 +178,9 @@ pub fn sample_humm_pcm_i16(samples: &[i16], phase: f32) -> f32 {
     let idx = (phase as usize) % len;
     let s0 = normalize_pcm(samples[idx]);
     let frac = phase % 1.0;
-    let next = if idx + 1 == len { 0 } else { idx + 1 };
+    let next = (idx + 1) % len;
     let s1 = normalize_pcm(samples[next]);
-    (1.0_f32 - frac) * s0 + frac * s1
+    (1.0_f32 - frac) * s0 + frac * s1 + 0.0
 }
 
 fn humm_sample(

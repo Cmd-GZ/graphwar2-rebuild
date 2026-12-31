@@ -15,6 +15,7 @@ from desktop_history_vm import (
     MASK,
     WEAK,
     images,
+    read_location,
     registers,
     mac_copies,
     target,
@@ -132,11 +133,8 @@ class Trial:
             u.reg_write(self.pc, pc + n)
             return
         if self.queued_read and self.busy:
-            path, length, line, col = unpack("<QQII", u.mem_read(a, 24))
+            path, length, line, col = read_location(self.img, a)
             require(length == LOC[self.t][0], "file length")
-            if self.img.tag.startswith("m") and path >> 48 == 0x30:
-                # Seven Mach-O slices store this prefix on a local file reference.
-                path -= 0x30000000000000
             require(
                 u.mem_read(path, length)
                 == f"src/{NAMES[self.t][0]}.rs".encode("ascii"),

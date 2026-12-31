@@ -9,7 +9,7 @@ from argparse import ArgumentParser
 from hashlib import sha256
 from collections import Counter
 from pathlib import Path
-from struct import pack, unpack
+from struct import pack
 
 import capstone as cs
 from pending_state_history import (
@@ -41,6 +41,7 @@ from desktop_history_vm import (
     WEAK,
     Image,
     images,
+    read_location,
     local_image,
     mac_copies,
     registers,
@@ -185,9 +186,7 @@ class Report:
         )
 
     def panic(self, u, pc, dst, loc):
-        addr, size, line, col = unpack("<QQII", u.mem_read(loc, 24))
-        if self.img.tag.startswith("m") and addr >> 48 == 0x30:
-            addr -= 0x30000000000000
+        addr, size, line, col = read_location(self.img, loc)
         expected = manager_conflict(
             self.busy, isinstance(self.img, Image) and self.img.early
         )

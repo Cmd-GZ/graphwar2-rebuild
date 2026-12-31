@@ -82,14 +82,48 @@ class TestSpawn(TestCase):
 
     def test_local_filename_is_not_a_macos_release_tag(self):
         name = b"src/graphwar_game_state_manager.rs"
-        ptr = (1 << 36) + 99
+        ptr = (0x50 << 48) + 99
         for local in (True, False):
             vm = Mock()
             vm.mem_read.side_effect = [pack("<QQII", ptr, len(name), 503, 111), name]
             img = (
                 LocalImage("merged.so", "arm64", vm, {}, False)
                 if local
-                else Image("m45", "arm64", vm, {}, 0, None, 0, "")
+                else Image("m47", "arm64", vm, {}, 0, None, 0, "")
             )
+            if not local:
+                img.mac_file_slots = {1: (ptr, 99)}
             self.assertEqual(anchor(img, 1), ("G", 503, 111))
             vm.mem_read.assert_called_with(ptr if local else 99, len(name))
+
+    def test_opening_uses_the_exact_mac_slot(self):
+        name = b"src/graphwar_turn_manager.rs"
+        for tag, prefix in (("m47", 0x30), ("m47", 0x50), ("m60", 0)):
+            with self.subTest(tag=tag, prefix=prefix):
+                raw = (prefix << 48) | 99
+                vm = Mock()
+                img = Image(tag, "x86_64", vm, {}, 0, None, 0, "")
+                img.mac_file_slots = {256: (raw, 99) if prefix else None}
+                record = pack("<QQII", raw, len(name), 200, 109)
+                vm.mem_read.side_effect = lambda addr, n: name if addr == 99 else record
+                self.assertIsNone(anchor(img, 512))
+                vm.mem_read.assert_called_once_with(512, 24)
+                self.assertEqual(anchor(img, 256), ("T", 200, 109))
+                vm.mem_read.assert_called_with(99, len(name))
+
+    def test_opening_checks_the_current_mac_rebase_state(self):
+        name = b"src/graphwar_game_state_manager.rs"
+        vm = Mock()
+        img = Image("m47", "arm64", vm, {}, 0, None, 0, "")
+        raw = (0x30 << 48) | 99
+        img.mac_file_slots = {256: (raw, 99)}
+        record = pack("<QQII", 99, len(name), 503, 111)
+        vm.mem_read.side_effect = [
+            record, record, name, pack("<QQII", raw, len(name), 503, 111)
+        ]
+        with self.assertRaisesRegex(ValueError, "changed Mach-O slot"):
+            anchor(img, 256)
+        img.mac_rebased = True
+        self.assertEqual(anchor(img, 256), ("G", 503, 111))
+        with self.assertRaisesRegex(ValueError, "changed Mach-O slot"):
+            anchor(img, 256)

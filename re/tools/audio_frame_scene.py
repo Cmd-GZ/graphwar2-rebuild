@@ -4,6 +4,7 @@ import argparse
 import gzip
 import json
 import subprocess
+import threading
 from pathlib import Path
 
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, isolated_home, pair
@@ -101,6 +102,30 @@ def traced_scene(ready):
 """) + SCENE
 
 
+def install_audio(trace, rows):
+    """Wait for the observer to confirm the initial hooks before releasing the scene."""
+    received = threading.Event()
+
+    def collect(message, _):
+        rows.append(message)
+        if message['type'] != 'send' or message['payload'] == ['installed']:
+            received.set()
+
+    trace.on('message', collect)
+    trace.load()
+    received.wait(2)
+    payloads = [m.get('payload') for m in rows]
+    reason = next((m.get('description') for m in rows if m['type'] != 'send'), None)
+    if not payloads or payloads[0] != ['installing']:
+        raise RuntimeError(f'audio trace before go: no install marker, {reason}')
+    if payloads[-1] != ['installed'] or not all(m['type'] == 'send' for m in rows):
+        raise RuntimeError(f'audio trace before go: incomplete installation, {reason}')
+    # Only the rebuild resolves its PCM method while the scene is parked.
+    if len(rows) != 2 and not (len(rows) == 3 and payloads[1] and payloads[1][0] == 'method'):
+        raise RuntimeError('unexpected audio events before go')
+    del rows[-1], rows[0]
+
+
 def run(home, program, script, trace, case, *, with_window=False):
     from replay_start_scene import trace_selection
 
@@ -111,7 +136,8 @@ def run(home, program, script, trace, case, *, with_window=False):
            "--crash-report-address=127.0.0.1:9"]
     if trace:
         trace = 'const gate = ' + json.dumps(str(go)) + ';\n' + trace
-    rows, log, status = trace_selection(home, cmd, env, go, trace)
+    rows, log, status = trace_selection(home, cmd, env, go, trace,
+                                        load_trace=install_audio if with_window and trace else None)
     for i, message in enumerate(rows):
         if message["type"] != "send":
             frames = [j for j, row in enumerate(rows)
@@ -131,6 +157,7 @@ def run(home, program, script, trace, case, *, with_window=False):
 
 
 TRACE = r'''
+send(['installing']);
 let available, vector, listener, samples = null;
 const original = lib === 'libgraphwarrust.so';
 const main = Process.mainModule;
@@ -153,7 +180,8 @@ function unexpected(ctx, why) {
         } catch (_) {}
     }
     throw Error(why + ' ' + JSON.stringify({phase, entered, left, pumps, pid:Process.id,
-        tid:ctx.threadId, frameTid, frame:!!frame, active:current ? current.tid : null,
+        tid:ctx.threadId, frameTid, frame:!!frame, seenEntry:current !== undefined,
+        active:current ? current.tid : null,
         depth:ctx.depth, caller:ctx.returnAddress.sub(base).toString(), aw}));
 }
 
@@ -231,6 +259,7 @@ if (!original) watch("aw", {
 });
 watch("audio", {
     onEnter(args) {
+        this.started = false;
         ++pumps;
         if (!frame || current || frameTid !== this.threadId || pumps !== entered)
             unexpected(this, "unexpected pump");
@@ -241,11 +270,13 @@ watch("audio", {
             throw Error("unexpected owner");
         const ready = !b.add(24+layout.client).readPointer().isNull();
         current = {tid:this.threadId, calls:[], a, b, ready, index};
-        this.started = true;
+        this.started = current;
         note("enter");
     },
     onLeave() {
-        if (!this.started) return; // Failed entry already threw. Preserve any outer pump.
+        if (this.started === false) return; // Entry already reported this failure.
+        if (!current || this.started !== current) unexpected(this, "audio exit without entry");
+        if (current.tid !== this.threadId) unexpected(this, "audio exit on wrong thread");
         note("leave");
         completed = [current.ready, current.index, current.calls];
         current = null;
@@ -296,6 +327,7 @@ for (const name of ["no_fade", "play", "playback", "available", "push", "is_play
     }});
 }
 Interceptor.flush();
+send(['installed']);
 '''
 
 
@@ -553,12 +585,16 @@ def check_negative(frames, window, callbacks, **opts):
     print('rejected 5 frame deletions and 6 shifted callbacks')
 
 
-def unpack(rows):
+def unpack(rows, callbacks=None):
     """Keep sample words in memory only. Every audio buffer belongs to the next pump record."""
     frames, words = [], []
     method = pending = thread = None
     for row in rows:
-        if row[0] == 'method':
+        if row[0] == 'callback':
+            assert callbacks is not None and len(row) == 4
+            assert pending is None and row[1] == len(frames) + 1, (row[:3], len(frames))
+            callbacks.append(row[1:])
+        elif row[0] == 'method':
             assert method is None and len(row) == 2 and type(row[1]) is int and row[1] > 0, row
             method = row[1]
         elif row[0] == 'pcm':
@@ -567,6 +603,8 @@ def unpack(rows):
             assert type(available) is int and 0 <= available <= 4096
             assert pending is None and len(bits) == available * 2
             assert all(type(bits32) is int and 0 <= bits32 < 2**32 for bits32 in bits)
+            assert not bits or method is not None, 'PCM before method resolution'
+            assert all((word & 0x7f800000) != 0x7f800000 for word in bits), 'non-finite PCM'
             assert bits[::2] == bits[1::2], 'stereo channels differ'
             pending = bits
         else:
@@ -588,7 +626,7 @@ def unpack(rows):
 def compare_pcm(original, rebuilt):
     """Mixer timings vary. Compare the entire overlapping prefix, without padding."""
     common = min(len(original), len(rebuilt))
-    assert common >= 2 * 2047 and common % 2 == 0 and any(original[:common]), common
+    assert common >= 2 * 2047 and common % 2 == 0 and any(w & 0x7fffffff for w in original[:common]), common
     for i in range(common):
         assert original[i] == rebuilt[i], f'stereo frame {i // 2}, channel {i % 2}'
     return common // 2
@@ -627,8 +665,8 @@ def main():
                 states.append(check_ui(data))
                 print(case, name, states[-1][0])
                 if source:
-                    callbacks = [c[1:] for c in calls if c[0] == 'callback']
-                    method, frames, samples = unpack([c for c in calls if c[0] != 'callback'])
+                    callbacks = []
+                    method, frames, samples = unpack(calls, callbacks)
                     assert offset is None or offset == method
                     offset = method
                     opts = dict(end=end, diagnostics=bool(target and not args.player), original=not target)

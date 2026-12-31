@@ -134,6 +134,7 @@ def rebase(img):
         img.vm.mem_write(pc, q(dst))
         count += 1
     require(count, "missing rebases")
+    img.mac_rebased = True
     return count
 
 

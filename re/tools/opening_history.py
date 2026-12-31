@@ -9,6 +9,7 @@ from addr_probe import Ctx
 from desktop_history import RUST, releases, release_path
 from desktop_history_vm import (
     Image,
+    file_address,
     images,
     mac_inputs,
     source_groups,
@@ -156,8 +157,9 @@ def anchor(img, ptr):
         addr, n, line, column = unpack("<QQII", img.vm.mem_read(ptr, 24))
         if n not in {len(k) for k in FNAME}:
             return
-        if isinstance(img, Image) and img.tag.startswith("m") and img.early:
-            addr &= (1 << 36) - 1
+        addr = file_address(img, ptr, addr)
+        if addr is None:
+            return
         key = FNAME.get(bytes(img.vm.mem_read(addr, n)))
         if key:
             return key, line, column

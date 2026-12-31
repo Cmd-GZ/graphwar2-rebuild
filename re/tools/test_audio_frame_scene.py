@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from audio_frame_scene import (
-    RUN, check_callbacks, check_effects, check_frame, check_trace, check_ui, compare_pcm, traced_scene, unpack,
+    RUN, install_audio, check_callbacks, check_effects, check_frame, check_trace, check_ui, compare_pcm, traced_scene, unpack,
 )
 
 
@@ -47,6 +47,29 @@ def empty():
 
 
 class AudioFrameTests(unittest.TestCase):
+    def test_hooks_must_acknowledge_installation(self):
+        class Trace:
+            def on(self, event, callback):
+                self.receive = callback
+
+            def load(self):
+                for row in events:
+                    self.receive(row, None)
+
+        start = dict(type='send', payload=['installing'])
+        ready = dict(type='send', payload=['installed'])
+        method = dict(type='send', payload=['method', 12])
+        error = dict(type='error', description='mock failure')
+        for events in ([start, ready], [start, method, ready]):
+            rows = []
+            install_audio(Trace(), rows)
+            self.assertEqual(rows, events[1:-1])
+        with patch('threading.Event.wait', return_value=False):
+            for events in ([], [start], [ready], [start, error], [error], [start, method],
+                           [start, dict(type='send', payload=['frame']), ready]):
+                with self.assertRaises(RuntimeError):
+                    install_audio(Trace(), [])
+
     def test_hook_installation_does_not_advance_frames(self):
         wait = '    while not FileAccess.file_exists(go):\n        await process_frame\n'
         ready = 'stage\n' + wait + '    # selected\n'
@@ -169,6 +192,26 @@ class AudioFrameTests(unittest.TestCase):
                     [['pcm', 1, 1, [-1, -1]]], [['pcm', 1, 1, [False, False]]]):
             with self.subTest(bad=bad), self.assertRaises(AssertionError):
                 unpack([method, *bad, frame(1, moving())])
+
+    def test_trace_order_and_finite_samples(self):
+        method = ['method', 12]
+        sample = ['pcm', 1, 1, [1, 1]]
+        callback = ['callback', 1, 0, []]
+        first = frame(1, moving())
+        events = []
+        unpack([callback, method, sample, first], events)
+        self.assertEqual(events, [callback[1:]])
+        # The original can resolve its method lazily after an empty buffer.
+        unpack([['pcm', 1, 0, []], first, method, ['pcm', 2, 1, [1, 1]], frame(2, moving())])
+        for bad in ([sample, first, method], [method, sample, first, callback],
+                    [method, sample, callback, first]):
+            with self.assertRaises(AssertionError):
+                unpack(bad, [])
+        for bits in (0x7f800000, 0x7fc00000, 0xff800000):
+            with self.assertRaises(AssertionError):
+                unpack([method, ['pcm', 1, 1, [bits, bits]], first])
+        with self.assertRaises(AssertionError):
+            compare_pcm([0x80000000] * 4094, [0x80000000] * 4094)
 
     def test_pcm_prefix_requires_every_bit_including_last_channel(self):
         words = [1] * 4094

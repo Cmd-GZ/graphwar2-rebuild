@@ -212,7 +212,7 @@ def write_replay(home, states):
     return path
 
 
-def trace_selection(home, cmd, env, go, source, *, stderr=subprocess.STDOUT, timeout=15):
+def trace_selection(home, cmd, env, go, source, *, stderr=subprocess.STDOUT, timeout=15, load_trace=None):
     """Attach only to this run's child after its scene signals readiness."""
     rows = []
     with subprocess.Popen(cmd, cwd=home, env=env, stdout=subprocess.PIPE,
@@ -227,8 +227,11 @@ def trace_selection(home, cmd, env, go, source, *, stderr=subprocess.STDOUT, tim
             if source:
                 session = frida.attach(proc.pid)
                 trace = session.create_script(source)
-                trace.on('message', lambda msg, data: rows.append(msg))
-                trace.load()
+                if load_trace is None:
+                    trace.on('message', lambda msg, data: rows.append(msg))
+                    trace.load()
+                else:
+                    load_trace(trace, rows)
             go.touch()
             log = proc.communicate(timeout=timeout)[0]
         finally:
