@@ -12,9 +12,12 @@ import json
 from pathlib import Path
 import struct
 
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, x86_const
 
+from addr_probe import Ctx
 from bot_setup_delivery import install, Room
+from contact_player import player_sites
 from hashmap_echo_stack import ECHO, RX
 from hashmap_order_analysis import canonical_orig
 from hashmap_order_static import (
@@ -179,6 +182,36 @@ def functions(path):
     return parse_fdes(data, parse_elf_sections(data)[".eh_frame"])
 
 
+@cache
+def inline_seen(path, solve):
+    # Bound the inlined retain pass by its Vec transfers and both sort paths.
+    start, end, ordered, _ = player_sites(path, None, solve)
+    check(solve <= start < ordered < end)
+    data = Ctx(path).elf.read(ordered, end - ordered)
+    dis = Cs(CS_ARCH_X86, CS_MODE_64)
+    code = list(dis.disasm(data, ordered, count=9))
+    check([i.mnemonic for i in code] == [
+        "lea", "call", "mov", "cmp", "jne", "mov", "mov", "lea", "mov",
+    ])
+    base = code[2].op_str.split(", ")[0]
+    check(code[2].op_str == f"{base}, rax")
+    check(code[3].op_str == "byte ptr [rax + 0x10], 1")
+    check([i.op_str for i in code[5:]] == [
+        f"rax, qword ptr [{base}]",
+        f"rdx, qword ptr [{base} + 8]",
+        "rcx, [rax + 1]",
+        f"qword ptr [{base}], rcx",
+    ])
+    return code[-1].address
+
+
+def check_seen(path, solve, owner, origin, pc):
+    if owner.endswith("::remove_duplicate_hits"):
+        return
+    check(owner.endswith("::calculate_shot_results") and origin == solve)
+    check(pc == inline_seen(path, solve), (owner, hex(pc)))
+
+
 class Tail:
     def __init__(self, path):
         opts = {"second": SEED[1], "first": SEED[0]}
@@ -209,6 +242,8 @@ class Tail:
         for label, (method, entry, _) in CALLS.items():
             if self.path:
                 entry = m.pick("::" + (method if m._legacy else method.replace("::", ">::")))
+            if label == "solve":
+                self.solve = entry
             m.uc.hook_add(UC_HOOK_CODE, self.call, user_data=label, begin=entry, end=entry)
         m.uc.hook_add(UC_HOOK_MEM_WRITE, self.created, begin=m.key, end=m.key + 7)
         m.uc.ctl_flush_tb()
@@ -237,7 +272,8 @@ class Tail:
         self.ordinal += 1
         check(value == SEED[0] + self.ordinal)
         if self.path:
-            owner = self.symbols[find_orig_fde(functions(self.path), pc)]
+            origin = find_orig_fde(functions(self.path), pc)
+            owner = self.symbols[origin]
             [label] = [
                 tag
                 for key, tag in (
@@ -248,7 +284,7 @@ class Tail:
                 if key in owner
             ]
             if label == SEEN:
-                check(owner.endswith("::remove_duplicate_hits"))
+                check_seen(self.path, self.solve, owner, origin, pc)
         else:
             label = ORIGINAL_MAPS[pc]
         names = ("remove", "fire", "solve") if label == SEEN else ("request", "set", "parse")

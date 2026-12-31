@@ -73,12 +73,13 @@ def legacy_sites(m):
         1,
     )
     sites[PORT_SEND] = called(m, thread, "std::sync::mpmc::Sender<T>::send", 2)
-    sites[SUBSCRIBE] = called(
-        m,
-        thread,
-        "gw2_rebuild::graphwar_game_server::GameServerData::subscribe_room_info_for",
-        1,
-    )
+    old = "gw2_rebuild::graphwar_game_server::GameServerData::subscribe_room_info_for"
+    if any(name == old for _, name in m.symbols):
+        sites[SUBSCRIBE] = called(m, thread, old, 1)
+    else:
+        sites["::GraphwarEventHandler>::subscribe_to_event"] = m.one(
+            arm_owner("GraphwarEventHandler") + "::subscribe_to_event"
+        )
     sites[TICK] = m.one(CONNECTION + "<L>::tick")
     sites[HANDLER] = called(
         m,

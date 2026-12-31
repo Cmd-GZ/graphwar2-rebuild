@@ -418,6 +418,18 @@ class Machine(MiniEmu):
         _require(len(pcs) == 1, ("ambiguous or missing symbol", suffix, sorted(pcs)))
         return pcs.pop()
 
+    def room_update(self):
+        """Resolve the native closure, or the out-of-line body in older rebuilds."""
+        names = (
+            "::GameServerData>::subscribe_to_room_info_updates::<std::net::tcp::TcpListener>::{closure#0}",
+            "::GameServerData::subscribe_to_room_info_updates::{{closure}}",
+            "::RoomInfoUpdate>::call_for::<std::net::tcp::TcpListener>",
+            "::RoomInfoUpdate::call_for",
+        )
+        matches = {p for p, n in self.symbols if n.endswith(names)}
+        _require(len(matches) == 1, ("room callback", matches))
+        return matches.pop()
+
     def sites(self, name):
         pcs = sorted({pc for pc, n in self.symbols if n == name})
         _require(pcs, ("missing symbol", name))

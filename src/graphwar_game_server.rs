@@ -2,6 +2,7 @@
 
 #[cfg(not(feature = "player-build"))]
 use crate::_scaffold::server_clock::WorkerProbe;
+use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_game_info::GameInfo;
@@ -203,7 +204,7 @@ impl GraphwarGameServer {
 /// Loopback IPv6 address literal used when publishing local room info snapshots.
 pub const ROOM_INFO_LOCAL_ADDR: &str = "::1";
 
-/// The nine events subscribed by [`GameServerData::subscribe_to_room_info_updates`] in registration order.
+/// Events that refresh the room snapshot, in subscription order.
 pub const ROOM_INFO_UPDATE_EVENTS: [&str; 9] = [
     "game_name_info_event",
     "player_info_event",
@@ -540,88 +541,68 @@ impl GameServerData {
             handler, queue.clone(), Rc::downgrade(modules),
         ));
 
-        self.subscribe_room_info_for::<L>();
+        self.subscribe_to_room_info_updates::<L>();
         Ok(local_addr)
     }
 
-    /// Subscribe a [`RoomInfoUpdate`] callback to each of the nine [`ROOM_INFO_UPDATE_EVENTS`].
-    pub fn subscribe_to_room_info_updates(&mut self) -> RoomInfoUpdate {
-        self.subscribe_room_info_for::<TcpListener>()
-    }
+    /// Publish a fresh snapshot for each change to the room.
+    fn subscribe_to_room_info_updates<L: ServerListener>(&mut self) {
+        let modules = self.modules.clone();
+        let room_info = self.room_info.clone();
+        let state = self.state.clone();
 
-    fn subscribe_room_info_for<L: ServerListener>(&mut self) -> RoomInfoUpdate {
-        let update = RoomInfoUpdate {
-            modules: Rc::clone(&self.modules),
-            state: Arc::clone(&self.state),
-            room_info: Arc::clone(&self.room_info),
+        let update = {
+            let state = state.clone();
+            let room_info = room_info.clone();
+            let modules = modules.clone();
+            Box::new(move |_: &GraphwarEvent| {
+                let game_state_manager = modules
+                    .borrow()
+                    .get_module::<GraphwarGameStateManager>()
+                    .unwrap();
+                let game_state = game_state_manager.borrow().state;
+                let room_name = game_state_manager.borrow().game_name.clone();
+                let locked = game_state_manager.borrow().lock;
+
+                let player_manager = modules.borrow().get_module::<GraphwarPlayerManager>().unwrap();
+                let current_player_count = player_manager.borrow().len() as u32;
+
+                let connection = modules
+                    .borrow()
+                    .get_module::<GraphwarServerConnectionHandler<L>>()
+                    .unwrap();
+                let local_port = connection.borrow().local_port;
+
+                let mode_manager = modules.borrow().get_module::<GraphwarModeManager>().unwrap();
+                let time_mode = mode_manager.borrow().time_mode;
+                let axis_mode = mode_manager.borrow().axis_mode;
+                let function_mode = mode_manager.borrow().function_mode;
+
+                let turn_manager = modules.borrow().get_module::<TurnManager>().unwrap();
+                let turn_mode = turn_manager.borrow().get_turn_mode();
+
+                // Lock in reader order, then release the room before the update flag.
+                let mut updated = state.lock().unwrap();
+                *updated = true;
+
+                let mut info = room_info.lock().unwrap();
+                info.room_name = room_name;
+                info.game_state = game_state;
+                info.current_player_count = current_player_count;
+                info.address =
+                    SocketAddr::new(IpAddr::from_str(ROOM_INFO_LOCAL_ADDR).unwrap(), local_port);
+                info.axis_mode = axis_mode;
+                info.function_mode = function_mode;
+                info.turn_mode = turn_mode;
+                info.time_mode = time_mode;
+                info.locked = locked;
+                drop(info);
+                drop(updated);
+            })
         };
         for name in ROOM_INFO_UPDATE_EVENTS {
-            let callback = update.clone();
-            self.event_handler.subscribe_to_event(name, Box::new(move |_| callback.call_for::<L>()));
+            self.event_handler.subscribe_to_event(name, update.clone());
         }
-        update
-    }
-}
-
-/// Callback environment that snapshots five server managers into the shared [`GameInfo`] mutex.
-#[derive(Clone)]
-pub struct RoomInfoUpdate {
-    modules: Rc<RefCell<GraphwarModuleContainer>>,
-    state: Arc<Mutex<bool>>,
-    room_info: Arc<Mutex<GameInfo>>,
-}
-
-impl RoomInfoUpdate {
-    /// Snapshot all nine [`GameInfo`] fields from the server managers and mark `state` updated.
-    pub fn call(&self) {
-        self.call_for::<TcpListener>();
-    }
-
-    fn call_for<L: ServerListener>(&self) {
-        let game_state_manager = self
-            .modules
-            .borrow()
-            .get_module::<GraphwarGameStateManager>()
-            .unwrap();
-        let game_state = game_state_manager.borrow().state;
-        let room_name = game_state_manager.borrow().game_name.clone();
-        let locked = game_state_manager.borrow().lock;
-
-        let player_manager = self.modules.borrow().get_module::<GraphwarPlayerManager>().unwrap();
-        let current_player_count = player_manager.borrow().len() as u32;
-
-        let connection = self
-            .modules
-            .borrow()
-            .get_module::<GraphwarServerConnectionHandler<L>>()
-            .unwrap();
-        let local_port = connection.borrow().local_port;
-
-        let mode_manager = self.modules.borrow().get_module::<GraphwarModeManager>().unwrap();
-        let time_mode = mode_manager.borrow().time_mode;
-        let axis_mode = mode_manager.borrow().axis_mode;
-        let function_mode = mode_manager.borrow().function_mode;
-
-        let turn_manager = self.modules.borrow().get_module::<TurnManager>().unwrap();
-        let turn_mode = turn_manager.borrow().get_turn_mode();
-
-        // Acquire `state` before `room_info` in the same lock order as `get_game_info`,
-        // releasing `room_info` before `state` so readers never observe a stale snapshot.
-        let mut updated = self.state.lock().unwrap();
-        *updated = true;
-
-        let mut info = self.room_info.lock().unwrap();
-        info.room_name = room_name;
-        info.game_state = game_state;
-        info.current_player_count = current_player_count;
-        info.address = SocketAddr::new(IpAddr::from_str(ROOM_INFO_LOCAL_ADDR).unwrap(), local_port);
-        info.axis_mode = axis_mode;
-        info.function_mode = function_mode;
-        info.turn_mode = turn_mode;
-        info.time_mode = time_mode;
-        info.locked = locked;
-        drop(info);
-        drop(updated);
     }
 }
 

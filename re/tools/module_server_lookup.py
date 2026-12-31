@@ -34,7 +34,7 @@ def run(path=None, baseline=False):
         c = m.watch.insertions[0][0]
         rcs = [p for _, p, _ in m.watch.insertions]
         worker = m.one("gw2_rebuild::graphwar_game_server::game_server_thread")
-        room = m.pick("::RoomInfoUpdate>::call_for::<std::net::tcp::TcpListener>")
+        room = m.room_update()
         gets = {
             pc: name
             for pc, name in m.symbols

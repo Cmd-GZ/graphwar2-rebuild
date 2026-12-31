@@ -114,8 +114,11 @@ def roots(img, path=AND):
             lookup["gw2_rebuild::graphwar_game_server::RoomInfoUpdate::call_for"] = (
                 "room"
             )
+            for closure in ("{{closure}}", "{closure#0}"):
+                lookup["gw2_rebuild::" + NAMES["room"] + closure] = "room"
         for p, s in names:
             if local:
+                s = s.replace("::<std::net::tcp::TcpListener>::", "::")
                 s = re.sub(
                     r"(?:::<std::net::tcp::TcpListener>)?(?:::h[0-9a-f]{16})?$", "", s
                 )

@@ -25,7 +25,7 @@ from level_generator_oracle import Oracle
 from linux_oracle import LinuxOracle, _require as check
 from manager_sync_oracle import words
 from player_client_machine import PLAYER_CLIENT_CTOR, PlayerRoom
-from player_machine import Machine, TCP_HANDLER, DI, SI, DX, CX, SP, IP, XMM0, rustc_196
+from player_machine import Machine, TCP_HANDLER, DI, SI, DX, CX, SP, IP, XMM0, R8, rustc_196
 from result_authority import (
     Room,
     check_batch,
@@ -292,9 +292,19 @@ class BuiltRoom(Guest):
             == self.one("<std::net::tcp::TcpListener>::set_nonblocking"),
             "std shared nonblocking",
         )
-        sub = self.pick(
+        prior = (
             "::GameServerData>::subscribe_room_info_for::<std::net::tcp::TcpListener>"
         )
+        self.inline_registration = not any(
+            n.endswith((prior, "::GameServerData::subscribe_room_info_for"))
+            for _, n in self.symbols
+        )
+        if self.inline_registration:
+            sub = self.pick("::GraphwarEventHandler>::subscribe_to_event")
+            self.publisher = self.room_update()
+            self.registered_rooms = []
+        else:
+            sub = self.pick(prior)
         self.uc.hook_add(UC_HOOK_CODE, self.subscribe, begin=sub, end=sub)
         send = self.one(
             "<std::sync::mpmc::Sender<core::result::Result<u16, alloc::string::String>>>::send"
@@ -352,7 +362,25 @@ class BuiltRoom(Guest):
         check(self.drain({}) == [{"GameStateInfo": {"game_state": "Setup"}}])
 
     def subscribe(self, u, *_):
-        self.src = u.reg_read(SI)
+        if not self.inline_registration:
+            self.src = u.reg_read(SI)
+            return
+        vt = u.reg_read(R8)
+        if self.rq(vt + 32) != self.publisher:
+            return
+        owner = u.reg_read(DI) - 32
+        callback = u.reg_read(CX)
+        check(self.rq(vt + 8) == 24 and self.rq(vt + 16) == 8, "room closure size")
+        check(
+            self.rd(callback, 24)
+            == self.rd(owner + 88, 8)
+            + self.rd(owner + 104, 8)
+            + self.rd(owner + 96, 8),
+            "room closure handles",
+        )
+        name = self.rd(u.reg_read(SI), u.reg_read(DX))
+        self.registered_rooms.append((owner, callback, name))
+        self.src = owner
 
     def ready(self, u, *_):
         check(struct.unpack("<QQ", self.rd(self.channels, 16)) == self.port_sender)
@@ -362,7 +390,21 @@ class BuiltRoom(Guest):
             check((u.reg_read(SI), u.reg_read(DX)) == self.port_sender)
         payload = u.reg_read(self.port_payload)
         actual = struct.unpack("<QH", self.rd(payload, 10))
-        check(actual == (self.port_ok, PORT), ("port payload", actual, self.port_ok, PORT))
+        check(
+            actual == (self.port_ok, PORT), ("port payload", actual, self.port_ok, PORT)
+        )
+        if self.inline_registration:
+            from room_registration_history import EVENTS
+
+            check(
+                tuple(n.decode() for _, _, n in self.registered_rooms) == EVENTS,
+                "room subscriptions",
+            )
+            check(
+                {p for p, _, _ in self.registered_rooms} == {self.src}
+                and len({cb for _, cb, _ in self.registered_rooms}) == 9,
+                "room callback ownership",
+            )
         self.server = self.alloc(120)
         self.wr(self.server, self.rd(self.src, 120))
         raise Park

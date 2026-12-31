@@ -725,7 +725,7 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
             "GraphwarModuleContainer::new()")
     ordered(body(data, "assemble"), "GraphwarTickHandler::new(", "GraphwarBanList::new()",
             "GraphwarServerConnectionHandler::new(", "bind,check_single_connection,)?;",
-            "add_module(server_conn_handler)", "self.subscribe_room_info_for::<L>()")
+            "add_module(server_conn_handler)", "self.subscribe_to_room_info_updates::<L>()")
     ctor = body(connection, "new")
     ordered(ctor, "letlistener=bind().map_err(", "listener.local_addr().unwrap()",
             "connections:HashMap::new()", "last_received:HashMap::new()", ".set_nonblocking(true)")

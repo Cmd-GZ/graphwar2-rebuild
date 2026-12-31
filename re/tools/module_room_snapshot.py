@@ -47,7 +47,7 @@ def env(path):
     else:
         m = Player(path, True)
         m.watch.finish("player server")
-        fn = m.pick("::RoomInfoUpdate>::call_for::<std::net::tcp::TcpListener>")
+        fn = m.room_update()
         panic = m.one("core::result::unwrap_failed")
         parse = m.one(
             "<core::net::ip_addr::IpAddr as core::str::traits::FromStr>::from_str"

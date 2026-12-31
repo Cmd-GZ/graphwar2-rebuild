@@ -1,14 +1,14 @@
     use super::*;
+    use crate::graphwar_event as ge;
     use crate::_scaffold::re_meta::graphwar_game_server::{
         ROOM_INFO_UPDATE_CLOSURE_ARM64_SIZE, ROOM_INFO_UPDATE_CLOSURE_X86_SIZE,
     };
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
     use crate::graphwar_turn_manager::TurnMode;
 
-    /// 使用完整服务器容器，在连接管理器里设置本地端口，并直接调用更新闭包。
+    /// 使用完整服务器容器，在连接管理器里设置本地端口，通过订阅事件触发更新闭包。
     struct Fixture {
         data: GameServerData,
-        update: RoomInfoUpdate,
         game_state_manager: Rc<RefCell<GraphwarGameStateManager>>,
         player_manager: Rc<RefCell<GraphwarPlayerManager>>,
         mode_manager: Rc<RefCell<GraphwarModeManager>>,
@@ -57,11 +57,14 @@
         ).unwrap();
         connection.borrow_mut().local_port = 35245;
         modules.borrow_mut().add_module(connection);
-        let update = data.subscribe_to_room_info_updates();
+        let before = Rc::strong_count(&modules);
+        data.subscribe_to_room_info_updates::<TcpListener>();
+        assert_eq!(Rc::strong_count(&modules), before + 9);
+        assert_eq!(Arc::strong_count(&state), 11);
+        assert_eq!(Arc::strong_count(&room_info), 11);
 
         Fixture {
             data,
-            update,
             game_state_manager,
             player_manager,
             mode_manager,
@@ -75,8 +78,8 @@
     /// `::1` 地址、房名、锁位、玩家数、`game_state`、四项模式。
     #[test]
     fn closure_syncs_all_nine_game_info_fields_from_manager_snapshots() {
-        let f = fixture();
-        f.update.call();
+        let mut f = fixture();
+        assert!(f.data.event_handler.dispatch(&GraphwarEvent::LockInfo(ge::LockInfoEvent { lock: false })));
 
         let info = f.room_info.lock().expect("GameInfo");
         assert_eq!(info.room_name, "Alpha");
@@ -97,8 +100,8 @@
     /// 管理器状态改了之后再触发一次，`GameInfo` **整份覆盖**（不是只改变化的字段）。
     #[test]
     fn second_trigger_overwrites_the_whole_game_info() {
-        let f = fixture();
-        f.update.call();
+        let mut f = fixture();
+        assert!(f.data.event_handler.dispatch(&GraphwarEvent::LockInfo(ge::LockInfoEvent { lock: false })));
         assert_eq!(f.room_info.lock().unwrap().room_name, "Alpha");
 
         // ① 改 4 个管理器。
@@ -128,7 +131,10 @@
         }
 
         // ③ 第二次触发。
-        f.update.call();
+        assert!(f.data.event_handler.dispatch(&GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+            player_id: 5,
+            connection_id: 50,
+        })));
 
         let info = f.room_info.lock().expect("GameInfo");
         assert_eq!(info.room_name, "Beta");
@@ -149,7 +155,6 @@
     #[test]
     fn subscription_registers_the_nine_observed_events_in_order() {
         let f = fixture();
-        assert_eq!(f.update.event_names(), &ROOM_INFO_UPDATE_EVENTS[..]);
         assert_eq!(ROOM_INFO_UPDATE_EVENTS.len(), 9);
         for name in ROOM_INFO_UPDATE_EVENTS {
             assert_eq!(
@@ -166,4 +171,37 @@
         assert_eq!(ROOM_INFO_LOCAL_ADDR, "::1");
         assert_eq!(ROOM_INFO_UPDATE_CLOSURE_X86_SIZE, 0x8f9);
         assert_eq!(ROOM_INFO_UPDATE_CLOSURE_ARM64_SIZE, 0x8d4);
+    }
+
+    #[test]
+    fn room_snapshots_are_published_by_nine_independent_subscriptions() {
+        let mut f = fixture();
+        let events = [
+            GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent { game_name: String::new() }),
+            GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent { player_id: 99, connection_id: 100 }),
+            GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent { game_state: GameState::Connecting }),
+            GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent { axis_mode: AxisMode::NoAxis }),
+            GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent { function_mode: FunctionMode::NormalFunction }),
+            GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent { turn_mode: TurnMode::SequentialTurns }),
+            GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent { time_mode: TimeMode::Timer30s }),
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 42 }),
+            GraphwarEvent::LockInfo(ge::LockInfoEvent { lock: false }),
+        ];
+        for (i, event) in events.iter().enumerate() {
+            *f.state.lock().unwrap() = false;
+            let label = format!("Room {i}");
+            f.game_state_manager.borrow_mut().game_name = label.clone();
+            assert!(f.data.event_handler.dispatch(event));
+            assert!(*f.state.lock().unwrap());
+            let info = f.room_info.lock().unwrap();
+            assert_eq!(info.room_name, label);
+            assert_eq!(info.current_player_count, 2);
+            assert!(info.locked);
+        }
+
+        let before = Rc::strong_count(&f.data.modules);
+        drop(f.data.event_handler);
+        assert_eq!(Rc::strong_count(&f.data.modules), before - 9);
+        assert_eq!(Arc::strong_count(&f.state), 2);
+        assert_eq!(Arc::strong_count(&f.room_info), 2);
     }
