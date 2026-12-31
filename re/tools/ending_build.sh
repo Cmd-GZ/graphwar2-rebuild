@@ -13,12 +13,9 @@ with_windows=yes
 unset CARGO_PROFILE_RELEASE_{LTO,OPT_LEVEL,DEBUG,CODEGEN_UNITS,OVERFLOW_CHECKS,DEBUG_ASSERTIONS}
 source "$tools/player_codegen.sh"
 g=src/graphwar_game_state_manager.rs
-if [[ -n ${ENDING_REVISION:-} ]]; then
-    [[ $ENDING_REVISION =~ ^[0-9a-f]{40}$ ]]
-    git -C "$root" show "$ENDING_REVISION:$g" > "$out/candidate.rs"
-else
-    cp "$tools/../../$g" "$out/candidate.rs"
-fi
+ENDING_REVISION=${ENDING_REVISION:-3d9b171d5254d3c74c695fb35141b42047f17aaa}
+[[ $ENDING_REVISION =~ ^[0-9a-f]{40}$ ]]
+git -C "$root" show "$ENDING_REVISION:$g" > "$out/candidate.rs"
 printf '%s  %s\n' \
     5fe82a0734bbac21c06c7e052cffb041bf62bd7befcb0b373769e121ba159b70 "$g" \
     410633d83d2b9fbb76acdcad9dbc01429fba722a7083c9033942e28a1bd5d842 "$out/candidate.rs" \

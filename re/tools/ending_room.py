@@ -65,7 +65,7 @@ def deliver(m, tag, kind, data):
     require(m.uc.reg_read(arm.UC_ARM64_REG_PC) == MAGIC, "dispatcher return")
 
 
-def execute(path, syms, s):
+def execute(path, syms, s, *, encode=None):
     m = Room(path)
     m.open_client()
     modules = registry(m, path)
@@ -131,7 +131,11 @@ def execute(path, syms, s):
         m.rq(g - 8) == 0 and m.rq(g - 24) == 1 and m.rq(m.queue + 16) == 0, "return"
     )
     result = m.rd(g + 287, 1)[0]
-    packets = tuple(m.packets(syms["Event::serialize"].start))
+    packets = (
+        tuple(m.packets(syms["Event::serialize"].start))
+        if encode is None
+        else encode(m)
+    )
     return Result(tuple(trace), result, packets)
 
 

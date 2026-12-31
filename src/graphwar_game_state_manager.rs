@@ -1217,19 +1217,24 @@ impl GraphwarGameStateManager {
     /// Checks `GraphwarLifeManager` and `GraphwarTeamManager` to determine whether `(Team1, Team2)` each have at least one living entity.
     /// Both soldiers and targets are tracked in `GraphwarLifeManager` and keep their assigned team alive.
     pub fn get_alive_teams(&self) -> (bool, bool) {
-        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
-        let life = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules).unwrap();
-        let ids = life.borrow().get_all_entities();
-        let mut alive = [false; 2];
-        for id in ids {
-            let life = life.borrow();
-            if life.get_alive(id) == Some(true) {
-                if let Some(team) = teams.borrow().get_team(id) {
-                    alive[team.as_byte() as usize] = true;
+        let team_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
+        let life_manager = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules).unwrap();
+        let entities = life_manager.borrow().get_all_entities();
+
+        let mut team1_alive = false;
+        let mut team2_alive = false;
+
+        for entity_id in entities {
+            if let Some(true) = life_manager.borrow().get_alive(entity_id) {
+                if let Some(team) = team_manager.borrow().get_team(entity_id) {
+                    match team {
+                        GraphwarTeam::Team1 => team1_alive = true,
+                        GraphwarTeam::Team2 => team2_alive = true,
+                    }
                 }
             }
         }
-        (alive[0], alive[1])
+        (team1_alive, team2_alive)
     }
 
     /// Adds a soldier to `player_id` when in `Setup`.
