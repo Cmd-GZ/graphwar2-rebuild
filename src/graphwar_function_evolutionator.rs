@@ -29,12 +29,6 @@ pub enum VarMode {
     DiffEq,
 }
 
-impl From<VarMode> for FunctionRandomizer {
-    fn from(mode: VarMode) -> Self {
-        Self { diff_eq: mode == VarMode::DiffEq }
-    }
-}
-
 /// Trajectory sampling step used during coarse population evaluation.
 pub const COARSE_STEP: f64 = 0.5;
 
@@ -77,16 +71,6 @@ pub enum Phase {
     Fine,
 }
 
-impl Phase {
-    /// Returns the trajectory sampling step for this phase.
-    pub const fn step(self) -> f64 {
-        match self {
-            Phase::Coarse => COARSE_STEP,
-            Phase::Fine => FINE_STEP,
-        }
-    }
-}
-
 /// Four-component result returned by [`GraphwarFunctionEvolutionator::score_function`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[repr(C)]
@@ -99,17 +83,6 @@ pub struct Evaluation {
     pub hits: u32,
     /// Accumulated obstacle-penetration sample count when `through_obstacles` is enabled.
     pub esi: u32,
-}
-
-impl Evaluation {
-    /// Returns `true` when `self` (fine) matches `coarse` in `hits` and stays within
-    /// [`CONSISTENCY_TOL`] in `dist` (treating `NaN` distance differences as consistent).
-    pub fn consistent_with(self, coarse: &Evaluation) -> bool {
-        if self.hits != coarse.hits {
-            return false;
-        }
-        !((self.dist - coarse.dist).abs() > CONSISTENCY_TOL)
-    }
 }
 
 /// Candidate formula paired with its most recent four-component [`Evaluation`].
@@ -126,23 +99,6 @@ pub struct FunctionResult {
     pub hits: u32,
     /// Obstacle-penetration sample count from the latest coarse evaluation.
     pub esi: u32,
-}
-
-impl FunctionResult {
-    /// Constructs an individual initialized with `eval`.
-    pub fn with_evaluation(tokens: Vec<Token>, eval: Evaluation) -> Self {
-        Self { function: MathFunction::from_tokens(tokens), score: eval.score, dist: eval.dist, hits: eval.hits, esi: eval.esi }
-    }
-
-    /// Extracts the stored evaluation components.
-    pub fn evaluation(&self) -> Evaluation {
-        Evaluation {
-            score: self.score,
-            dist: self.dist,
-            hits: self.hits,
-            esi: self.esi,
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -441,6 +397,50 @@ impl GraphwarFunctionEvolutionator {
     /// Simulates firing `prepared` from `owner` with sampling `step` and returns its [`Evaluation`].
     pub fn score_function(&mut self, prepared: &MathFunction, owner: u32, step: f64) -> Evaluation {
         self.score_with_contacts(prepared, owner, step).0
+    }
+}
+
+impl From<VarMode> for FunctionRandomizer {
+    fn from(mode: VarMode) -> Self {
+        Self { diff_eq: mode == VarMode::DiffEq }
+    }
+}
+
+impl Phase {
+    /// Returns the trajectory sampling step for this phase.
+    pub const fn step(self) -> f64 {
+        match self {
+            Phase::Coarse => COARSE_STEP,
+            Phase::Fine => FINE_STEP,
+        }
+    }
+}
+
+impl Evaluation {
+    /// Returns `true` when `self` (fine) matches `coarse` in `hits` and stays within
+    /// [`CONSISTENCY_TOL`] in `dist` (treating `NaN` distance differences as consistent).
+    pub fn consistent_with(self, coarse: &Evaluation) -> bool {
+        if self.hits != coarse.hits {
+            return false;
+        }
+        !((self.dist - coarse.dist).abs() > CONSISTENCY_TOL)
+    }
+}
+
+impl FunctionResult {
+    /// Constructs an individual initialized with `eval`.
+    pub fn with_evaluation(tokens: Vec<Token>, eval: Evaluation) -> Self {
+        Self { function: MathFunction::from_tokens(tokens), score: eval.score, dist: eval.dist, hits: eval.hits, esi: eval.esi }
+    }
+
+    /// Extracts the stored evaluation components.
+    pub fn evaluation(&self) -> Evaluation {
+        Evaluation {
+            score: self.score,
+            dist: self.dist,
+            hits: self.hits,
+            esi: self.esi,
+        }
     }
 }
 

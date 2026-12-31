@@ -16,18 +16,6 @@ pub struct GraphwarColor {
     pub b: u8,
 }
 
-impl GraphwarColor {
-    /// Creates an RGB color from individual channel bytes.
-    pub const fn new(r: u8, g: u8, b: u8) -> Self {
-        Self { r, g, b }
-    }
-
-    /// Packs the three channels into `r | (g << 8) | (b << 16)`.
-    pub const fn to_u32(self) -> u32 {
-        (self.r as u32) | ((self.g as u32) << 8) | ((self.b as u32) << 16)
-    }
-}
-
 /// Six-color preset palette for [`GraphwarTeam::Team1`].
 pub const TEAM1_COLORS: [GraphwarColor; TEAM_POOL_LEN] = [
     GraphwarColor::new(186, 42, 32),
@@ -223,6 +211,18 @@ impl GraphwarColorManager {
     /// Looks up the active color assigned to `entity_id`.
     pub fn get_color(&self, entity_id: u32) -> Option<&GraphwarColor> {
         self.used.get(&entity_id)
+    }
+}
+
+impl GraphwarColor {
+    /// Creates an RGB color from individual channel bytes.
+    pub const fn new(r: u8, g: u8, b: u8) -> Self {
+        Self { r, g, b }
+    }
+
+    /// Packs the three channels into `r | (g << 8) | (b << 16)`.
+    pub const fn to_u32(self) -> u32 {
+        (self.r as u32) | ((self.g as u32) << 8) | ((self.b as u32) << 16)
     }
 }
 

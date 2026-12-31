@@ -1,8 +1,8 @@
 # file_structure_gaps.tsv —— 由 re/tools/file_structure.py build 生成，**不要手改**
 # 重算：.reference/venv/bin/python re/tools/file_structure.py build
-# 形态：G1        = 相邻组 B.lo − A.hi − 1 ≥ τ_eff（τ_eff=212，plan §4）
+# 形态：G1        = 相邻组 B.lo − A.hi − 1 ≥ τ_eff（τ_eff=206，plan §4）
 #       G1(灵敏度 τ=N) = 未达 τ_eff，但按 plan §4 预注册的灵敏度档 τ∈{100,200,400} 会命中；
-#                      **只作参考，不进主数字**（本轮 τ_eff=212）
+#                      **只作参考，不进主数字**（本轮 τ_eff=206）
 #       G2        = 相邻锚点区间交叠，不能仅按行号定序（plan §4、§9.4）
 #       G3        = 同一 (文件,行) 被 ≥2 个单起点组引用，内联或共享位置待核（plan §4、§9.4）
 #       G4        = 同锚组里有 ≥3 个 funcstart（宏展开/泛型单态化/共享位点 ⇒ 我们分辨不出这些函数；
@@ -17,7 +17,7 @@
 # τ | G1 相邻跨度对数 | 至少一段达标的对数 | 跨度内达标段数 | 全文件达标段数
 # 100 | 11 | 6 | 6 | 8
 # 200 | 2 | 0 | 0 | 0
-# 212 (τ_eff) | 1 | 0 | 0 | 0
+# 206 (τ_eff) | 2 | 0 | 0 | 0
 # 400 | 0 | 0 | 0 | 0
 原版文件	行号区间	边界或引用起点	行数或G4多余起点数	可能是什么（若能指到地址）	缺什么证据	形态
 src/entity_drawer.rs	403..512	0x4ba4a0(lo=398,hi=402,锚点=3,同锚组起点=1) ↔ 0x4bc240(lo=513,hi=513,锚点=1,同锚组起点=1)	110	内部有锚 0 行，最长连续无锚 110 行。本文件 hyb 候选 6 个，未定位到此区间，如 0x4b4990, 0x4b9810, 0x4b9a70, 0x4bdc00, 0x4bdcc0	另核 arm64 `.symtab` 符号、调用者或其他版本的 Location	G1(灵敏度 τ=100)
@@ -45,8 +45,8 @@ src/graphwar_game_client.rs	152..152	行 152 被 45 个 funcstart 引用（至�
 src/graphwar_game_client.rs	222..222	行 222 被 2 个 funcstart 引用（至少两个单起点组） 0x515590,0x5175b0	0	同一行可有不同列号或不同调用位置	逐指令确认边界，与 `re/fixtures/boundary_audit.tsv` 的 multi 交叉核对	G3
 src/graphwar_game_client.rs	152..152	同锚组 5 个 funcstart：0x3d6080,0x3d7380,0x3d7630,0x516450,0x5164b0	4	宏展开 / 泛型单态化 / 多个函数共享同一套 Location 行：行号证据**无法**把它们分开	每个 funcstart 各自的符号名或调用者（arm64 `.symtab` / 调用图）；`re/fixtures/hybrid_names.tsv` 里的候选名只能当线索	G4
 src/graphwar_game_server.rs	交叠：A.hi=429 / B.lo=264	0x4500c0(lo=219,hi=429,锚点=54) ↔ 0x44e8f0(lo=264,hi=290,锚点=14)	0	B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠	用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号	G2
+src/graphwar_game_state_manager.rs	661..866	0x3caa20(lo=658,hi=660,锚点=2,同锚组起点=1) ↔ 0x473520(lo=867,hi=876,锚点=5,同锚组起点=1)	206	内部有锚 32 行，最长连续无锚 62 行。本文件 hyb 候选 5 个，未定位到此区间，如 0x46f020, 0x46f0c0, 0x47a930, 0x568b40, 0x59e72f	另核 arm64 `.symtab` 符号、调用者或其他版本的 Location	G1
 src/graphwar_game_state_manager.rs	877..1063	0x473520(lo=867,hi=876,锚点=5,同锚组起点=1) ↔ 0x476a20(lo=1064,hi=1086,锚点=11,同锚组起点=1)	187	内部有锚 32 行，最长连续无锚 30 行。本文件 hyb 候选 5 个，未定位到此区间，如 0x46f020, 0x46f0c0, 0x47a930, 0x568b40, 0x59e72f	另核 arm64 `.symtab` 符号、调用者或其他版本的 Location	G1(灵敏度 τ=100)
-src/graphwar_game_state_manager.rs	661..866	0x3caa20(lo=658,hi=660,锚点=2,同锚组起点=1) ↔ 0x473520(lo=867,hi=876,锚点=5,同锚组起点=1)	206	内部有锚 32 行，最长连续无锚 62 行。本文件 hyb 候选 5 个，未定位到此区间，如 0x46f020, 0x46f0c0, 0x47a930, 0x568b40, 0x59e72f	另核 arm64 `.symtab` 符号、调用者或其他版本的 Location	G1(灵敏度 τ=200)
 src/graphwar_game_state_manager.rs	交叠：A.hi=906 / B.lo=203	0x4759f0(lo=191,hi=906,锚点=12) ↔ 0x477140(lo=203,hi=1048,锚点=7)	0	B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠	用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号	G2
 src/graphwar_game_state_manager.rs	交叠：A.hi=1048 / B.lo=203	0x477140(lo=203,hi=1048,锚点=7) ↔ 0x478010(lo=203,hi=203,锚点=1)	0	B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠	用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号	G2
 src/graphwar_game_state_manager.rs	交叠：A.hi=256 / B.lo=256	0x4780c0(lo=223,hi=256,锚点=5) ↔ 0x470eb0(lo=256,hi=912,锚点=24)	0	B 的最早锚点落在 A 的跨度内，内联、宏展开或共享行均可能造成交叠	用 re/tools/loc_xrefs.py func <addr> 核对引用指令，再查调用者和符号	G2

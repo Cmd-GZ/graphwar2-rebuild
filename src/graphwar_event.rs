@@ -567,13 +567,6 @@ pub enum Event {
     ClearBansRequest = 73,
 }
 
-impl Event {
-    /// Internal index. JSON frames carry the variant name.
-    pub const fn wire_tag(self) -> u16 {
-        self as u16
-    }
-}
-
 /// Externally tagged union of all 74 Graphwar II simulation, UI, and networking events.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum GraphwarEvent {
@@ -771,6 +764,13 @@ impl GraphwarEvent {
             major_version: NEW_CONNECTION_REQUEST_MAJOR.to_string(),
             minor_version: NEW_CONNECTION_REQUEST_MINOR.to_string(),
         })
+    }
+}
+
+impl Event {
+    /// Internal index. JSON frames carry the variant name.
+    pub const fn wire_tag(self) -> u16 {
+        self as u16
     }
 }
 

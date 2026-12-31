@@ -691,7 +691,7 @@ def exercise(tag, path=None, old=False):
     return total
 
 
-def check_player_set(players, role, old, windows, seen):
+def check_player_set(players, role, old, windows, seen, *, managers=False):
     total = 0
     for profile in ("linux96", "linux96v0", "linux99", "win96", "arm96", "arm99"):
         path = players / profile / (role + (".dll" if profile == "win96" else ".so"))
@@ -703,7 +703,12 @@ def check_player_set(players, role, old, windows, seen):
             total += exercise(profile, path, old)
             out = methods(profile, path, old)
             if profile == "win96":
-                check(windows == out, ("normalized Windows compare", windows, out))
+                if managers:
+                    from plane_constructor import compare_manager
+
+                    compare_manager(windows, out)
+                else:
+                    check(windows == out, ("normalized Windows compare", windows, out))
         gc.collect()
     check(total == 58, ("x86 player clear coverage", total))
     print("verified", total, "player clear cases", role, "old" if old else "new")
@@ -794,7 +799,11 @@ def compare_controls(players, windows):
 def main():
     p = ArgumentParser(description=__doc__)
     p.add_argument("--check", action="store_true", required=True)
-    p.add_argument("--players", type=Path, help="paired baseline and candidate libraries")
+    matrix = p.add_mutually_exclusive_group()
+    matrix.add_argument("--players", type=Path, help="paired baseline and candidate libraries")
+    matrix.add_argument(
+        "--managers", type=Path, help="nine restored sites on both sides of manager_order_build.sh"
+    )
     p.add_argument(
         "--negative",
         action="store_true",
@@ -820,6 +829,10 @@ def main():
         check_player_set(args.players, "candidate", False, windows, seen)
         if args.negative:
             compare_controls(args.players, windows)
+    elif args.managers:
+        seen = set()
+        for role in ("baseline", "candidate"):
+            check_player_set(args.managers, role, False, windows, seen, managers=True)
     else:
         print("Player probes NOT RUN")
     if args.negative:

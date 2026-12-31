@@ -318,17 +318,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--previous", type=Path, help="pre-change candidate matrix")
-    parser.add_argument("--players", type=Path, help="baseline and candidate matrix")
+    matrix = parser.add_mutually_exclusive_group()
+    matrix.add_argument("--players", type=Path, help="baseline and candidate matrix")
+    matrix.add_argument(
+        "--managers", type=Path, help="single lookup in both manager_order_build.sh roles"
+    )
     parser.add_argument(
         "--updated",
         nargs=2,
         type=int,
         metavar=("LINE", "COLUMN"),
-        default=(432, 49),
+        default=None,
         help="candidate first().unwrap() coordinates",
     )
     parser.add_argument("--negative", action="store_true")
     args = parser.parse_args()
+    if args.updated and not args.players:
+        parser.error("--updated requires --players")
+    updated = tuple(args.updated or (432, 49))
     require(__debug__, "run without -O")
     seen = set()
     count = reject = 0
@@ -346,10 +353,13 @@ def main():
     )
     print("references", len(seen), count, "cases", reject, "rejected")
     if args.previous:
-        players(args.previous, "candidate", True, args.negative, tuple(args.updated))
+        players(args.previous, "candidate", True, args.negative, updated)
     if args.players:
-        players(args.players, "baseline", True, args.negative, tuple(args.updated))
-        players(args.players, "candidate", False, args.negative, tuple(args.updated))
+        players(args.players, "baseline", True, args.negative, updated)
+        players(args.players, "candidate", False, args.negative, updated)
+    elif args.managers:
+        players(args.managers, "baseline", False, args.negative, (432, 49))
+        players(args.managers, "candidate", False, args.negative, (320, 49))
     else:
         print("NOT RUN: new paired players")
 

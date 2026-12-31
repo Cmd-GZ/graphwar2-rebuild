@@ -6,6 +6,7 @@ An ordinal is not a source line or a complete account of the original impls.
 
 import argparse
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -166,20 +167,56 @@ CHANGES = {
     ("GraphwarTurnData", "Ms_", "M"): 2,
     ("GraphwarTurnManager", "Ms0_", "Ms_"): 10,
 }
-OTHER = {
-    "GraphwarBackend": {"is_paused"},
-    "GraphwarGameStateManager": {"initial", "queue_end_turn_trigger", "set_lock"},
-    "GraphwarObstacleManager": {"generate_obstacles"},
-    "GraphwarTurnManager": {
-        "initialize_players_turns",
-        "initialize_soldiers_turns",
-        "set_end_of_turn_tick",
-        "set_turn",
+
+
+@dataclass(frozen=True)
+class Comparison:
+    changes: dict
+    extra: dict
+    retained: int
+    unmatched: int
+
+
+FIRST = Comparison(
+    CHANGES,
+    {
+        ("GraphwarBackend", "Ms0_", "M"): {"is_paused"},
+        ("GraphwarObstacleManager", "Ms0_", "Ms_"): {"generate_obstacles"},
+        ("GraphwarTurnManager", "Ms0_", "Ms_"): {
+            "initialize_players_turns",
+            "initialize_soldiers_turns",
+            "set_end_of_turn_tick",
+            "set_turn",
+        },
+        ("GraphwarGameStateManager", "Ms0_", "M"): {"initial"},
+        ("GraphwarGameStateManager", "Ms1_", "M"): {
+            "queue_end_turn_trigger",
+            "set_lock",
+        },
     },
-}
+    146,
+    103,
+)
+MANAGERS = Comparison(
+    {
+        ("GraphwarPlanePosManager", "Ms1_", "Ms0_"): 6,
+        ("GraphwarComputerPlayerManager", "Ms3_", "M"): 5,
+        ("GraphwarColorManager", "Ms_", "M"): 5,
+        ("GraphwarFunctionEvolutionator", "Ms2_", "M"): 4,
+        ("GraphwarEvent", "Ms_", "M"): 3,
+        ("GraphwarGameRecorder", "Ms_", "M"): 3,
+    },
+    {
+        ("GraphwarComputerPlayerManager", "Ms3_", "M"): {"add_computer_player"},
+        ("GraphwarGameRecorder", "Ms_", "M"): {"save_game_text"},
+        ("EventInfo", "M", "Ms_"): {"to_json_line"},
+    },
+    218,
+    77,
+)
 
 
-def compare(refs, before, after):
+def compare(refs, before, after, plan=FIRST):
     x, a = (refs["m60", arch] for arch in ARCHS)
     require(
         before.keys() == after.keys() and len(before) == 366,
@@ -201,16 +238,24 @@ def compare(refs, before, after):
                 require(new == target, ("changed but not aligned", key))
                 aligned[group] += 1
         elif old != new:
-            require(group in CHANGES, ("unexpected change", key, old, new))
-            extras[key[1]].add(key[2])
-    require(aligned == CHANGES and extras == OTHER, ("changed groups", aligned, extras))
+            extras[group].add(key[2])
     require(
-        status == {(True, True): 146, (False, False): 103, (False, True): 72}, status
+        aligned == plan.changes and extras == plan.extra,
+        ("changed groups", aligned, extras),
+    )
+    require(
+        status
+        == {
+            (True, True): plan.retained,
+            (False, False): plan.unmatched,
+            (False, True): sum(plan.changes.values()),
+        },
+        status,
     )
     return aligned, status
 
 
-def controls(refs, before, after):
+def controls(refs, before, after, plan=FIRST):
     keys = list(before)
     same = next(k for k in keys if before[k][0] == after[k][0])
     moved = next(k for k in keys if before[k][0] != after[k][0])
@@ -230,7 +275,7 @@ def controls(refs, before, after):
             else:
                 candidate[key] = value
         try:
-            compare(refs, before, candidate)
+            compare(refs, before, candidate, plan)
         except ValueError:
             continue
         raise ValueError(("accepted negative", label))
@@ -242,20 +287,25 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--write", action="store_true")
-    parser.add_argument(
+    trial = parser.add_mutually_exclusive_group()
+    trial.add_argument(
+        "--managers", type=Path, help="Linux 1.96 v0 output from manager_order_build.sh"
+    )
+    trial.add_argument(
         "--pair", type=Path, help="Linux 1.96 v0 output of the five-module comparison"
     )
     args = parser.parse_args()
     refs = reference()
     actual = summarize(refs).encode()
-    if args.pair:
-        before = player(args.pair / "baseline.so")
-        after = player(args.pair / "candidate.so")
-        aligned, status = compare(refs, before, after)
+    if path := args.pair or args.managers:
+        plan = FIRST if args.pair else MANAGERS
+        before = player(path / "baseline.so")
+        after = player(path / "candidate.so")
+        aligned, status = compare(refs, before, after, plan)
         for group, n in sorted(aligned.items()):
             print(*group, n)
         print("Matched before/after versus both 2.0.60 slices", status)
-        controls(refs, before, after)
+        controls(refs, before, after, plan)
     else:
         print("NOT RUN: player comparison")
     if args.write:

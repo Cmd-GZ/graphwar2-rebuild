@@ -2,11 +2,32 @@
 
 from unittest import TestCase
 
+from plane_constructor import ALLOC_FIRST, BORROW_FIRST, EARLY, compare_manager
 from plane_position_history import CYCLIC, cases, check_closure, validate_sites
 from position_erase import expected, validate
 
 
 class PlanePositions(TestCase):
+    def test_manager_pair_only_differs_at_constructor(self):
+        reference = dict(
+            new=BORROW_FIRST, get_position=1, get_all_positions=2, send_all_info_events=3
+        )
+        reordered = dict(reference, new=ALLOC_FIRST)
+        compare_manager(reference, reordered)
+        for wrong in (
+            reference,
+            dict(reordered, new=EARLY),
+            dict(reordered, get_position=9),
+            dict(reordered, send_all_info_events=9),
+            dict(reordered, extra=1),
+        ):
+            with self.subTest(wrong=wrong), self.assertRaises(AssertionError):
+                compare_manager(reference, wrong)
+        with self.assertRaises(AssertionError):
+            compare_manager(reordered, reordered)
+        with self.assertRaises(AssertionError):
+            compare_manager(dict(new=BORROW_FIRST), dict(new=ALLOC_FIRST))
+
     def test_ctor_owner(self):
         player = CYCLIC.replace("graphwarrust", "gw2_rebuild")
         before = player.replace(">::new::", ">::with_queue::")

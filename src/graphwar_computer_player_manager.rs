@@ -132,40 +132,6 @@ pub struct NewBot {
     pub limit: u32,
 }
 
-impl NewBot {
-    /// Derives `elite_count`, `per_slot_individuals`, and `limit` from `level`.
-    pub const fn from_level(player_id: u32, level: u32) -> Self {
-        Self {
-            player_id,
-            level,
-            elite_count: elite_for_level(level),
-            per_slot_individuals: PER_SLOT_INDIVIDUALS,
-            limit: limit_for_level(level),
-        }
-    }
-
-    /// Constructs a `NewBot` with explicit evolutionary parameters.
-    pub const fn with_params(
-        player_id: u32,
-        level: u32,
-        elite_count: u32,
-        per_slot_individuals: u32,
-        limit: u32,
-    ) -> Self {
-        Self {
-            player_id,
-            level,
-            elite_count,
-            per_slot_individuals,
-            limit,
-        }
-    }
-
-    pub const fn tier(&self) -> u8 {
-        tier_for_level(self.level)
-    }
-}
-
 /// Per-soldier evolutionary memory retained across turns for a bot.
 #[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
@@ -173,34 +139,6 @@ pub struct SoldierBotData {
     pub winner: FunctionResult,
     pub population: Vec<FunctionResult>,
     pub through_obstacles: bool,
-}
-
-impl SoldierBotData {
-    /// Initializes memory after a soldier's first completed search, storing only the best individual.
-    pub(crate) fn first(winner: FunctionResult) -> Self {
-        Self {
-            winner,
-            population: Vec::new(),
-            through_obstacles: false,
-        }
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    pub(crate) fn take_population(&mut self) -> (Vec<FunctionResult>, bool) {
-        (std::mem::take(&mut self.population), self.through_obstacles)
-    }
-
-    /// Compares the already selected winner with the previous one before replacing it.
-    /// Enables obstacle carving if the formatted winning expression repeats, and clears it only
-    /// when a distinct winner achieves positive net hits with zero obstacle collisions.
-    pub(crate) fn update_winner(&mut self, winner: &FunctionResult) {
-        if self.winner.function.to_string() == winner.function.to_string() {
-            self.through_obstacles = true;
-        } else if (winner.hits as i32) > 0 && winner.esi == 0 {
-            self.through_obstacles = false;
-        }
-        self.winner = winner.clone();
-    }
 }
 
 /// Active background search channel and thread handle for a single thinking bot.
@@ -220,16 +158,6 @@ impl ThreadData {
     }
 }
 
-// Retires abandoned worker handles through the global worker pool so the library outlives detached threads.
-#[cfg(feature = "gdext-bindings")]
-impl Drop for ThreadData {
-    fn drop(&mut self) {
-        if let Some(handle) = self.handle.take() {
-            crate::bot_workers::WORKERS.retire(handle);
-        }
-    }
-}
-
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BotParams {
@@ -239,52 +167,12 @@ pub struct BotParams {
     pub limit: u32,
 }
 
-impl BotParams {
-    pub fn tier(&self) -> u8 {
-        tier_for_level(self.level)
-    }
-}
-
 #[repr(C)]
 #[derive(Debug)]
 pub struct BotData {
     pub thread: Option<ThreadData>,
     pub soldiers: HashMap<u32, SoldierBotData>,
     pub params: BotParams,
-}
-
-impl BotData {
-    pub fn new(bot: NewBot) -> Self {
-        let NewBot {
-            level,
-            elite_count,
-            per_slot_individuals,
-            limit,
-            ..
-        } = bot;
-        Self {
-            thread: None,
-            soldiers: HashMap::new(),
-            params: BotParams {
-                level,
-                elite_count,
-                per_slot_individuals,
-                limit,
-            },
-        }
-    }
-
-    pub fn can_think(&self) -> bool {
-        self.thread.is_none()
-    }
-
-    pub fn state(&self) -> i32 {
-        if self.can_think() {
-            BOT_STATE_READY
-        } else {
-            BOT_STATE_RUNNING
-        }
-    }
 }
 
 #[repr(C)]
@@ -682,6 +570,118 @@ impl GraphwarComputerPlayerManager {
 
     pub fn is_empty(&self) -> bool {
         self.bots.is_empty()
+    }
+}
+
+impl NewBot {
+    /// Derives `elite_count`, `per_slot_individuals`, and `limit` from `level`.
+    pub const fn from_level(player_id: u32, level: u32) -> Self {
+        Self {
+            player_id,
+            level,
+            elite_count: elite_for_level(level),
+            per_slot_individuals: PER_SLOT_INDIVIDUALS,
+            limit: limit_for_level(level),
+        }
+    }
+
+    /// Constructs a `NewBot` with explicit evolutionary parameters.
+    pub const fn with_params(
+        player_id: u32,
+        level: u32,
+        elite_count: u32,
+        per_slot_individuals: u32,
+        limit: u32,
+    ) -> Self {
+        Self {
+            player_id,
+            level,
+            elite_count,
+            per_slot_individuals,
+            limit,
+        }
+    }
+
+    pub const fn tier(&self) -> u8 {
+        tier_for_level(self.level)
+    }
+}
+
+impl SoldierBotData {
+    /// Initializes memory after a soldier's first completed search, storing only the best individual.
+    pub(crate) fn first(winner: FunctionResult) -> Self {
+        Self {
+            winner,
+            population: Vec::new(),
+            through_obstacles: false,
+        }
+    }
+
+    #[cfg(not(feature = "player-build"))]
+    pub(crate) fn take_population(&mut self) -> (Vec<FunctionResult>, bool) {
+        (std::mem::take(&mut self.population), self.through_obstacles)
+    }
+
+    /// Compares the already selected winner with the previous one before replacing it.
+    /// Enables obstacle carving if the formatted winning expression repeats, and clears it only
+    /// when a distinct winner achieves positive net hits with zero obstacle collisions.
+    pub(crate) fn update_winner(&mut self, winner: &FunctionResult) {
+        if self.winner.function.to_string() == winner.function.to_string() {
+            self.through_obstacles = true;
+        } else if (winner.hits as i32) > 0 && winner.esi == 0 {
+            self.through_obstacles = false;
+        }
+        self.winner = winner.clone();
+    }
+}
+
+// Retires abandoned worker handles through the global worker pool so the library outlives detached threads.
+#[cfg(feature = "gdext-bindings")]
+impl Drop for ThreadData {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            crate::bot_workers::WORKERS.retire(handle);
+        }
+    }
+}
+
+impl BotParams {
+    pub fn tier(&self) -> u8 {
+        tier_for_level(self.level)
+    }
+}
+
+impl BotData {
+    pub fn new(bot: NewBot) -> Self {
+        let NewBot {
+            level,
+            elite_count,
+            per_slot_individuals,
+            limit,
+            ..
+        } = bot;
+        Self {
+            thread: None,
+            soldiers: HashMap::new(),
+            params: BotParams {
+                level,
+                elite_count,
+                per_slot_individuals,
+                limit,
+            },
+        }
+    }
+
+    pub fn can_think(&self) -> bool {
+        self.thread.is_none()
+    }
+
+    pub fn state(&self) -> i32 {
+        if self.can_think() {
+            BOT_STATE_READY
+        } else {
+            BOT_STATE_RUNNING
+        }
     }
 }
 

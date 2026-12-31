@@ -42,20 +42,6 @@ pub struct GraphwarPlanePosData {
     pub positions: HashMap<u32, PosDef>,
 }
 
-impl GraphwarPlanePosData {
-    pub fn new() -> Self {
-        Self { positions: HashMap::new() }
-    }
-
-    pub fn get_position(&self, id: u32) -> Option<PosDef> {
-        self.positions.get(&id).copied()
-    }
-
-    pub fn get_all_positions(&self) -> std::collections::hash_map::Iter<'_, u32, PosDef> {
-        self.positions.iter()
-    }
-}
-
 /// Position manager coordinating shared entity coordinates and `PosInfo` event broadcasts.
 #[repr(C)]
 #[derive(Debug)]
@@ -64,6 +50,20 @@ pub struct GraphwarPlanePosManager {
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
     pub data: Arc<Mutex<GraphwarPlanePosData>>,
 }
+
+const _: () = {
+    assert!(std::mem::size_of::<PosDef>() == 24);
+    assert!(std::mem::offset_of!(PosDef, pos_y) == 8);
+    assert!(std::mem::offset_of!(PosDef, radius) == 16);
+};
+
+const _: () = assert!(std::mem::size_of::<GraphwarPlanePosManager>() == 24);
+const _: () = assert!(std::mem::size_of::<GraphwarPlanePosData>() == 48);
+const _: () = assert!(std::mem::size_of::<HashMap<u32, PosDef>>() == 48);
+
+const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, self_weak) == 0x00);
+const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, event_queue) == 0x08);
+const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, data) == 0x10);
 
 impl GraphwarPlanePosManager {
     /// Wire the callbacks only after the cyclic allocation is initialized.
@@ -146,18 +146,19 @@ impl GraphwarPlanePosManager {
     }
 }
 
-const _: () = {
-    assert!(std::mem::size_of::<PosDef>() == 24);
-    assert!(std::mem::offset_of!(PosDef, pos_y) == 8);
-    assert!(std::mem::offset_of!(PosDef, radius) == 16);
-};
+impl GraphwarPlanePosData {
+    pub fn new() -> Self {
+        Self { positions: HashMap::new() }
+    }
 
-const _: () = assert!(std::mem::size_of::<GraphwarPlanePosManager>() == 24);
-const _: () = assert!(std::mem::size_of::<GraphwarPlanePosData>() == 48);
-const _: () = assert!(std::mem::size_of::<HashMap<u32, PosDef>>() == 48);
-const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, self_weak) == 0x00);
-const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, event_queue) == 0x08);
-const _: () = assert!(std::mem::offset_of!(GraphwarPlanePosManager, data) == 0x10);
+    pub fn get_position(&self, id: u32) -> Option<PosDef> {
+        self.positions.get(&id).copied()
+    }
+
+    pub fn get_all_positions(&self) -> std::collections::hash_map::Iter<'_, u32, PosDef> {
+        self.positions.iter()
+    }
+}
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_plane_pos_manager.rs"]

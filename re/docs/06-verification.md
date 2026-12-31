@@ -24917,7 +24917,7 @@ done
 
 〔观测〕完整仓库里的 `player-build` 库内测试在 `1b60040a` 就因缺少 `subscriber_count` 无法编译。现把事件名表和订阅检查开放给完整仓库的测试，独立玩家库仍排除。两种配置分别实跑位置订阅和释放、直接后端会话等测试。保留旧管理器的弱引用，释放最后一个强引用后再次分派，检查未产生额外事件。这些是本地回归，不增加原件证据。
 
-在有 §893 桌面样本、Android 原件和 §958 三端编译环境的仓库根执行。`OUT` 指向新目录。后续源码变动时将 `PLANE_POSITION_REVISION` 设为本节所在的完整提交号。缺原件会报错，未给成对构建时单列未测项。
+在有 §893 桌面样本、Android 原件和 §958 三端编译环境的仓库根执行。`OUT` 指向新目录。后续源码变动时导出 `PLANE_POSITION_REVISION=d5716a714defcc7be56db1c880c1b33cb5000bd2`。缺原件会报错，未给成对构建时单列未测项。
 
 ```bash
 P=.reference/venv/bin/python
@@ -25194,7 +25194,7 @@ done
 
 ## 975. 复跑机器人调用与弹窗检查
 
-源基线为 `e112217d`。后续复跑请将 `BOT_CALL_REVISION` 设为本节修订的完整提交号。每个构建目录须为新路径。`--previous` 可另传旧版六配置的 `candidate` 目录矩阵，不能代替新矩阵。另两份整库见下方的 `PLAYER`、`VIDEO_PLAYER`。
+源基线为 `e112217d`。后续复跑请导出 `BOT_CALL_REVISION=6f14a8687250005003ab0845235ac64a7e8fa11d`。每个构建目录须为新路径。`--previous` 可另传旧版六配置的 `candidate` 目录矩阵，不能代替新矩阵。另两份整库见下方的 `PLAYER`、`VIDEO_PLAYER`。
 
 ```bash
 set -eu
@@ -25434,3 +25434,75 @@ done
 ```
 
 〔观测〕负对照将 `baseline` 当作新库、`candidate` 当作旧库分别交给 Linux v0 房间、Linux v0 清图、Android 1.96.0 房间、Windows 清图及 Android 1.96.0 与 Windows 直接调用，12 次均在预期读序断言拒绝。再给 Android 清图传 `--previous "$OUT"`，在首份新库的读序拒绝。源码测试在改前的同一份文件上识别出 8 处通配符。
+
+## 986. 机器人与事件管理器的第二批实现块
+
+〔观测〕承接 §979。[六文件配对](../tools/manager_order_build.sh)以 `2b152670` 为基线，移动同文件已有实现，保留方法体。Linux 1.96.0 v0 两侧均有 366 个直接方法键。[核对器](../tools/impl_groups.py)与 macOS 2.0.60 两片取交集，仍得 321 键。原先相符的 218 键保留，另有 26 键转为相符，剩下 77 键标记不同。四种改表反例均被拒绝。两侧使用相同键集才能这么相加。
+
+| 类型 | 移动前 | 移动后与原件 | 共同键中转为相符 |
+| --- | --- | --- | ---: |
+| `GraphwarColorManager` | `Ms_` | `M` | 5 |
+| `GraphwarComputerPlayerManager` | `Ms3_` | `M` | 5 |
+| `GraphwarEvent` | `Ms_` | `M` | 3 |
+| `GraphwarFunctionEvolutionator` | `Ms2_` | `M` | 4 |
+| `GraphwarGameRecorder` | `Ms_` | `M` | 3 |
+| `GraphwarPlanePosManager` | `Ms1_` | `Ms0_` | 6 |
+
+〔观测〕交集以外还移动了 `GraphwarComputerPlayerManager::add_computer_player`、`GraphwarGameRecorder::save_game_text` 和 `EventInfo::to_json_line`。这三项不进入上表。最后一项从 `M` 到 `Ms_`。C-44 继续核条件编译、宏和未发出独立符号的方法。
+
+〔观测〕[机器人空种群](../tools/bot_winner_source.py)在 41 个原件切片复测 246 例，检出 205 个反例。两侧六配置各 36 例、30 个反例，首次取项从 `432:49` 变为 `320:49`，仍与原件 `221:72` 有差距。颜色与位置另跑 Linux v0 和 1.99.1 两侧的移除读序。§960 的九个位置行列仍相符。Windows 构造入口另外核对，见 §987。
+
+〔观测〕[录像错误读点](../tools/recorder_sites.py)揭示仍未解决的源码次序。Linux 2.0.60 在事件、刻数字段返回处 `0x3d59c4` 与 `0x3d59eb` 分别注入错误，均经 `0x3d5f19`、位置槽 `0x953300` 指向 `156:74`。它在纪元错误 `150:81` 之后六行。三种 Linux 构建只注入事件字段。两处位置按纪元、序列化排列，从 `179:18`、`64:37` 变为 `173:18`、`205:37`。行差从 −115 变为 +32。六份库各过 72 次状态转换、20 份 gzip 和三种注错，对齐实现块和输出仍未恢复这两处行列。
+
+## 987. Windows 位置管理器的两种错误分支排列
+
+〔逐位，限规范化指令〕§960 旧构建的四个方法继续用 `--players` 严格比较。[新构建](../tools/plane_position_history.py)首次套用同一判据时在基线就失败。`get_all_positions`、`get_position`、`send_all_info_events` 仍与 Windows 2.0.60 相符。`new` 两侧均和 `0x1800da460` 的规范化摘要不同。`--managers` 明确要求这一个差异。只屏蔽外部转移与 RIP 位移，保留局部分支。按 [§893 历史包](../tools/desktop_history.py)区分同版两包。
+
+| 构造器指纹前缀 | 字节 / 指令 / 屏蔽字段 | Windows 原件 | 同工具链拆分构建 |
+| --- | --- | --- | --- |
+| `253ba891` | 348 / 87 / 18 | .45、.47、.48、.50 | 无 |
+| `6225c379` | 347 / 87 / 19 | .53b、.54、.60 | `2f33cbea` 变更前、仅改模块注册 |
+| `36de88da` | 347 / 87 / 19 | .53a、.56、.57 | 仅改绘制、两项全改，§986 两侧 |
+
+〔观测〕[构造器核验](../tools/plane_constructor.py)对全部 16 个入口分别核对 COFF 调用、事件文本、借用位置 `81:27` 和两张回调表。两表共享析构地址，沿各自的 `call_once` 才能区分 `WeakCaller::call_0` 与 `call`。用合成循环引用、分配器和订阅接收端执行正常返回、共享或独占忙借用、第一或第二次分配失败，每库五例。成功先订阅 `new_connection_event` 后订阅 `entity_removed_event`，每个盒子八字节，弱计数从 2 到 3 再到 4，返回时已归还借用。
+
+〔观测〕后两组共 12 库。入口偏移 +31、+93、+182 分别跳向借用失败、第一次和第二次分配失败。目标从 (+238, +252, +269) 变为 (+272, +238, +255)。沿 `.pdata` 找异常表，区分无条目、空落点和带动作的转移。每库 14 个调用、5 处 RIP 引用。折叠六条无条件跳转后，81 个节点及普通边、异常边均相符。每库八个负例覆盖改事件、调换回调、错调函数、改清理边和跳过归还。
+
+〔观测〕这 12 库还从两种强计数出发，分别在两种借用冲突、两处分配错误处理、两处订阅传入合成异常，按表进入清理路径。借用冲突只减强计数。分配错误先调弱引用析构，再归还借用并减强计数。订阅失败从 +286 开始归还借用。强计数减到零才进 `drop_slow`。共 80 个入口用例、144 个合成清理用例，96 个反例均检出。早四库未跑清理。
+
+〔推断〕本次拆分中，仅改绘制即可改变别处的指令布局。不能据此反推编译器的具体决策。〔未知〕Windows 实际异常展开、分配失败是否可恢复、被调函数整体等价性。只执行到错误处理入口或按表指定的落点，析构和展开继续调用均截停或替身处理。后六份原包的订阅函数区间为 5,922 字节，§986 两侧均为 5,925 字节。
+
+## 988. 复跑第二批方法分组与构造器
+
+在具备 §981 的编译环境、原件和历史包的仓库根，令 `OUT` 指向新目录。源码继续变化时，导出 `MANAGER_ORDER_REVISION` 为本节提交的完整哈希。`--managers` 保留两侧相同的既有恢复项，较早的 `--players` 各有独立源码基线。
+
+```bash
+set -e
+P=.reference/venv/bin/python
+mkdir "$OUT"
+for p in linux99 linux96v0 linux96 win96 arm96 arm99; do
+  bash re/tools/manager_order_build.sh "$p" "$OUT/$p"
+done
+"$P" -B re/tools/impl_groups.py --check --managers "$OUT/linux96v0"
+"$P" -B re/tools/bot_winner_source.py --check --negative --managers "$OUT"
+"$P" -B re/tools/plane_position_history.py --check --negative --managers "$OUT"
+MODULE_REGISTRY_REVISION=2f33cbeaf68baf1cac77fc0e5912def91ad30f21 bash re/tools/module_registry_build.sh win96split "$OUT/cross"
+"$P" -B re/tools/plane_constructor.py --check --negative --managers "$OUT" --cross "$OUT/cross"
+"$P" -B re/tools/recorder_sites.py --check --managers "$OUT"
+libs=()
+for p in linux96 linux96v0 linux99; do
+  for role in baseline candidate; do
+    lib="$OUT/$p/$role.so"
+    libs+=(--player "$lib")
+    "$P" -B re/tools/replay_storage_pair.py --check --player "$lib"
+    "$P" -B re/tools/replay_record_order.py --check --player "$lib"
+    if [ "$p" != linux96 ]; then
+      "$P" -B re/tools/color_position_scope.py --check --player "$lib"
+      "$P" -B re/tools/position_erase.py --check --negative --player "$lib"
+    fi
+  done
+done
+"$P" -B re/tools/recorder_text.py --check --negative "${libs[@]}"
+"$P" -B re/tools/replay_path_pair.py --check "${libs[@]}"
+"$P" -B re/tools/recorder_epoch.py --check "${libs[@]}"
+```

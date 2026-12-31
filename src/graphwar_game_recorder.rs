@@ -59,12 +59,6 @@ pub struct EventInfo {
     pub tick: u32,
 }
 
-impl EventInfo {
-    pub fn to_json_line(&self) -> String {
-        serde_json::to_string(self).unwrap()
-    }
-}
-
 /// Buffers subscribed match events and flushes them to disk on game completion or manual save.
 #[derive(Debug)]
 pub struct GraphwarGameRecorder {
@@ -203,6 +197,12 @@ impl GraphwarGameRecorder {
             None
         };
         store_and_close(bytes);
+    }
+}
+
+impl EventInfo {
+    pub fn to_json_line(&self) -> String {
+        serde_json::to_string(self).unwrap()
     }
 }
 
