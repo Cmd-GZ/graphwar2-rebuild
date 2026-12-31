@@ -3,6 +3,9 @@
 The baseline has colliding source coordinates, not corresponding event stops.
 Only the candidate can use the full dispatch harness. Exercise the string
 branches on both sides, independently of the panic paths.
+
+With --clear-matrix all four builds already have separate callbacks. Require all
+dispatch stops on every build and use the later Android publication paths.
 """
 
 from argparse import ArgumentParser
@@ -16,6 +19,7 @@ from desktop_string_history import A, B, FIELDS, KEY, Dispatch, expected
 from effect_replacement_history import PROFILES, machine
 from itch_reference import require
 from pending_fire_history import Report, loaded, verify
+from pending_pair import probe as pending_arm
 from pending_state_history import check_variant, measure, player
 from remote_dispatch_vm import FILE, LEADER, REQUEST
 from remote_handler_history import Later, check_initial, group, remaining, trace
@@ -158,15 +162,37 @@ def main():
     ap = ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--check", action="store_true", required=True)
     ap.add_argument("--players", required=True, type=Path)
+    ap.add_argument(
+        "--clear-matrix",
+        action="store_true",
+        help="check all four variants in clear_event_build.sh",
+    )
     args = ap.parse_args()
+    require(__debug__, "assertions required")
+    if args.clear_matrix:
+        pending_arm(None, "android", "reference")
     wanted = group(False)
     maps, _ = reference()
     for profile in PROFILES:
         ext = ".dll" if profile == "win96" else ".so"
-        for label in ("baseline", "candidate"):
+        roles = (
+            ("baseline", "down", "up", "candidate")
+            if args.clear_matrix
+            else ("baseline", "candidate")
+        )
+        for label in roles:
             path = args.players / profile / (label + ext)
-            check(path, profile, label == "baseline", maps, wanted)
-            pending(path, profile)
+            check(
+                path,
+                profile,
+                label == "baseline" and not args.clear_matrix,
+                maps,
+                wanted,
+            )
+            if args.clear_matrix and profile.startswith("arm"):
+                pending_arm(path, profile, "listener")
+            else:
+                pending(path, profile)
             gc.collect()
 
 

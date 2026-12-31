@@ -51,6 +51,18 @@ class RegistryWitness(TestCase):
             with self.assertRaisesRegex(ValueError, "weak lookup symbols"):
                 check_symbols("linux96", bad)
 
+    def test_listener_build_profiles(self):
+        for profile in ("arm96", "arm99"):
+            sig, report, early = prediction(profile, "listener")
+            self.assertEqual(
+                sig, ("input", "two", "Q", "reference", "CPLRD", "held", "joined")
+            )
+            self.assertEqual((report, early), ("preload", True))
+        self.assertEqual(prediction("arm96", "candidate")[1], "report")
+        for profile in ("arm96c", "arm99b"):
+            with self.assertRaises(ValueError):
+                prediction(profile, "listener")
+
     def test_independent_write_read_and_drop(self):
         want = {
             "arm96": [

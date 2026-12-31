@@ -1,5 +1,7 @@
 """Controls for the player comparison, independent of any locally built library."""
 
+from pathlib import Path
+import re
 from struct import pack
 from types import SimpleNamespace
 from unittest import TestCase
@@ -31,6 +33,31 @@ from remote_handler_players import (
 
 
 class PlayerDispatch(TestCase):
+    def test_zero_sized_payloads_still_move(self):
+        # A wildcard can leave the enclosing event to be dropped at the end.
+        # This checks the source convention. The instruction probes count actual reads.
+        src = Path(__file__).resolve().parents[2] / "src"
+        dispatch = (src / "graphwar_remote_event_handler.rs").read_text(
+            encoding="utf-8"
+        )
+        for name in (
+            "TickRequest",
+            "AxisModeChangeRequest",
+            "FunctionModeChangeRequest",
+            "TurnModeChangeRequest",
+            "TimeModeChangeRequest",
+            "GameStartRequest",
+            "FunctionsCalculated",
+            "ClearObstacles",
+        ):
+            with self.subTest(name=name):
+                pattern = (
+                    rf"(?m)^\s*GraphwarEvent::{name}\s*\(\s*([a-zA-Z_]\w*)\s*\)\s*=>"
+                )
+                bindings = re.findall(pattern, dispatch)
+                self.assertEqual(len(bindings), 1)
+                self.assertNotEqual(bindings[0], "_")
+
     def test_two_coordinates_do_not_identify_their_old_events(self):
         wanted = group(False)
         stops, rest = wanted

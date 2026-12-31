@@ -170,6 +170,10 @@ def prediction(profile, role):
         require(role == "reference", role)
         return original_signature("a60", "arm64"), "report", False
     require(profile in ("arm96", "arm96c", "arm99", "arm99b"), profile)
+    if role == "listener":
+        require(profile in ("arm96", "arm99"), profile)
+        sig = variant_signature(profile, "argument")
+        return (*sig[:4], "CPLRD", *sig[5:]), "preload", True
     require(role in ("baseline", "registry_only", "draw_only", "candidate"), role)
     sig = variant_signature(profile, "argument")
     if role in ("registry_only", "candidate"):
@@ -274,8 +278,13 @@ if __name__ == "__main__":
         action="store_true",
         help="both halves predate the lookup and overview changes",
     )
+    group.add_argument(
+        "--bind-change",
+        action="store_true",
+        help="compare the two revisions in server_bind_build.sh",
+    )
     args = parser.parse_args()
-    if args.previous and args.repeat:
+    if (args.previous or args.bind_change) and args.repeat:
         parser.error("use separate matched builds for the repeat check")
     profiles = ("arm96", "arm99") + (("arm96c", "arm99b") if args.cross else ())
     roles = ("baseline", "candidate") + (
@@ -301,6 +310,8 @@ if __name__ == "__main__":
             repeat = args.repeat / platform / path.name
             check_producer(platform, repeat.read_bytes())
             check_platform(loaded(repeat, False), platform, repeat)
+        if args.bind_change:
+            role = "candidate" if role == "baseline" else "listener"
         probe(path, platform, "baseline" if args.previous else role, repeat)
     print(
         "checked",

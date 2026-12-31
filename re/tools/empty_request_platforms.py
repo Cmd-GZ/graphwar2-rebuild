@@ -2,11 +2,14 @@
 """Exercise empty upstream requests with a real module table and an in-memory stream.
 
 The directly invoked handler sees a fresh client's managers and no leader.
+Use --windows-previous or --windows-player for a Rust 1.96 split-handler DLL.
+The ELF options are independent and continue to cover Linux and Android.
 server_empty_requests exercises the accepted and rejected paths in Linux rooms.
 """
 
 import argparse
 import gc
+from hashlib import sha256
 from pathlib import Path
 from struct import pack
 
@@ -41,11 +44,48 @@ WRITES = (
 )
 
 
+class WindowsPlayer(Dispatch):
+    """A release DLL with a split request dispatcher and a client-local registry."""
+
+    def __init__(self, path):
+        from pending_state_history import check_producer
+        from windows_room_text import Player
+
+        self.windows, self.android, self.mac = True, False, False
+        self.vm = m = Player(path, "direct-chat")
+        check_producer("win96", m.pe.data)
+        assert m.pe.image_base == B
+        m.open_client()
+        self.client, self.q = m.client, m.queue
+        self.pc = x86.UC_X86_REG_RIP
+        self.up, self.down = m.up, m.remote
+        self.event, self.stream = m.alloc(72), m.alloc(16)
+        (self.send,) = [pc for pc, names in m.text.items() if "send" in names]
+        print("windows player", m.pe.sha256, "up", hex(self.up), "down", hex(self.down))
+
+    def watch_drop(self, trace):
+        from unicorn import UC_HOOK_CODE
+
+        def drop(u, pc, *_):
+            if u.reg_read(self.vm.ARGS[0]) == self.event:
+                trace.append("drop")
+
+        prefix = "_ZN4core3ptr63drop_in_place$LT$gw2_rebuild..graphwar_event..GraphwarEvent$GT$17h"
+        targets = [
+            pc
+            for pc, names in self.vm.text.items()
+            if any(n.startswith(prefix) for n in names)
+        ]
+        assert targets
+        for pc in targets:
+            self.vm.uc.hook_add(UC_HOOK_CODE, drop, begin=pc, end=pc)
+
+
 def install(d, send):
     """Replace only the guest send operation. Do not bypass write_all."""
     m = d.vm
     if d.windows:
-        addr = B + 0x1373E78
+        addr = d.send if isinstance(d, WindowsPlayer) else B + 0x1373E78
         assert "send" in m.text[addr]
         m.hook(addr, send)
     elif d.mac:
@@ -89,7 +129,10 @@ def expected_chunks(tick, limits):
 
 
 def run(arch, *, path=None, image=None, previous=False):
-    d = Dispatch(arch, STAMP, path=path, image=image)
+    if arch == "windows" and path:
+        d = WindowsPlayer(path)
+    else:
+        d = Dispatch(arch, STAMP, path=path, image=image)
     m = d.vm
     registry = m.rq(d.client + 64)
     entries = {m.rq(p + 16) for p in LinuxOracle.buckets(m, registry + 24, 32)}
@@ -135,6 +178,11 @@ def run(arch, *, path=None, image=None, previous=False):
         trace.append("send")
         return accepted
 
+    if isinstance(d, WindowsPlayer):
+        d.watch_drop(trace)
+        tail = ["drop", "read"] if previous else []
+    else:
+        tail = ["read"] if previous else []
     install(d, send)
     m.wr(d.stream, pack("<Q", 42))
     m.uc.hook_add(UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, access, begin=d.event, end=d.event + 71)
@@ -158,7 +206,7 @@ def run(arch, *, path=None, image=None, previous=False):
         request = pack("<Q", HIGH + tag) + b"\xa5" * 64
         m.wr(d.event, request)
         m.invoke(d.up, CALLER, d.event, d.stream, d.client, d.client + 64)
-        assert trace == ["read"] + ["send"] * len(calls) + ["read"] * previous, (arch, tag, trace)
+        assert trace == ["read"] + ["send"] * len(calls) + tail, (arch, tag, trace)
         assert not stores and writes == calls and d.queues() == ([], []) and counts() == before
         assert m.rd(d.event, 72) == request and m.rq(d.stream) == 42
         observed.append((tag, tick, tuple(writes)))
@@ -173,6 +221,8 @@ def main():
     parser.add_argument("--check", action="store_true", required=True)
     parser.add_argument("--player", type=Path, action="append", default=[])
     parser.add_argument("--previous", type=Path, action="append", default=[])
+    parser.add_argument("--windows-player", type=Path, action="append", default=[])
+    parser.add_argument("--windows-previous", type=Path, action="append", default=[])
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
@@ -191,7 +241,14 @@ def main():
         arch = "android" if machine == 183 else "linux"
         assert run(arch, path=path, previous=path in args.previous) == truth
         gc.collect()
-    if not machines:
+    seen = set()
+    for path in args.windows_previous + args.windows_player:
+        digest = sha256(path.read_bytes()).digest()
+        assert digest not in seen, "duplicate Windows DLL"
+        seen.add(digest)
+        assert run("windows", path=path, previous=path in args.windows_previous) == truth
+        gc.collect()
+    if not machines and not seen:
         print("Reference only. Player comparison not run.")
 
 

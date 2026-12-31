@@ -7,11 +7,14 @@ event payload only in a separate timing control. Panic cases stop on entry.
 
 import argparse
 import gc
+from functools import cached_property
 from pathlib import Path
 from struct import pack
 
 from unicorn import UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 
+from history_recording_pair import REGISTRY, RoomSymbols, arm_owner, arm_targets
+from legacy_manager_sites import legacy_manager, rc_drop
 from obstacle_pending_pair import (
     A,
     B,
@@ -46,6 +49,47 @@ class Ingress(VM):
     busy_queue = False
     active = False
 
+    @cached_property
+    def legacy(self):
+        return legacy_manager(self, "graphwar_game_client::GraphwarGameClient")
+
+    @cached_property
+    def legacy_getters(self):
+        # The old names erase the concrete type. Use actual registry owners.
+        owners = RoomSymbols.legacy_module_types(self, symbols=self.symbols)
+        registry = self.rq(self.modules)
+        result = {}
+        for pc in self.sites(REGISTRY + "::get_module_wk"):
+            rc = self.invoke(pc, self.modules)
+            assert self.rq(registry + 16) == 0
+            if rc:
+                key = f"::get_module_wk::<{arm_owner(owners[rc])}>"
+                assert key not in result and self.rq(rc) == 2
+                result[key] = pc
+                self.wr(rc, pack("<Q", 1))
+        return result
+
+    def pick(self, key):
+        if not self.legacy:
+            return super().pick(key)
+        owner = "gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleManager"
+        if key == "::graphwar_obstacle_manager::GraphwarObstacleManager>>>::drop_slow":
+            return rc_drop(self, self.one(owner + "::new"))
+        if key == "::GraphwarObstacleManager>::new::{closure#1}":
+            return self.one(owner + "::new::{{closure}}")
+        if key == "::GraphwarObstacleData>::draw_circle":
+            return self.one(
+                "gw2_rebuild::graphwar_obstacle_manager::GraphwarObstacleData::draw_circle"
+            )
+        if key == f"core::ptr::drop_in_place::<{arm_owner('GraphwarGameClient')}>":
+            return self.one(key.replace("::<", "<"))
+        if key == "core::panicking::panic_fmt":
+            return self.one(key)
+        if isinstance(key, str) and key.startswith("::get_module_wk::<"):
+            return self.legacy_getters[key]
+        [pc] = arm_targets(self.symbols, key)
+        return pc
+
     def __init__(self, path):
         super().__init__(path, 77)
         self.ptr = self.event(39, b"")
@@ -58,7 +102,8 @@ class Ingress(VM):
         self.watch(self.get_obstacles, self.lookup)
         if not self.ref:
             drop = "drop_in_place" if rustc_196(path) else "drop_glue"
-            name = f"core::ptr::{drop}::<gw2_rebuild::graphwar_event::GraphwarEvent>"
+            separator = "" if self.legacy else "::"
+            name = f"core::ptr::{drop}{separator}<gw2_rebuild::graphwar_event::GraphwarEvent>"
             for pc in self.sites(name):
                 self.watch(pc, self.dropped)
         self.uc.ctl_flush_tb()

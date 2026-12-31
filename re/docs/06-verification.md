@@ -25361,3 +25361,76 @@ done
 〔观测〕Linux 开发库 `44dafa11864a2113` 的首轮严格检查失败。24 份场景检查及 34 组 783 项自测跑完，退出码为 0，但在 `audio` 与 `level_rules` 两个组尾记录之间出现两条 `Invalid polygon data, triangulation failed.`，首条在输出第 33 行。仅由相邻行不能确定是哪个测试触发。
 
 〔观测〕同库两轮严格复跑均通过。按 §808 的 [独立诊断](../tools/selftest_polygons.py) 另跑一次普通模式和三次 `--watch`，各完成 34 组 783 项，三次观察均无顶点拒绝记录。首次没有顶点与绘制调用者，不能据此归到具体粒子或认定 C-35 已解决。
+
+## 983. 空载荷匹配何时移走值
+
+〔观测〕[§631](#631-清图分派归还后是否还读事件) 与 [§634](#634-服务端接收七种空载荷请求) 的按值绑定在 `950286b8` 分拆上下行助手时退回了通配符。`58993c82` 只看房间输出与队列内容仍能通过。处理成功后析构整个入站事件时会再次读取首八字节。保留分派助手，只把 8 个空结构体按值绑定进各自的分支。〔未知〕原版局部名与匹配写法。
+
+〔观测〕[四种写法](../tools/clear_event_build.sh) 在每种配置都从同一源码树出发，核对改写前后的文件摘要。Linux x86-64 有 Rust 1.96.0 的旧式符号、v0 以及 1.99.1，Android arm64 有 1.96.0 和 1.99.1，Windows x86-64 有 1.96.0 GNU。每个格子只计一次成功分派中对来件判别值的读取。上行标签为 1、18 至 21、31、38，下行为 39。
+
+| 绑定的方向 | 上行读数 | 下行读数 |
+|---|---:|---:|
+| `baseline` 两边通配 | 2 | 2 |
+| `down` 只改清图 | 2 | 1 |
+| `up` 只改七种请求 | 1 | 2 |
+| `candidate` 两边按值绑定 | 1 | 1 |
+| 五个 2.0.60 原件切片 | 1 | 1 |
+
+〔观测〕[无房主的直接调用](../tools/empty_request_platforms.py)另核五个原件及 20 份玩家库，不含 Linux 旧式符号。上行读点依次为 Linux `0x3dee29`、Android `0x3e3af0`、Windows RVA `0x1976a2`、Mac x86-64 `0x188e44` 和 arm64 `0x8eb74`。每份跑 13 次，其中 7 次读钟，包括短写和零写，内存传输共 17 次调用。〔逐位，限样本〕回包分段、来件 72 字节、队列与受测引用计数符合预期。未构建 Mac 玩家库。
+
+〔观测〕[Linux 清图](../tools/obstacle_ingress.py)每库核 28 个状态，其中 14 个停在展开前。[Android](../tools/clear_event_arm.py) 核空队列、回绕队列、启用暂存三种状态，[Windows 与 Mac](../tools/clear_event_desktop.py)核直接入队和暂存。原件读点分别为 Android `0x3e6e18`、Windows VA `0x18019b1b2`、Mac `0x18c991` 和 `0x91be8`。旧库在归还借用和减引用之后重读，重读未造成重复清图或重复入队。〔逐位，限受测字段〕清图后 600,000 字节均为 `ff`，仅追加一个 39。后两项工具替代成功的模块查询与填充函数，Apple 还替代互斥锁导入，不据此推断竞争行为。
+
+## 984. 房间输出和 Android 名单的独立差异
+
+〔逐位，限输出报文〕[Linux](../tools/server_empty_requests.py) 12 份与 [Android](../tools/empty_requests_arm.py) 8 份玩家库在各自的三段输入中，逐刻、按连接与同平台原件核对全部输出。下表帧数与字节含建房及非空请求。每份另核 16 次空请求的借用和引用变动。连续读钟、单人、双人三段分别进入上行分派 5、23、28 次。
+
+| 输入 | 空请求 | Linux 帧 / 字节 | Android 帧 / 字节 |
+|---|---:|---:|---:|
+| 两次读钟 | 2 | 28 / 1,427 | 28 / 1,424 |
+| 单人改模式、开局 | 6 | 53 / 2,656 | 52 / 2,620 |
+| 双人依次确认 | 8 | 220 / 14,498 | 236 / 14,304 |
+
+〔观测〕Android 用原件房间线程和模拟的时钟、传输及系统服务。双人输入按该房间的初始顺序在第 6、8 刻由连接 90 操作玩家 94 的士兵 96，等待名单由 89、90 变为仅 90，再清空。未在手机执行，不要求两个平台的输入和帧数相等。
+
+〔观测〕[§963](#963-单改容器或绘制会影响-android-的待发名单吗) 的另一项差异能独立复现。从 `2f33cbea` 只换到 `38209e57` 的房间监听器相关源码，[两组默认配置](../tools/pending_pair.py)都是 `(CP)LRD`。1.96.0 原先在独占后经过独立报告方法首读长度，改动后与 1.99.1 一样在独占前先读。原版为 `(CP)RLD`，保留独立报告，在归还游戏状态的独占后读强计数。四份玩家库都提前读强计数。未交叉替换 NDK 或单独换文件。
+
+〔观测〕本节的空载荷对照中，[回调位置与待发名单](../tools/remote_handler_players.py)另核五种常规配置各四份。每份 171 个位置、170 个停止点、14 条诊断、24 例字符串读取。两种 Android 配置四种写法都保持监听器变动后的顺序。C-41 保留。
+
+## 985. 复跑空事件和监听器对照
+
+使用 [§981](#981-复跑实现块与轮转读点) 的工具链，在仓库根目录指定尚不存在的绝对路径 `OUT`。若工作树已继续改动，设置 `CLEAR_EVENT_REVISION` 为本次提交的完整哈希。`--previous` 表示预期有尾部重读，同一份 `up` 或 `down` 在两个方向所用参数相反。
+
+```bash
+set -euo pipefail
+P=.reference/venv/bin/python
+: "${OUT:?choose a fresh output root}"
+mkdir "$OUT"
+mkdir "$OUT/bind"
+for r in linux96 linux96v0 linux99 arm96 arm99 win96; do
+  bash re/tools/clear_event_build.sh "$r" "$OUT/$r"
+done
+for r in linux96 linux96v0 linux99; do
+  p=$OUT/$r
+  "$P" -B re/tools/server_empty_requests.py --check --previous "$p/baseline.so" --previous "$p/down.so" --player "$p/up.so" --player "$p/candidate.so"
+  "$P" -B re/tools/obstacle_ingress.py --check --previous "$p/baseline.so" --previous "$p/up.so" --player "$p/down.so" --player "$p/candidate.so"
+done
+p=$OUT/win96
+"$P" -B re/tools/clear_event_desktop.py --check --previous "$p/baseline.dll" --previous "$p/up.dll" --player "$p/down.dll" --player "$p/candidate.dll"
+"$P" -B re/tools/clear_event_arm.py --check --matrix "$OUT"
+elf=()
+for r in arm96 arm99 linux96v0 linux99; do
+  f=$OUT/$r
+  elf+=(--previous "$f/baseline.so" --previous "$f/down.so" --player "$f/up.so" --player "$f/candidate.so")
+  if [[ $r == arm99 ]]; then
+    "$P" -B re/tools/empty_requests_arm.py --check "${elf[@]}"
+  fi
+done
+"$P" -B re/tools/empty_request_platforms.py --check --windows-previous "$p/baseline.dll" --windows-previous "$p/down.dll" --windows-player "$p/up.dll" --windows-player "$p/candidate.dll" "${elf[@]}"
+"$P" -B re/tools/remote_handler_players.py --check --players "$OUT" --clear-matrix
+for r in arm96 arm99; do
+  SERVER_BIND_REVISION=38209e577728e6f7c15cd65326c30c72af66eec5 bash re/tools/server_bind_build.sh "$r" "$OUT/bind/$r"
+done
+"$P" -B re/tools/pending_pair.py --check --players "$OUT/bind" --bind-change
+```
+
+〔观测〕负对照将 `baseline` 当作新库、`candidate` 当作旧库分别交给 Linux v0 房间、Linux v0 清图、Android 1.96.0 房间、Windows 清图及 Android 1.96.0 与 Windows 直接调用，12 次均在预期读序断言拒绝。再给 Android 清图传 `--previous "$OUT"`，在首份新库的读序拒绝。源码测试在改前的同一份文件上识别出 8 处通配符。

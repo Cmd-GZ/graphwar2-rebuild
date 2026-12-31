@@ -12,8 +12,9 @@ from pathlib import Path
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
 from player_machine import DI, IP, SI, player_elf_machines, rustc_196
+from legacy_room import RequestRoom
 from remote_server_lifetime import (
-    LEADER, OriginalRoom, Room, Trace, duo, frame, frames, normalized,
+    LEADER, OriginalRoom, Trace, duo, frame, frames, normalized,
     repeated, solo, subscriber_maps,
 )
 
@@ -36,7 +37,8 @@ class Payload(Trace):
             drops = [0x3E6830]
         else:
             op = "drop_in_place" if rustc_196(path) else "drop_glue"
-            name = f"core::ptr::{op}::<gw2_rebuild::graphwar_event::GraphwarEvent>"
+            separator = "" if m._legacy else "::"
+            name = f"core::ptr::{op}{separator}<gw2_rebuild::graphwar_event::GraphwarEvent>"
             drops = [pc for pc, symbol in m.symbols if symbol == name]
             assert drops
         for pc in set(drops):
@@ -76,7 +78,7 @@ class Payload(Trace):
 def run(path, previous, flow):
     original = OriginalRoom(78901)
     names = [original.types[a][0] for _, a, _, _ in original.registry]
-    room = Room(path, 78901) if path else original
+    room = RequestRoom(path, 78901) if path else original
     if path:
         assert subscriber_maps(original) == subscriber_maps(room)
     trace = Payload(room, names, path, previous)
