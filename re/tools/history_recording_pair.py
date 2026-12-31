@@ -5,6 +5,8 @@ For each file use a new real 22-module client, its own deserializer, remote
 handler and queue. Send just SoldierInfo, EntityRemoved, GameStateInfo,
 FunctionFire, and FunctionInfo in file order. No gameplay time advances and
 the other tags are omitted. No private text or original bytes are written.
+--player requires the entry at the length store. --length-first checks a
+different ARM64 order and requires all five slot stores before RefMut release.
 """
 
 import argparse
@@ -19,7 +21,7 @@ from pathlib import Path
 from struct import pack, unpack
 
 import capstone as cs
-from crossarch_emu import A64, MAGIC, a64c
+from crossarch_emu import A64, MAGIC, HEAP_LO, HEAP_HI, a64c
 from game_client_oracle import HIGH
 from linux_oracle import REF_DIR, LinuxOracle
 from linux_oracle import _require as check
@@ -27,7 +29,7 @@ from manager_constructor_oracle import ArmClient
 from module_container_oracle import AndroidOracle
 from plane_state_oracle import GodotCalls
 from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT, PlayerRoom
-from player_machine import DX, IP, SI, Machine, player_elf_machines, rustc_196
+from player_machine import DX, IP, SI, Machine, dispatch_names, player_elf_machines, rustc_196
 from replay_reader_oracle import SNAPSHOT, require_snapshot
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
@@ -74,7 +76,7 @@ def arm_targets(symbols, suffix):
             and method == "handle_client_remote_event::<std::net::tcp::TcpStream>"
         ):
             older = "handle_client_remote_event"
-        forms = {f"<{receiver}>::{method}", f"{receiver}::{older}"}
+        forms = {*dispatch_names(f"<{receiver}>::{method}"), f"{receiver}::{older}"}
     hits = [(pc, name) for pc, name in symbols if name in forms]
     check(
         len({name for _, name in hits}) == 1,
@@ -515,8 +517,53 @@ def scan():
     print("Frozen inventory only, 401 files:", dict(count))
 
 
-def run(arm, path, negative):
-    m = History(arm, path)
+def check_late_slot(writes):
+    """Each paired ARM store generates two writes at the same PC."""
+    check(
+        writes == [(8, 0, 8), (8, 8, 8), (12, 16, 8), (16, 24, 4), (16, 28, 4)],
+        ("length-first history stores", writes),
+    )
+
+
+class LengthFirst(History):
+    """Watch a length increment, then validate the new slot while still borrowed."""
+
+    def __init__(self, arm, path):
+        check(arm and path is not None and rustc_196(path), "expected ARM64 rustc 1.96")
+        super().__init__(arm, path)
+        self.pending = None
+        self.g.uc.hook_add(
+            UC_HOOK_MEM_WRITE, self.observe, begin=HEAP_LO, end=HEAP_HI - 1
+        )
+
+    def commit(self, uc, op, addr, n, val, _):
+        g, h = self.g, self.h
+        check(addr == h + 16 and n == 8 and self.pending is None, "history length")
+        check(g.rq(addr) == val - 1 and g.rq(h - 8) == HIGH * 2 - 1, "history borrow")
+        check(len(self.pub) + 1 == val <= g.rq(h), "history capacity")
+        slot = g.rq(h + 8) + (val - 1) * 32
+        check(HEAP_LO <= slot <= HEAP_HI - 32, "history slot")
+        self.pending = (uc.reg_read(self.pc), slot, [])
+
+    def observe(self, uc, op, addr, n, val, _):
+        if self.pending is None:
+            return
+        pc, slot, writes = self.pending
+        if slot <= addr < slot + 32:
+            writes.append((uc.reg_read(self.pc) - pc, addr - slot, n))
+        elif addr == self.h - 8:
+            check(n == 8 and val == 0 and self.g.rq(addr) == HIGH * 2 - 1, "history release")
+            check_late_slot(writes)
+            self.pub.append((pc, self.entry(slot)))
+            self.pending = None
+
+    def step(self, tag, evt):
+        super().step(tag, evt)
+        check(self.pending is None, "incomplete history append")
+
+
+def run(arm, path, negative, *, length_first=False):
+    m = (LengthFirst if length_first else History)(arm, path)
     total = Counter()
     sites = set()
     for key, want in FILES.items():
@@ -550,7 +597,7 @@ def run(arm, path, negative):
         path or "reference",
         "callback",
         hex(m.callback),
-        "publish",
+        "length before slot" if length_first else "publish",
         hex(site),
     )
     print(
@@ -564,24 +611,27 @@ def main():
     p.add_argument("--check", action="store_true", required=True)
     p.add_argument("--negative", action="store_true")
     p.add_argument("--player", action="append", type=Path, default=[])
+    p.add_argument("--length-first", action="append", type=Path, default=[])
     args = p.parse_args()
     if not __debug__:
         p.error("run without -O")
-    machines = player_elf_machines(args.player)
+    machines = player_elf_machines(args.player, args.length_first)
+    if any(machines[p] != 183 or not rustc_196(p) for p in args.length_first):
+        p.error("--length-first requires a rustc 1.96 Android ARM64 library")
     require_snapshot(SNAPSHOT)
     scan()
     guests = [(False, None), (True, None)]
     guests.extend((machine == 183, path) for path, machine in machines.items())
     expected = None
     for arm, path in guests:
-        counts = run(arm, path, args.negative)
+        counts = run(arm, path, args.negative, length_first=path in args.length_first)
         if expected is None:
             expected = counts
         else:
             check(expected == counts, "projection counts")
         gc.collect()
-    if not args.player:
-        print("SKIP player comparison, no --player specified")
+    if not machines:
+        print("SKIP player comparison, no player library specified")
 
 
 if __name__ == "__main__":

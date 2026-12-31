@@ -141,6 +141,18 @@ pub fn observe_requests(run: impl FnOnce()) -> (Vec<&'static str>, Vec<ClientRem
 
 pub(crate) mod server_probe {
     use super::*;
+
+    /// Observe only lookups made by the dispatcher, not the ones inside managers.
+    pub(crate) struct ObservedModules;
+
+    impl ObservedModules {
+        pub(crate) fn get_module_wk<M: 'static>(modules: &Registry) -> Option<Rc<RefCell<M>>> {
+            let name = std::any::type_name::<M>();
+            lookup(name.rsplit("::").next().unwrap_or(name));
+            GraphwarModuleContainer::get_module_wk::<M>(modules)
+        }
+    }
+
     #[derive(Default)]
     pub(super) struct Trace {
         pub name_word: Option<u64>,

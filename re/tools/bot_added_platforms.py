@@ -57,6 +57,19 @@ U32 = 0xFFFFFFFF
 TAG = HIGH + 10
 
 
+def player_getters(names, container, owner):
+    """A legacy symbol omits the type. Identify the live lookup by its caller and Rc."""
+    named = f"{container}::get_module_wk::<{owner}>"
+    legacy = f"{container[1:-1]}::get_module_wk"
+    typed = {pc for pc, symbol in names if symbol == named}
+    untyped = {pc for pc, symbol in names if symbol == legacy}
+    if untyped:
+        assert not typed
+        return untyped
+    assert len(typed) == 1
+    return typed
+
+
 def player_sites(d, md):
     """Resolve the callees by name, and the comparisons in the dispatcher itself."""
     m = d.vm
@@ -67,7 +80,7 @@ def player_sites(d, md):
 
     owner = "gw2_rebuild::graphwar_computer_player_manager::GraphwarComputerPlayerManager"
     container = "<gw2_rebuild::graphwar_module_container::GraphwarModuleContainer>"
-    get = unique(f"{container}::get_module_wk::<{owner}>")
+    getters = player_getters(m.names, container, owner)
     register = m.pick("::GraphwarComputerPlayerManager>::add_computer_player")
     end = min(pc for pc, _ in m.names if pc > d.down)
     code = list(md.disasm(m.rd(d.down, end - d.down), d.down))
@@ -87,7 +100,7 @@ def player_sites(d, md):
         if rhs.imm in THRESHOLDS or (rhs.imm == 25 and nxt.mnemonic in ("ja", "b.hi")):
             cmps[ins.address] = rhs.imm
     assert set(cmps.values()) in (set(THRESHOLDS), {4, 11, 25, 101, 251})
-    return get, register, unique("rand::rngs::thread::thread_rng"), unique("core::option::unwrap_failed"), cmps, end
+    return getters, register, unique("rand::rngs::thread::thread_rng"), unique("core::option::unwrap_failed"), cmps, end
 
 
 def registered_args(d, u, bot, pid, params):
@@ -132,9 +145,10 @@ def run(arch, *, image=None, path=None, previous=False):
     md = Cs(CS_ARCH_ARM64, 0) if d.arm else Cs(CS_ARCH_X86, CS_MODE_64)
     md.detail = True
     if path:
-        get, register, rng, unwrap, comparisons, end = player_sites(d, md)
+        getters, register, rng, unwrap, comparisons, end = player_sites(d, md)
     else:
         loads, call, get, cmps, test, take, give, release, rng = SITES[arch]
+        getters = {get}
         site, register = REGISTER[arch]
         comparisons = dict(zip(cmps, THRESHOLDS, strict=True))
         if d.mac:
@@ -172,7 +186,7 @@ def run(arch, *, image=None, path=None, previous=False):
 
     def enter(u, pc, size, _):
         at = pc - base
-        if at in (get, register):
+        if at in getters or at == register:
             ret = u.reg_read(a.UC_ARM64_REG_LR) if d.arm else m.rq(u.reg_read(SP))
             caller = ret - base - (4 if d.arm else 5)
             if path:
@@ -187,7 +201,8 @@ def run(arch, *, image=None, path=None, previous=False):
                 assert d.down <= caller < end
             else:
                 assert caller == (call if at == get else site)
-        if at == get:
+        if at in getters:
+            live_getters.add(at)
             assert u.reg_read(d.args[0]) == weak
             mark("lookup", caller)
             if phase == "lookup":
@@ -253,9 +268,11 @@ def run(arch, *, image=None, path=None, previous=False):
         drops = {pc for pc, n in m.names if n in {
             "core::ptr::drop_glue::<gw2_rebuild::graphwar_event::GraphwarEvent>",
             "core::ptr::drop_in_place::<gw2_rebuild::graphwar_event::GraphwarEvent>",
+            "core::ptr::drop_in_place<gw2_rebuild::graphwar_event::GraphwarEvent>",
         }}
         assert drops
-    points = [get, *comparisons, register, rng, unwrap, *drops]
+    live_getters = set()
+    points = [*getters, *comparisons, register, rng, unwrap, *drops]
     if arch == "arm64":
         points.append(0x92FA0)
     for pc in points:
@@ -327,6 +344,7 @@ def run(arch, *, image=None, path=None, previous=False):
         labels = ((0, 8), (12, 4), (16, 4), "lookup", *THRESHOLDS, "borrow", "take", "register", "give", "release")
         for label, addr in zip(labels, (*loads, call, *cmps, test, take, site, give, release), strict=True):
             assert pcs[label] == {addr}, (label, pcs[label], addr)
+    assert len(live_getters) == len(pcs["lookup"]) == 1
     assert not d.outputs and not d.clocks and len(stops) == 2 and len(output) == 36
     print(" ".join(f"{label}=" + "/".join(map(hex, sorted(addresses))) for label, addresses in pcs.items()))
     print(len(output), "registrations,", len(queue), "requests,", stops, "first level control ID", hex(output[24][1][0][1]))

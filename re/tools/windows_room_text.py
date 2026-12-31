@@ -2,7 +2,8 @@
 """Check room names and chat messages offline against the shipped Windows DLL.
 
 Use --previous for a build before the title and chat ownership changes.
---variant selects other optimization settings for the main crate on Rust 1.96.
+--variant selects the Rust 1.96 control. direct-chat expects a release
+dispatcher that calls the deque method directly, like the original.
 """
 
 import argparse
@@ -12,6 +13,8 @@ from pathlib import Path
 from struct import unpack
 import subprocess
 
+from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from capstone.x86 import X86_OP_IMM
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn import x86_const as x
 
@@ -19,8 +22,9 @@ from chat_delivery_pair import BATCHES, CONTROL, packets
 from connection_removed_ingress import Windows
 from game_name_pair import NAMES, name_at
 from linux_oracle import LinuxOracle
+from player_machine import dispatch_names
 from room_text_requests import RoomName
-from windows_machine import WindowsMachine
+from windows_machine import WindowsMachine, win_names
 from windows_name_rank import WindowsRoom
 from windows_pe_check import IMAGE_BASE as B, ORIGINAL_SHA256, load_dll
 
@@ -42,6 +46,22 @@ def original():
     vm.publish = B + 0x1B1990
     assert any("push_back_mut" in name for name in vm.text[vm.publish])
     return vm
+
+
+def deque_target(start, raw, symbols):
+    """Use only actual direct calls inside the request method's .pdata range."""
+    names = {p for name, pcs in symbols.items() if name.endswith("::push_back_mut")
+             and "vec_deque::VecDeque" in name for p in pcs}
+    md = Cs(CS_ARCH_X86, CS_MODE_64)
+    md.detail = True
+    code = list(md.disasm(raw, start))
+    assert code[-1].address + code[-1].size == start + len(raw)
+    targets = {
+        ins.operands[0].imm for ins in code if ins.mnemonic == "call"
+        and ins.operands[0].type == X86_OP_IMM
+    }
+    (target,) = targets & names
+    return target
 
 
 class Player(WindowsRoom):
@@ -75,7 +95,7 @@ class Player(WindowsRoom):
 
         def method(module, name, method):
             path = f"gw2_rebuild::{module}::{name}"
-            forms = f"<{path}>::{method}", f"{path}::{method.split('::<', 1)[0]}"
+            forms = (*dispatch_names(f"<{path}>::{method}"), f"{path}::{method.split('::<', 1)[0]}")
             (key,) = [sym for sym in forms if sym in symbols]
             return unique(key)
 
@@ -94,7 +114,11 @@ class Player(WindowsRoom):
             "handle_server_remote_event",
         )
         self.decode = method("graphwar_event", "GraphwarEvent", "deserialize")
-        self.publish = method("graphwar_event_queue", "GraphwarEventQueue", "add_event")
+        if variant == "direct-chat":
+            end = B + dict(win_names.PE(path).pdata_funcs())[self.up-B]
+            self.publish = deque_target(self.up, self.rd(self.up, end-self.up), symbols)
+        else:
+            self.publish = method("graphwar_event_queue", "GraphwarEventQueue", "add_event")
 
         # Match WindowsRoom's fixed time and deterministic hash key scratch.
         self.hook(unique("<std::time::Instant>::now"), lambda *_: (321, 654321))
@@ -139,7 +163,7 @@ class Player(WindowsRoom):
             assert queue_ref == self.client and weak == self.modules
             self.wq(self.SP + 40, weak)
             # R9 carries the raw allocation for the original and one-CGU
-            # builds, but a reference to the queue handle in the other two.
+            # builds. The remaining variants pass a reference to its handle.
             arg = self.rq(queue_ref) if self.variant == "one-cgu" else queue_ref
             args = sender, event, stream, arg
         return WindowsMachine.invoke(self, address, *args)
@@ -448,11 +472,13 @@ def main():
         help="GNU DLL that reads the full message before borrowing",
     )
     parser.add_argument(
-        "--variant", choices=("release", "one-cgu", "no-lto"), default="release"
+        "--variant", choices=("release", "one-cgu", "no-lto", "direct-chat"), default="release"
     )
     args = parser.parse_args()
     if not __debug__:
         parser.error("run without -O")
+    if args.variant == "direct-chat" and args.previous:
+        parser.error("--variant direct-chat applies only to players with separate request handlers")
     cases = [("previous", path) for path in args.previous] + [
         ("player", path) for path in args.player
     ]

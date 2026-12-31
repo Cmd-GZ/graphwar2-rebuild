@@ -22,10 +22,14 @@ pub const CONNECTION_TIMEOUT: u32 = 600;
 
 /// Listener abstraction defaulting to [`TcpListener`] and supporting deterministic test streams.
 pub trait ServerListener: 'static {
+    #[cfg(not(feature = "player-build"))]
     type Stream: ServerStream;
 
     fn local_addr(&self) -> io::Result<SocketAddr>;
     fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()>;
+    #[cfg(feature = "player-build")]
+    fn accept(&self) -> io::Result<(TcpStream, SocketAddr)>;
+    #[cfg(not(feature = "player-build"))]
     fn accept(&self) -> io::Result<(Self::Stream, SocketAddr)>;
 }
 
@@ -36,6 +40,7 @@ pub trait ServerStream: PeekRead + Write {
 }
 
 impl ServerListener for TcpListener {
+    #[cfg(not(feature = "player-build"))]
     type Stream = TcpStream;
 
     fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -46,7 +51,7 @@ impl ServerListener for TcpListener {
         TcpListener::set_nonblocking(self, nonblocking)
     }
 
-    fn accept(&self) -> io::Result<(Self::Stream, SocketAddr)> {
+    fn accept(&self) -> io::Result<(TcpStream, SocketAddr)> {
         TcpListener::accept(self)
     }
 }
@@ -73,6 +78,9 @@ pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
     pub weak_self: Weak<RefCell<Self>>,
     pub listener: L,
     /// Active client streams keyed by connection ID.
+    #[cfg(feature = "player-build")]
+    pub connections: HashMap<u32, ConnectionInfo>,
+    #[cfg(not(feature = "player-build"))]
     pub connections: HashMap<u32, ConnectionInfo<L::Stream>>,
     /// Tick timestamp of the most recently received complete frame per connection ID.
     pub last_received: HashMap<u32, u32>,

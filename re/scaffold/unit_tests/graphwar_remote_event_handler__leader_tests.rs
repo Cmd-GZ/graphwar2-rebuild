@@ -1,4 +1,5 @@
     use super::*;
+    use crate::graphwar_module_container::GraphwarModuleContainer;
     use crate::_scaffold::remote::ModuleContainerClientRemoteHost;
 
     fn table() -> (Rc<RefCell<GraphwarModuleContainer>>, Rc<RefCell<GraphwarPlayerManager>>) {

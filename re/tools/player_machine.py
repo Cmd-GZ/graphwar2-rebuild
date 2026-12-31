@@ -326,6 +326,16 @@ class BotResultPoll:
         _require(u.reg_read(SI) == (channel if self.direct else slot), "bot try_recv argument")
 
 
+def dispatch_names(symbol):
+    """The old v0 request handler specialized its stream, the current player uses TcpStream directly."""
+    if isinstance(symbol, tuple):
+        return tuple(name for part in symbol for name in dispatch_names(part))
+    arg = "::<std::net::tcp::TcpStream>"
+    if symbol.endswith("::GraphwarRemoteEventHandler>::handle_client_remote_event" + arg):
+        return (symbol, symbol.removesuffix(arg))
+    return (symbol,)
+
+
 class Machine(MiniEmu):
     HEAP_SIZE = 0x2000000
     FILL = 0xAA
@@ -414,7 +424,11 @@ class Machine(MiniEmu):
             self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=pc, end=pc)
 
     def pick(self, suffix):
-        pcs = {p for p, n in self.symbols if n.endswith(suffix)}
+        forms = dispatch_names(suffix)
+        matches = {(p, n) for p, n in self.symbols if n.endswith(forms)}
+        if len(forms) > (len(suffix) if isinstance(suffix, tuple) else 1):
+            _require(len(matches) == 1, ("missing or mixed request symbols", sorted(matches)))
+        pcs = {p for p, _ in matches}
         _require(len(pcs) == 1, ("ambiguous or missing symbol", suffix, sorted(pcs)))
         return pcs.pop()
 

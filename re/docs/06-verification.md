@@ -24624,3 +24624,67 @@ P=.reference/venv/bin/python
 "$P" -B re/tools/remote_room_name.py --check
 "$P" -B -m unittest discover -s re/tools -p test_remote_handler_history.py
 ```
+
+## 949. 两张分派表和房主判断的源码顺序
+
+〔观测〕只按最早的借用报错行排列，会把 `is_leader` 放在上行和下行分派之前。三组跨度分别是 135–136、143–435、444–871。另查 Linux `0x3dee00`、`0x3e2830`、`0x3e5910` 三个函数引用的格式串，能找到更早的行号。
+
+- 上行引用 77、155、175、193、216、233、326、349、372、395、417、437，下行引用 129、465。五份 2.0.60 原件都能从指令定位到带本模块路径和行号的串。三入口之间能解析的跨入口转移，每份均为上行直接调用房主判断 12 次。见[逐入口记录](../fixtures/remote_handler_order.tsv)。
+- [检查器](../tools/method_boundaries.py)对 Linux 先核 `0x3c30c1 → [0x9bac98] → 0x3c2530`。三体另有 492 次 RIP 相对间接转移，涉及 49 个槽。491 次能还原相对重定位，另一处是 `memcpy`。Intel Mac 两张各 840 字节的跳转表按数据处理。不对寄存器间接调用和内联作否定推论。
+
+〔推断〕按日志位置先排两张分派表，再排房主判断。这样 `77`、`129` 分别落到未处理事件的分支，`135–136` 归到谓词。日志也可能来自内联代码，没法唯一确定定义顺序。[原始行号统计](../fixtures/file_structure.tsv)保留反例。在 S/W 的 1,285 对里有 82 对逆序，80 对跨度相交，另两对正是这里的谓词与两张表。只计相邻的 136 对，127 对同序、8 对相交逆序、1 对不相交逆序。旧的[相交组记录](../fixtures/method_boundaries.tsv)仍是五份各 80 对。
+
+〔推断〕[源码](../../src/graphwar_remote_event_handler.rs)把 25 种请求和 41 种下行事件各交给一个私有方法，在实际分支取日志行号。`handle_function_points_event` 有原版闭包父路径，其余 65 个辅助方法的命名与划分取自分派和行列间距。没有据此加报 66 个独立入口。玩家上行取具体的 `TcpStream`，与三入口无泛型后缀的观察相容。研究版仍允许传入测试写端。〔未知〕原作者的参数类型、逐处拆分和空行布局。
+
+〔观测〕以 `22b96511` 为底，分别从不含 `re/` 的玩家树构建基线，再只替换本模块和服务端连接处理模块。Linux 与 Android 各用 rustc 1.96.0 和 1.99.1，Android 依次配 r27-beta2、r27c，Windows GNU 用 1.96.0。均为不带录像的 release 玩家库，见[构建脚本](../tools/remote_handler_build.sh)。
+
+- [逐事件复查](../tools/remote_handler_players.py)先复用 §948 的原件映射。五份基线各有 164 处行列，与目标只交两处。`201:27` 是添加机器人时加兵，目标是请求开局。`566:22` 是添加障碍，目标是移出队伍。两处都不能计为同事件命中。未对基线声称逐键走通。
+- 五份新库各有相同的 171 处行列，按事件走到的 170 个停点逐键相符。`305:23` 仍只核静态定位。两组均有 14 个诊断行号，旧版用字面量，不能靠数字相等证明来源。Windows 玩家的请求 6、70 仍经引用取队列，与 §948 三份后期 Windows 原件的参数传递有别。
+
+复跑需本机原件、两代工具链、NDK 和 MinGW。后续提交可令 `REMOTE_REVISION` 指向本轮的完整提交号，脚本还会校验两个文件的摘要。
+
+```sh
+P=.reference/venv/bin/python
+B=$(mktemp -d)
+"$P" -B re/tools/method_boundaries.py --check
+"$P" -B re/tools/remote_handler_history.py --check
+for role in linux96 linux99 arm96 arm99 win96; do
+    bash re/tools/remote_handler_build.sh "$role" "$B/$role" || exit 1
+done
+"$P" -B re/tools/remote_handler_players.py --check --players "$B"
+"$P" -B -m unittest discover -s re/tools -p 'test_remote_handler*.py'
+```
+
+## 950. 分派后的字符串、聊天和历史写入
+
+复用 §949 的五组库。只对静态映像做隔离执行，代答外围依赖。以下的 A 和 B 代表两块不同的文本。原事件携带 A，实验在模块查找时换入 B。人为更改长度和替换存储都用于区分读取时点，没在真实房间中构造这些变化。
+
+〔观测〕C-39 下行 51、53、55、60。每份基线各走 16 例，查找前都已读完。每份新库各走 24 例，含借用冲突和两次读取之间的改写。
+
+- Linux 两份和 Windows 一份先读偏移 `32,8,16`（编号、容量、指针），等到独占成功再读 `24,8,16`。Android 两份先读 `8,32,16`，成功后读 `8,16,24`。所测五份 2.0.60 原件都先读编号。以 §912 的编译试验为参照，这次保持正式选项，只改了 §949 所列两份源码。
+- [移交和清理](../tools/string_info_unwind.py)在 Linux、Android 各复跑原件、两份基线和两份新库，每份 55 例。四份基线成功移交 A、失败释放 A。新库和两份原件均成功移交 B、冲突释放 A，上行 59 则一直是 A、A。此处检查了清理段，没用 Windows 的借用停点替代展开证据。Android 1.96 新库用严格的 `--player` 会在 51 第一组读取被拒，另用 `--capacity-first` 验证这个差异。
+- 〔未知〕实参中的事件值由谁先解构、优化器是否移动加载、具体编译参数仍不能由结果反推。换用按事件拆分的方法可以保留两份不同的读数，没有给生产路径加人工重读。
+
+〔观测〕上行 70 把消息组好才借用队列。Linux 和 Android 各两份新库与相应原件在测试或取得借用时改短长度都仍发 `ABCDEF`，Linux 下行同一实验均发 `ABC`。[Windows 原件](../tools/windows_room_text.py)自 `RVA 0x197680` 分派，在 `0x1981d1` 取得借用后才读长度。新库与原件都直接调用 `push_back_mut`，12 个正常输入相符，两个改短实验原件都发 `ABC`，新库都发 `ABCDEF`。这和 §949 的队列参数形态是两项观察。
+
+〔观测〕[历史记录](../tools/history_recording_pair.py)取七段冻结回放的事件投影。各有 293 条函数信息、21 次发射、20 次追加、移除玩家时仍有 1 名曾写入历史且留在归属表中的士兵。Linux 原件 `0x3f0fc2`、Android 原件 `0x49d8b8` 写长度时已经能读到完整的新条目，Linux 两份新库与 Android 1.99.1 新库同样通过。
+
+- Android 1.96 的基线和新库都在从零计数的事件 223的 `FunctionInfo` 未通过此判据。两者先在 `0x4b957c / 0x4aafc4` 更新长度，再由相对该处 +8、+12、+16 的三条指令填完 32 字节。独占解除前读取的条目均与投影相符。
+- `--length-first` 单列这种顺序，同时检查每次写入的偏移、宽度、独占和释放。它只接受 Android ARM64 的 1.96 玩家库。以上结果不证明其他线程可见中间状态，也没有据此调整游戏写入顺序。
+
+复跑沿用 §949 的 `B` 与 `P`。
+
+```bash
+L=(--player "$B/linux96/candidate.so" --player "$B/linux99/candidate.so")
+A=(--player "$B/arm96/candidate.so" --player "$B/arm99/candidate.so")
+old=()
+for k in linux96 linux99 arm96 arm99; do old+=(--early "$B/$k/baseline.so"); done
+"$P" -B re/tools/string_info_unwind.py --check --negative "${L[@]}" "${old[@]}" \
+    --capacity-first "$B/arm96/candidate.so" --capacity-first "$B/arm99/candidate.so"
+"$P" -B re/tools/windows_room_text.py --check --variant direct-chat --player "$B/win96/candidate.dll"
+"$P" -B re/tools/chat_delivery_pair.py --check "${L[@]}"
+"$P" -B re/tools/room_text_requests.py --check "${A[@]}"
+"$P" -B re/tools/history_recording_pair.py --check --negative "${L[@]}"
+"$P" -B re/tools/history_recording_pair.py --check --negative --player "$B/arm99/candidate.so" \
+    --length-first "$B/arm96/baseline.so" --length-first "$B/arm96/candidate.so"
+```

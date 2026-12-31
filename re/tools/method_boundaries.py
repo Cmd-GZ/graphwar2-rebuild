@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-check overlapping Linux panic-line ranges against named sibling functions.
+"""Cross-check Linux panic-line inversions against named sibling functions.
 
 Linux bodies use .eh_frame and Location references. Sibling boundaries use
 Android symbol sizes, Windows .pdata and macOS LC_FUNCTION_STARTS. List direct and resolved
@@ -35,6 +35,13 @@ LINUX = REPO_ROOT / '.reference/game/libgraphwarrust.so'
 DROID = REPO_ROOT / '.reference/steam/android-2.0.60/libgraphwarrust.so'
 FIX = ROOT / 'fixtures'
 OUT = FIX / 'method_boundaries.tsv'
+ORDER = FIX / 'remote_handler_order.tsv'
+LEADER, REQUEST, DELIVERY = 0x3e5910, 0x3dee00, 0x3e2830
+LOGS = {
+    LEADER: set(),
+    REQUEST: {77, 155, 175, 193, 216, 233, 326, 349, 372, 395, 417, 437},
+    DELIVERY: {129, 465},
+}
 END_TURN = 0x4759f0
 
 
@@ -92,6 +99,18 @@ def overlapping_lines(left, right):
     return set()
 
 
+def disjoint_pairs(rows):
+    """The first panic of each dispatcher is in a branch after both log defaults."""
+    assert [(a.va, b.va, adj) for a, b, adj in rows] == [
+        (LEADER, REQUEST, True), (LEADER, DELIVERY, False)]
+    (leader, up, _), (again, down, _) = rows
+    assert leader == again
+    assert leader.lines == {135, 136}
+    assert (min(up.lines), max(up.lines), min(down.lines), max(down.lines)) == (143, 435, 444, 871)
+    assert up.rebuilt < min(LOGS[REQUEST]) < down.rebuilt < min(LOGS[DELIVERY]) < leader.rebuilt
+    return leader, up, down
+
+
 def pairs(ix):
     """Reproduce the S/W sequence and verify each source-line range at the instruction level."""
     assert any(f == 'src/math_function.rs' for f, _, _ in ix.locs_of_func(0x4ed670))
@@ -100,7 +119,7 @@ def pairs(ix):
     files = Counter()
     selected = set()
     ties = set()
-    out = []
+    out, disjoint = [], []
     for path, group in groupby(records, key=lambda r: r[0]):
         entries = []
         for r in group:
@@ -129,7 +148,9 @@ def pairs(ix):
                 stats[key] += 1
             stats['all'] += 1
             if a.rebuilt > b.rebuilt:
-                assert max(a.lines) >= min(b.lines), (a, b)
+                if max(a.lines) < min(b.lines):
+                    disjoint.append((a, b, adjacent))
+                    continue
                 common_lines = overlapping_lines(a.va, b.va)
                 assert a.lines & b.lines == common_lines, (a, b)
                 if common_lines:
@@ -137,7 +158,7 @@ def pairs(ix):
                         assert {c for file, line, c in ix.locs_of_func(va)
                                 if file == path and line == 256} == {26}, hex(va)
                 out.append((a, b, adjacent))
-    expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=128, inverted=8)
+    expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=127, inverted=9)
     assert files == {1: 122, 2: 33, 3: 19, 5: 1, 9: 1}, files
     assert ties == {0x4bb6b0, 0x4bb0a0, 0x4b9e70}, ties
     print(f'S/W entries by number of project files: {dict(sorted(files.items()))}, {len(ties)} ties')
@@ -160,7 +181,7 @@ def pairs(ix):
         (caller, va, i == 0 and caller != END_TURN) for caller, others in callbacks.items()
         for i, va in enumerate(others)
     ]
-    return out
+    return out, disjoint_pairs(disjoint)
 
 
 def elf_and_pe(owners, win):
@@ -265,12 +286,18 @@ def mac_code(image, start, tables):
     raw = image.span(start)
     chunks = [(loc, size, kind) for loc, size, kind in tables if start <= loc < start + len(raw)]
     if chunks:
-        # The Intel process and execute_results bodies end with a jump table and padding.
+        # Intel methods may end with a jump table and optional alignment.
         (loc, size, kind), = chunks
         assert image.arch == 'x86_64' and kind == 4
-        assert (start, loc, size) in ((0x12d510, 0x13298c, 32), (0x182d50, 0x183d98, 20))
+        assert (start, loc, size) in (
+            (0x12d510, 0x13298c, 32), (0x182d50, 0x183d98, 20),
+            (0x188e20, 0x18c628, 840), (0x18c970, 0x1905c0, 840),
+        )
         padding = raw[loc + size - start:]
-        assert padding and all(i.mnemonic == 'nop' for i in decode(False, padding, loc + size))
+        if start == 0x188e20:
+            assert not padding
+        else:
+            assert padding and all(i.mnemonic == 'nop' for i in decode(False, padding, loc + size))
         return raw[:loc - start]
     return raw
 
@@ -378,7 +405,64 @@ PARTIAL = {
     'mac_arm64': {0x117c24: 0x117cac, 0x1151a0: 0x115224},
 }
 
-def render(rows):
+def log_references(read, addresses, owner):
+    """Only count a format referenced by the body. A global string match is insufficient."""
+    found = {}
+    for addr in addresses:
+        data = read(addr, 56)
+        match = re.match(rb'.{4}\] src/graphwar_remote_event_handler\.rs:(\d+)(?: - |\n)', data)
+        if match:
+            line = int(match[1])
+            assert found.setdefault(line, addr) == addr, (owner, line, addr)
+    assert found.keys() == LOGS[owner], (owner, found)
+    return found
+
+
+def dispatch_evidence(entries, ctx, arm, win, apple):
+    """Keep the two disjoint pairs separate from the overlapping-range ledger."""
+    result = ['image\tmethod\tentry\tlog_line_at_format\tcalls_is_leader']
+    starts, logs, edges = defaultdict(dict), {}, {}
+    slots = defaultdict(Counter)
+    for machine, entry, va, raw in bodies(entries, ctx, arm, win, apple):
+        is_arm = machine in ('android', 'mac_arm64')
+        code = decode(is_arm, raw, va)
+        if machine == 'linux':
+            read = ctx.read
+        elif machine in ('android', 'windows'):
+            read = (arm if machine == 'android' else win).rd
+        else:
+            data = apple[machine[4:]].data
+
+            def read(addr, n):
+                return data[addr:addr+n]
+
+        starts[machine][entry.va] = va
+        key = machine, entry.va
+        logs[key] = log_references(read, references(code, is_arm), entry.va)
+        rel = ctx.rel if machine == 'linux' else {}
+        edges[key] = list(transfers(is_arm, code, rel, slots=slots[machine]))
+    assert starts.keys() == PARTIAL.keys()
+    assert not slots['windows'] and not slots['mac_x86_64']
+    linux = slots['linux']
+    assert len(linux) == 49 and sum(linux.values()) == 492
+    assert {p: n for p, n in linux.items() if p not in ctx.rel} == {0x9ba638: 1}
+    for machine, pcs in starts.items():
+        assert len(set(pcs.values())) == 3
+        for entry in entries:
+            key = machine, entry.va
+            local = [(p, op, dest, slot) for p, op, dest, slot in edges[key]
+                     if dest in pcs.values() and dest != pcs[entry.va]]
+            assert len(local) == (12 if entry.va == REQUEST else 0), (key, local)
+            assert all(op in ('call', 'bl') and dest == pcs[LEADER] and slot is None
+                       for _, op, dest, slot in local)
+            formats = ','.join(f'{n}@{p:#x}' for n, p in sorted(logs[key].items()))
+            sites = ','.join(hex(p) for p, *_ in local)
+            result.append('\t'.join((machine, entry.method, hex(pcs[entry.va]), formats or '-', sites or '-')))
+    print('Disjoint ranges: five images, each with 14 referenced log lines and 12 leader calls')
+    return '\n'.join(result) + '\n'
+
+
+def render(rows, disjoint):
     ctx = Ctx(str(LINUX))
     control = decode(False, ctx.read(0x3c30c1, 6), 0x3c30c1)
     assert list(transfers(False, control, ctx.rel)) == [(0x3c30c1, 'call', 0x3c2530, 0x9bac98)]
@@ -449,7 +533,7 @@ def render(rows):
         else:
             assert counts == baseline, (machine, counts, baseline)
         print(f'{machine}: {len(entries)} entries, {len(counts)} pairs, {sum(counts)} resolved calls')
-    return '\n'.join(result) + '\n'
+    return '\n'.join(result) + '\n', dispatch_evidence(disjoint, ctx, arm, win, apple)
 
 
 def main():
@@ -458,12 +542,14 @@ def main():
     write = fixture_mode(__doc__)
     assert sha256(LINUX.read_bytes()).hexdigest() == SHA256
     assert sha256(DROID.read_bytes()).hexdigest() == ANDROID
-    data = render(pairs(LocXrefs(str(LINUX), verbose=False))).encode()
-    if write:
-        OUT.write_bytes(data)
-    elif OUT.read_bytes() != data:
-        raise SystemExit(f'{OUT.name} differs from the supplied binaries')
-    print(OUT.name, sha256(data).hexdigest())
+    outputs = render(*pairs(LocXrefs(str(LINUX), verbose=False)))
+    for path, text in zip((OUT, ORDER), outputs, strict=True):
+        data = text.encode()
+        if write:
+            path.write_bytes(data)
+        elif path.read_bytes() != data:
+            raise SystemExit(f'{path.name} differs from the supplied binaries')
+        print(path.name, sha256(data).hexdigest())
 
 
 if __name__ == '__main__':

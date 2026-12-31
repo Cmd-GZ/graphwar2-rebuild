@@ -14,6 +14,9 @@ from collections import Counter
 from pathlib import Path
 from struct import pack, unpack
 
+from capstone import CS_ARCH_ARM64, CS_MODE_ARM, Cs
+from capstone.arm64_const import ARM64_OP_IMM, ARM64_REG_X3
+
 from ban_lookup_oracle import Server, copy_table, timeline
 from connection_removed_ingress import Dispatch, HIGH, MASK, Stop
 from linux_oracle import LinuxOracle, ROOT
@@ -141,7 +144,25 @@ def match(ops, *params):
     assert ops == expect, (params, ops, expect)
 
 
-def legacy_add(m):
+def arm_tables(pc, data):
+    """The fourth argument of the first insert call holds the registry vtable."""
+    md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
+    md.detail = True
+    previous = None
+    for ins in md.disasm(data, pc):
+        if ins.mnemonic in ("bl", "blr", "ret", "b"):
+            break
+        if previous is not None and ins.mnemonic == "add":
+            out, src, delta = ins.operands
+            if (out.reg == src.reg == ARM64_REG_X3 and delta.type == ARM64_OP_IMM
+                    and delta.shift.value == 0):
+                yield previous + delta.imm
+        previous = None
+        if ins.mnemonic == "adrp" and ins.operands[0].reg == ARM64_REG_X3:
+            previous = ins.operands[1].imm
+
+
+def legacy_add(m, arm):
     match = "core::ptr::drop_in_place<core::cell::RefCell<gw2_rebuild::graphwar_ban_list::GraphwarBanList>>"
     (drop,) = {p for p, n in m.names if n == match}
     hits = []
@@ -150,6 +171,9 @@ def legacy_add(m):
             continue
         # The old symbol omits the concrete Rc type. Read its vtable.
         data = m.rd(p, 96)
+        if arm:
+            hits.extend(p for table in arm_tables(p, data) if m.rq(table) == drop)
+            continue
         for i in range(90):
             if data[i : i + 3] == bytes.fromhex("48 8d 0d"):
                 table = p + i + 7 + unpack("<i", data[i + 3 : i + 7])[0]
@@ -185,7 +209,7 @@ class Probe(Dispatch):
                         "::add_module::<gw2_rebuild::graphwar_ban_list::GraphwarBanList>"
                     )
                 ]
-                (add,) = hits or [legacy_add(m)]
+                (add,) = hits or [legacy_add(m, self.arm)]
             else:
                 (add,) = [
                     p

@@ -7,8 +7,10 @@ The swap is synthetic. Neither the host nor an actual peer changes a value
 after it has moved. On x86_64 and ARM64, route the manager borrow panic to
 its caller's LSDA pad with a synthetic exception. Stop at the call to
 _Unwind_Resume. No OS unwinder, networking, or guest process is involved.
-Use --early for the normal release role, --player for the target split,
+Use --early for the old eager role, --player for the exact target split,
 and --deferred or --before-lock for Linux or Android O2, respectively.
+Android --capacity-first requires the split but with the first two loads
+reversed. It never counts as a match for --player.
 Linux --early-tag requires a final discriminant read. --early-tag-call
 also requires an out-of-line mutable borrow on the unwind path.
 """
@@ -606,7 +608,13 @@ class Compare:
         if up or role == "early" or reread:
             assert sorted(fields) == [8, 16, 24, 32], ("early", self.tag, ops)
         else:
-            assert fields == ([32, 8, 16] if role == "split" else [32]), (
+            prefix = {
+                "split": [32, 8, 16],
+                "capacity-first": [8, 32, 16],
+                "before-lock": [32],
+                "deferred": [32],
+            }[role]
+            assert fields == prefix, (
                 "first fields",
                 self.tag,
                 role,
@@ -616,7 +624,7 @@ class Compare:
         tail = ["player.drop"] if up else []
         expected = [*player, "own.take"]
         before_lock = up and role == "before-lock"
-        late = role == "deferred" or not up and role in ("split", "before-lock")
+        late = role == "deferred" or not up and role in ("split", "capacity-first", "before-lock")
         changed = swap and (late or before_lock and swap == "own.take")
         wants = self.second if changed else self.first
         if c == "own":
@@ -755,6 +763,9 @@ class Compare:
             expected = 88 if self.arm else 87
             if self.role in ("early-tag", "early-tag-call"):
                 expected += 18
+            if self.role == "capacity-first":
+                # All three old classifications must fail on each downstream check.
+                expected += 8
             assert self.rejections == expected, (self.rejections, expected)
         print(
             "checked",
@@ -778,6 +789,7 @@ def main():
     ap.add_argument("--negative", action="store_true")
     for flag in (
         "player",
+        "capacity-first",
         "early",
         "early-tag",
         "early-tag-call",
@@ -790,6 +802,7 @@ def main():
         ap.error("run without -O")
     roles = {
         "split": args.player,
+        "capacity-first": args.capacity_first,
         "early": args.early,
         "early-tag": args.early_tag,
         "early-tag-call": args.early_tag_call,
@@ -802,8 +815,9 @@ def main():
             ap.error(f"--{role} requires a Linux x86_64 library")
     if any(machines[p] != 62 for p in args.deferred):
         ap.error("--deferred requires a Linux x86_64 library")
-    if any(machines[p] != 183 for p in args.before_lock):
-        ap.error("--before-lock requires an Android ARM64 library")
+    for role in ("before-lock", "capacity-first"):
+        if any(machines[p] != 183 for p in roles[role]):
+            ap.error(f"--{role} requires an Android ARM64 library")
     for arm in (False, True):
         Compare(None, arm, "split").run(args.negative)
     for role, paths in roles.items():

@@ -7,6 +7,7 @@ import struct
 from hashlib import sha256
 from pathlib import Path
 
+from campaign_dispatch import calls
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from game_client_oracle import HIGH
 from player_machine import DI, IP, SI, SP
@@ -106,9 +107,7 @@ class Trace:
         if built:
             entry = m.pick(f"::GraphwarRemoteEventHandler>::handle_client_remote_event::<{TCP}>")
             caller = m.pick("::GraphwarServerConnectionHandler>::tick")
-            end = min(p for p, _ in m.symbols if p > caller)
-            insns = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(m.rd(caller, end - caller), caller)
-            exits = [pc + sz for pc, sz, op, arg in insns if op == "call" and arg == hex(entry)]
+            exits = [after for _, after, target in calls(m, caller) if target == entry]
             assert len(exits) == 2
             pc = m.one("std::io::stdio::_print")
             m.hooks[pc] = self.printer

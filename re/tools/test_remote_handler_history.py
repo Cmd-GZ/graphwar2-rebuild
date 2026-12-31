@@ -1,12 +1,12 @@
 """Negative controls for the cross-release dispatch table. No binary required."""
 
-import csv
 from collections import Counter
 from unittest import TestCase
 
 from remote_dispatch_vm import Q, REF, MANAGER, routes
 from remote_handler_history import (
     TABLE,
+    group,
     beyond,
     check_initial,
     check_progress,
@@ -16,30 +16,6 @@ from remote_handler_history import (
     render,
 )
 from remote_room_name import COPY, validate
-
-
-def group(early):
-    stops = {}
-    extra = []
-    with TABLE.open(encoding="utf-8") as f:
-        for r in csv.DictReader(f, delimiter="\t"):
-            value = r["through_50" if early else "from_53"]
-            if value == "-":
-                continue
-            point = tuple(map(int, value.split(":")))
-            if r["side"] == "file":
-                extra.append(point)
-                continue
-            key = (
-                r["side"],
-                int(r["tag"]),
-                r["event"],
-                r["case"],
-                r["stop"],
-                r["manager"],
-            )
-            record(stops, key, point)
-    return stops, extra
 
 
 class History(TestCase):

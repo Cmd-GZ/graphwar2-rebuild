@@ -2,6 +2,7 @@
 
 from argparse import ArgumentParser
 from collections import Counter
+import csv
 import gc
 from itertools import chain, groupby
 from struct import pack
@@ -109,7 +110,7 @@ def owner_map(img):
     """Prepare a one-player map using this image's real PlayerInfo path."""
     t = Trial(img)
     try:
-        if img.tag == "a60":
+        if img.tag.startswith("a"):
             t.first_key = (13,)
         t.run(13)
         head = bytes(t.u.mem_read(MANAGER + 48, 48))
@@ -404,6 +405,32 @@ def remaining(stops, sites, early):
         ("unexercised locations", rest),
     )
     return rest
+
+
+def group(early):
+    """Load the pinned per-event observations for one release group."""
+    stops = {}
+    extra = []
+    with TABLE.open(encoding="utf-8") as f:
+        for r in csv.DictReader(f, delimiter="\t"):
+            value = r["through_50" if early else "from_53"]
+            if value == "-":
+                continue
+            point = tuple(map(int, value.split(":")))
+            if r["side"] == "file":
+                extra.append(point)
+                continue
+            key = (
+                r["side"],
+                int(r["tag"]),
+                r["event"],
+                r["case"],
+                r["stop"],
+                r["manager"],
+            )
+            require(key not in stops, ("duplicate observation", key))
+            stops[key] = point
+    return stops, extra
 
 
 def history():
