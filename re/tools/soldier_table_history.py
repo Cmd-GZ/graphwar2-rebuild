@@ -45,9 +45,9 @@ def load(path):
     return local_image(path, path == AND, owners=(OWNER, ADD[:2]))
 
 
-def from_registration(img, sizes):
+def from_registration(img, sizes, owner=OWNER):
     # Late macOS builds inline these handlers into the two FnMut callbacks.
-    new = lookup(img, OWNER + ("new",))
+    new = lookup(img, owner + ("new",))
     register = lookup(
         img, ("graphwar_event_handler", "GraphwarEventHandler", "subscribe_to_event")
     )

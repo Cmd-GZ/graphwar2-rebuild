@@ -184,6 +184,34 @@ fn add_player_writes_the_table() {
 }
 
 #[test]
+fn only_the_last_player_needs_the_queue_after_erase() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    let (manager, _handler, queue) = bound();
+    let mut players = manager.borrow_mut();
+    let removed = |entity_id| GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id });
+    let last = 0x8000_0009;
+    let busy = queue.borrow();
+    players.send_all_info_events();
+    players.handle_entity_removed_event(&removed(0));
+    players.players.extend([(last, u32::MAX), (0, u32::MAX)]);
+    players.handle_entity_removed_event(&removed(0));
+    assert_eq!(players.get_players_from_connection(u32::MAX), [last]);
+    let failed = catch_unwind(AssertUnwindSafe(|| players.send_all_info_events()));
+    assert!(failed.is_err());
+    assert_eq!(players.get_player_connection_id(last), Some(u32::MAX));
+
+    let failed = catch_unwind(AssertUnwindSafe(|| {
+        players.handle_entity_removed_event(&removed(last));
+    }));
+    assert!(failed.is_err());
+    assert!(players.is_empty());
+    drop(busy);
+    players.handle_entity_removed_event(&removed(last));
+    assert!(take(&queue).is_empty());
+}
+
+#[test]
 fn cascade_only_when_connection_is_empty() {
     let (manager, _handler, queue) = bound();
     let mut m = manager.borrow_mut();
