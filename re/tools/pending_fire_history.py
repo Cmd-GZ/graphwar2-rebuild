@@ -201,7 +201,7 @@ class Report:
         self.mark("!")
         u.emu_stop()
 
-    def call(self, u, pc, n, _):
+    def destination(self, u, pc, n):
         if pc not in self.ops:
             op = next(self.md.disasm(u.mem_read(pc, n), pc))
             self.ops[pc] = (
@@ -213,7 +213,11 @@ class Report:
             )
         dst = self.ops[pc]
         if isinstance(dst, str):
-            dst = u.reg_read(getattr(arm, "UC_ARM64_REG_" + dst.upper()))
+            return u.reg_read(getattr(arm, "UC_ARM64_REG_" + dst.upper()))
+        return dst
+
+    def call(self, u, pc, n, _):
+        dst = self.destination(u, pc, n)
         if not dst:
             return
         a, b, c = map(u.reg_read, self.args)
@@ -348,17 +352,18 @@ class Report:
         return "".join(self.trace)
 
 
-def expected(kind, *, busy=None, no_write=False):
+def expected(kind, *, busy=None, no_write=False, preload_drop=None):
+    # Loading the roster and reading the strong count can move independently.
+    if preload_drop is None:
+        preload_drop = kind == "preload"
     if busy == "game":
         return "Igc!"
     order = {"report": "XRL", "inline": "XL", "preload": "LX"}[kind]
     prefix = "Igc" + order + ("" if no_write else "N") + "b"
-    return prefix + (
-        "!" if busy else "BQAeE" + ("udUD" if kind == "preload" else "uUdD")
-    )
+    return prefix + ("!" if busy else "BQAeE" + ("udUD" if preload_drop else "uUdD"))
 
 
-def verify(r, kind, early):
+def verify(r, kind, early, *, preload_drop=None):
     # Vary the queue and roster separately. Check no-op writes as well as final bytes.
     def case(**opts):
         t = r.run(**opts)
@@ -366,7 +371,10 @@ def verify(r, kind, early):
         require(
             t
             == expected(
-                kind, busy=opts.get("busy"), no_write=not touched and not early
+                kind,
+                busy=opts.get("busy"),
+                no_write=not touched and not early,
+                preload_drop=preload_drop,
             ),
             (r.img.tag, opts, t),
         )

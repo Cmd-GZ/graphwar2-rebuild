@@ -1206,40 +1206,37 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Removes `soldier_id` from `pending_fire` and unconditionally broadcasts `FunctionFire`.
-    pub fn report_fired_function(&mut self, soldier_id: u32) {
-        self.pending_fire.retain(|&x| x != soldier_id);
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
-                soldier_id,
-            }));
-    }
-
-    /// Marks all pending shooters owned by `player_id` as fired during `WaitingForFunctions`
-    /// and triggers `fire_functions` on the server once `pending_fire` becomes empty.
+    /// Notify each pending soldier owned by this player. Only the server resolves the last shot.
     pub fn request_fire_function(&mut self, player_id: u32) {
         if self.state != GameState::WaitingForFunctions {
             return;
         }
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
-        self.pending_fire.retain(|&soldier_id| {
-            let soldiers = soldiers.borrow();
-            if soldiers.get_soldier_owner(soldier_id) != Some(player_id) {
-                return true;
+
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+
+        self.pending_fire.retain(|soldier_id| {
+            if let Some(owner_player_id) = soldier_manager.borrow().get_soldier_owner(*soldier_id) {
+                if owner_player_id == player_id {
+                    self.event_queue.borrow_mut().add_event(GraphwarEvent::FunctionFire(
+                        ge::FunctionFireEvent { soldier_id: *soldier_id },
+                    ));
+                    return false;
+                }
             }
-            self.event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::FunctionFire(ge::FunctionFireEvent {
-                    soldier_id,
-                }));
-            false
+            true
         });
 
         if self.pending_fire.is_empty() && self.is_server {
             self.fire_functions();
         }
+    }
+
+    /// A report still emits a notification if the soldier was no longer pending.
+    pub fn report_fired_function(&mut self, soldier_id: u32) {
+        self.pending_fire.retain(|&id| id != soldier_id);
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::FunctionFire(
+            ge::FunctionFireEvent { soldier_id },
+        ));
     }
 
     /// Checks `GraphwarLifeManager` and `GraphwarTeamManager` to determine whether `(Team1, Team2)` each have at least one living entity.

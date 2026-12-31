@@ -527,14 +527,17 @@ impl GraphwarRemoteEventHandler {
                     .set_name(e.game_name);
             }
             GraphwarEvent::GameStateInfo(e) => {
-                manager!(modules, GraphwarGameStateManager)
-                    .borrow_mut()
-                    .set_state(e.game_state);
+                #[cfg(not(feature = "player-build"))]
+                server_probe::lookup("GraphwarGameStateManager");
+                let state = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(modules).unwrap();
+                state.borrow_mut().set_state(e.game_state);
             }
+
             GraphwarEvent::FunctionFire(e) => {
-                manager!(modules, GraphwarGameStateManager)
-                    .borrow_mut()
-                    .report_fired_function(e.soldier_id);
+                #[cfg(not(feature = "player-build"))]
+                server_probe::lookup("GraphwarGameStateManager");
+                let state = GraphwarModuleContainer::get_module_wk::<GraphwarGameStateManager>(modules).unwrap();
+                state.borrow_mut().report_fired_function(e.soldier_id);
             }
             GraphwarEvent::FunctionInfo(ge::FunctionInfoEvent {
                 owner_id,
