@@ -147,15 +147,13 @@ impl GraphwarEffectManager {
                 start_tick,
             },
         );
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
-                effect_id,
-                pos_x,
-                pos_y,
-                effect_type,
-                start_tick,
-            }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::EffectInfo(ge::EffectInfoEvent {
+            effect_id,
+            pos_x,
+            pos_y,
+            effect_type,
+            start_tick,
+        }));
     }
 
     /// Look up the stored [`EffectState`] for `effect_id`.

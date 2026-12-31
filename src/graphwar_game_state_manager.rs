@@ -1247,42 +1247,32 @@ impl GraphwarGameStateManager {
     /// Cleans up `removed_entities`, spawns `Death` effects for living soldiers owned by `entity_id`,
     /// removes `entity_id` from `pending_fire`, and triggers `fire_functions` if no pending shooters remain.
     pub fn handle_entity_removed_event(&mut self, event: &GraphwarEvent) {
-        let &GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) = event else {
-            panic!()
-        };
-        self.removed_entities.retain(|&id| id != entity_id);
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
-        let life = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules).unwrap();
-        let effects =
-            GraphwarModuleContainer::get_module_wk::<GraphwarEffectManager>(&self.modules)
-                .unwrap();
-        let positions =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.modules)
-                .unwrap();
-        let clock =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules).unwrap();
-        {
-            let soldiers = soldiers.borrow();
-            for sid in soldiers.get_soldiers_from_owner(entity_id) {
-                let life = life.borrow();
-                if life.get_alive(sid) != Some(true) {
-                    continue;
+        match *event {
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id }) => {
+                self.removed_entities.retain(|&id| id != entity_id);
+                let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+                let life_manager = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&self.modules).unwrap();
+                let effect_manager = GraphwarModuleContainer::get_module_wk::<GraphwarEffectManager>(&self.modules).unwrap();
+                let pos_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.modules).unwrap();
+                let tick_handler = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules).unwrap();
+                for soldier_id in soldier_manager.borrow().get_soldiers_from_owner(entity_id) {
+                    if let Some(true) = life_manager.borrow().get_alive(soldier_id) {
+                        if let Some(soldier_pos) = pos_manager.borrow().get_position(soldier_id) {
+                            let current_tick = tick_handler.borrow().current_tick;
+                            effect_manager.borrow_mut().add_new_effect(
+                                [soldier_pos.pos_x, soldier_pos.pos_y],
+                                EffectType::Death,
+                                current_tick,
+                            );
+                        }
+                    }
                 }
-                let positions = positions.borrow();
-                if let Some(pos) = positions.get_position(sid) {
-                    let tick = clock.borrow().current_tick;
-                    let mut effects = effects.borrow_mut();
-                    effects.add_new_effect([pos.pos_x, pos.pos_y], EffectType::Death, tick);
+                self.pending_fire.retain(|&id| id != entity_id);
+                if self.pending_fire.is_empty() && self.is_server && self.state == GameState::WaitingForFunctions {
+                    self.fire_functions();
                 }
             }
-        }
-        self.pending_fire.retain(|&id| id != entity_id);
-        if self.pending_fire.is_empty()
-            && self.is_server
-            && self.state == GameState::WaitingForFunctions
-        {
-            self.fire_functions();
+            _ => panic!(),
         }
     }
 

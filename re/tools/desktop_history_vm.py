@@ -77,7 +77,7 @@ class Image:
         return self.tag.startswith("w")
 
 
-def images():
+def images(*, apple_atomics=False):
     rows = releases()
     for tag, arch, names in collect():
         row = rows[tag]
@@ -102,6 +102,9 @@ def images():
         else:
             data = mac_inputs(data, tag)[arch]
             vm = machine(arch == "arm64")
+            if apple_atomics and arch == "arm64":
+                # Enable LDADD before the first mapping configures the guest CPU.
+                vm.ctl_set_cpu_model(arm.UC_CPU_ARM64_MAX)
             load_segments(vm, data)
             (entry,) = names[HANDLER]
         if names is not None:

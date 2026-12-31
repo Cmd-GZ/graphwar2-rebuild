@@ -134,9 +134,9 @@ src/graphwar_game_state_manager.rs	655	GraphwarGameStateManager::request_fire_fu
 src/graphwar_game_state_manager.rs	658	GraphwarGameStateManager::request_fire_function	src/graphwar_game_state_manager.rs:1185	28	3	复原同行	2	2	658..660	1	是	0x3caa20	A	—	0	2	656..657
 src/graphwar_game_state_manager.rs	867	GraphwarGameStateManager::get_alive_teams	src/graphwar_game_state_manager.rs:1219	29	209	顺序一致	206	5	867..876	1	是	0x473520	S	—	32	62	661..676,678..683,685..691,694..694,701..762,765..765,769..770,773..773,776..776,778..782,784..788,790..807,810..838,841..846,849..850,853..858,861..866
 src/graphwar_game_state_manager.rs	1064	GraphwarGameStateManager::handle_entity_removed_event	src/graphwar_game_state_manager.rs:1249	30	197	顺序一致	187	11	1064..1086	1	是	0x476a20	S	—	32	30	877..904,907..910,913..915,918..922,925..926,929..932,935..940,943..947,950..955,958..958,961..962,965..965,967..968,970..982,984..998,1001..1030,1032..1032,1034..1039,1041..1043,1045..1047,1049..1063
-src/graphwar_game_state_manager.rs	1129	GraphwarGameStateManager::handle_function_points	src/graphwar_game_state_manager.rs:1291	31	65	顺序一致	42	2	1129..1135	1	是	0x4758b0	S	—	4	14	1087..1095,1098..1110,1112..1113,1115..1128
-src/graphwar_game_state_manager.rs	1147	GraphwarGameStateManager::handle_graphics_info	src/graphwar_game_state_manager.rs:1311	32	18	顺序一致	11	5	1147..1154	1	是	0x4741a0	S	—	0	11	1136..1146
-src/graphwar_game_state_manager.rs	1187	GraphwarGameStateManager::handle_chat_message	src/graphwar_game_state_manager.rs:1334	33	40	顺序一致	32	1	1187..1187	1	是	0x473d00	S	—	0	32	1155..1186
+src/graphwar_game_state_manager.rs	1129	GraphwarGameStateManager::handle_function_points	src/graphwar_game_state_manager.rs:1281	31	65	顺序一致	42	2	1129..1135	1	是	0x4758b0	S	—	4	14	1087..1095,1098..1110,1112..1113,1115..1128
+src/graphwar_game_state_manager.rs	1147	GraphwarGameStateManager::handle_graphics_info	src/graphwar_game_state_manager.rs:1301	32	18	顺序一致	11	5	1147..1154	1	是	0x4741a0	S	—	0	11	1136..1146
+src/graphwar_game_state_manager.rs	1187	GraphwarGameStateManager::handle_chat_message	src/graphwar_game_state_manager.rs:1324	33	40	顺序一致	32	1	1187..1187	1	是	0x473d00	S	—	0	32	1155..1186
 src/graphwar_root_node.rs	114	—	—	1	0	未匹配	—	1	114..114	1	是	0x3b5ac0	—	—	—	—	—
 src/graphwar_root_node.rs	161	—	—	2	47	同锚组不可定序	46	1	161..161	4	否	0x3aa6a0,0x3aa820,0x3b5910,0x3b5ce0	—	—	0	46	115..160
 src/graphwar_root_node.rs	225	GraphwarRootNode::process_button_pressed	src/graphwar_root_node.rs:2098	3	64	首个匹配	63	84	225..851	1	是	0x3b0830	S	—	0	63	162..224
