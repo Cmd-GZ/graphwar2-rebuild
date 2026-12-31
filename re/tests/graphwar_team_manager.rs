@@ -206,3 +206,53 @@ fn new_connection_replays_but_does_not_reassign() {
     }
     assert_eq!(counts(&manager.borrow()), (1, 1));
 }
+
+// The stored team and the discriminant written to the palette hasher differ in width.
+#[test]
+fn palette_keys_follow_the_texture_enum_encoding() {
+    use gw2_rebuild::graphwar_mode_manager::FunctionMode;
+    use gw2_rebuild::graphwar_play_screen_control::ViewFunctionMode;
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+    use std::hash::{Hash, Hasher};
+
+    #[derive(Default)]
+    struct Input(Vec<u8>);
+    impl Hasher for Input {
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend_from_slice(bytes);
+        }
+        fn finish(&self) -> u64 {
+            unreachable!("only the bytes passed to Hash are checked")
+        }
+    }
+    fn input(key: impl Hash) -> Vec<u8> {
+        let mut state = Input::default();
+        key.hash(&mut state);
+        state.0
+    }
+
+    assert_eq!(size_of::<GraphwarTeam>(), 1);
+    for (i, team, mode, turns, view) in [
+        (
+            0isize,
+            GraphwarTeam::Team1,
+            FunctionMode::NormalFunction,
+            TurnMode::SequentialTurns,
+            ViewFunctionMode::Recent,
+        ),
+        (
+            1isize,
+            GraphwarTeam::Team2,
+            FunctionMode::DiffEqFunction,
+            TurnMode::SimultaneousTurns,
+            ViewFunctionMode::All,
+        ),
+    ] {
+        assert_eq!(team.as_byte(), i as u8);
+        let bytes = i.to_ne_bytes();
+        assert_eq!(input(team), bytes);
+        assert_eq!(input(mode), bytes);
+        assert_eq!(input(turns), bytes);
+        assert_eq!(input(view), bytes);
+    }
+}

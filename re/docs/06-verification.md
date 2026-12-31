@@ -23616,3 +23616,38 @@ done
 〔观测〕沿用 §925.3，`0x477140` 的最早位置为 203 行的房名通知。这次按回调自身 1031–1048 行的位置排在实体移除之前。S/W 相邻一致从 129/136 降为 128/136，全部 1,285 对中有 60 对逆序。新增 21 对的行号跨度均相交，只有与 `set_state` 一对相邻。其中 `set_state`、`fire_functions`、`execute_results` 和 `handle_tick` 与入房回调都引用同一 `256:26` 状态通知。另 17 对的实际行号集合互不相交。复原库自对照为 367/369，按原口径登记这些逆序。
 
 〔观测〕用 `.reference/venv/bin/python -B re/tools/method_boundaries.py --check` 从五份原件各查 56 个函数体。Intel Mac 的 `process` 和 `execute_results` 各有一张跳表，按 `LC_DATA_IN_CODE` 与其后的填充核定末尾。Linux 沿用 §925.3 的阳性对照，1,916 个 RIP 相对转移点共用 158 个槽，1,894 处由相对重定位解析，另 22 处指向三个导入。样本内命中 `fire_functions` 的 `0x471c7e → [0x9bb0b8] → set_state`。它连的是两个右端点。新增 21 对本身均未观察到彼此间直接调用、无条件直跳或这里解析的相对槽转移。〔逐位〕[五份记录](../fixtures/method_boundaries.tsv)中保留的 39 对与 `9aa690ae` 逐字节一致。〔未知〕寄存器间接调用、内联与确切原文排列仍需另证。
+
+## 927. 队伍值与配色表键的宽度
+
+〔观测〕沿 `request_change_team → add_team_color` 找到配色表读取点。[逐片记录](../fixtures/team_key_history.tsv)含 Steam 的 11 份 Linux、10 份 Windows、10 份 Mac 的 19 个切片和 Android 2.0.60。41 个入口都从队伍地址读一字节，向标准库 `Hasher::write` 传入八字节。命中桶时，比较键仍只读一字节。下表为 2.0.60 的虚拟地址。
+
+| 平台 | 取色时的调用 | `hash_one` | 写入调用 | 写入目标 |
+|---|---|---|---|---|
+| Linux | `0x464d3e` | `0x47e020` | `0x47e07e` | `0x47f520` |
+| Windows | `0x18004c924` | `0x180065f30` | `0x180065f8f` | `0x180067f80` |
+| Mac Intel | `0x17d731` | `0x1362a0` | `0x1362fa` | `0x14bf60` |
+| Mac ARM | `0x8432c` | `0x113564` | `0x1135b8` | `0x128c88` |
+| Android | `0x49c27c` | `0x3eb80c` | `0x3eb860` | `0x3ee628` |
+
+〔观测〕独立交叉检查了桌面包的两类调用。Linux 上的纹理插入、Windows 上的纹理读取和 Mac 上的纹理插入均能回到各自的同一入口。例见 Windows 的 `0x180179108`、`0x180179012`、`0x180178ce5` 及两份 Mac 的四个同址具名实例。Windows 的名字开关键到 `0x180066ca0`，只传一字节。〔推断〕较早样本缺具体泛型名时，三个纹理键的类型按调用者、路径与后期符号对应到 `ViewFunctionMode`、`FunctionMode`、`TurnMode`。上表的脚本单独复核配色路径。
+
+〔逐位〕[键宽探针](../tools/team_key_history.py)给每片各送四组固定的 `RandomState` 字段及两队合法值，键后填非零字节。八次返回按四组状态和两队逐项比较，全部一致。第一组取十进制 `(11,22)` 时，队伍 0、1 分别得到 `faac27d4701cc339` 和 `ca32bba0c5ebbb02`。取低五位，分别落在 25、2 号桶。
+
+〔观测〕[独立玩家构建](../tools/team_key_build.sh)从 `7a00cf56` 导出不含 `re/` 的源码。Linux 和 Windows 使用 Rust 1.96.0，Android 分别用 1.96.0 配 r27-beta2、1.99.1 配 r27c。四份基线都读一字节、传一字节，第一组落在 20、10 号桶。只去掉 `GraphwarTeam` 的 `#[repr(u8)]`，四份候选以及本机 Linux 1.99.1 含视频和无视频两份玩家库都读一字节、传八字节。〔逐位〕这六份的八个返回值和 41 份原件相同。Rust 测试还直接比较四个枚举交给 `Hasher` 的字节，旧库在第一队就失败。
+
+〔观测〕每次另用固定 32 桶的表执行两队各三次查找。按各自结果建表均命中，去掉待查的键均未命中。共用按原件结果布置的表时，基线走缺键路径，候选与原件均命中。检查到查表后的首次调用为止。另跑 `color_selection.py`，改动前后各两份 Linux 1.99.1 库用自己的构造器建表，均吻合两队颜色表、768 个取色结果及两次缺池对照。这解释了旧检查为何能通过。没有据此认定正常对局出现可见的配色差异。
+
+〔推断〕按 Rust 普通枚举派生 `Hash` 可同时解释内存宽度与写入宽度。〔未知〕仅凭这两个值无法裁定等宽整数的符号性、原声明或是否手写实现。未在 32 位原件上测量。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/team_key_history.py --check
+D=$(mktemp -d "$PWD/.reference/team-check.XXXXXXXX")
+for p in arm96 arm99 linux96 win96; do
+    bash re/tools/team_key_build.sh "$p" "$D/$p"
+    "$P" -B re/tools/team_key_history.py --players "$p" "$D/$p"
+done
+"$P" -B re/tools/team_key_history.py --linux-player "$PLAYER"
+"$P" -B re/tools/color_selection.py --check --player "$PLAYER" --player "$PREVIOUS"
+cargo test --offline --test graphwar_team_manager palette_keys_follow_the_texture_enum_encoding
+```
