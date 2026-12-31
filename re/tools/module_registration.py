@@ -285,8 +285,8 @@ class Player(PlayerRoom):
 
     def server(self):
         def bind(u):
-            p, s, n = map(u.reg_read, [DI, SI, DX])
-            check(self.rd(s, n) == f"[::]:{PORT}".encode(), "bind address")
+            p = u.reg_read(DI)
+            self.check_bind_address(u, PORT)
             self.watch.bind()
             self.wr(p, struct.pack("<IIQ", 0, LISTENER, 0))
             return p

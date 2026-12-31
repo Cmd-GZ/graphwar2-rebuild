@@ -34,6 +34,7 @@ from crossarch_emu import MAGIC, STACK, STACK_SZ
 from history_recording_pair import ArmRoom
 from linux_oracle import LinuxOracle, _require as check
 from player_machine import player_elf_machines, rustc_196
+from listener_paths import BORROWED, listener_paths
 from pending_schedule import (
     LEGACY_SCHEDULES,
     NO_PRE,
@@ -136,7 +137,7 @@ class LegacyQueue:
 
 
 class Host(ArmRoom):
-    def legacy_call(self, caller, name, count):
+    def legacy_calls(self, caller, name):
         matches = {p for p, n in self.names if n == name}
         size = min(p for p, _ in self.names if p > caller) - caller
         targets = [
@@ -144,7 +145,10 @@ class Host(ArmRoom):
             for _, _, op, operand in self.disasm.disasm_lite(self.rd(caller, size), caller)
             if op == "bl"
         ]
-        hits = [p for p in targets if p in matches]
+        return [p for p in targets if p in matches]
+
+    def legacy_call(self, caller, name, count):
+        hits = self.legacy_calls(caller, name)
         check(len(hits) == count and len(set(hits)) == 1, ("direct calls", name, hits))
         return hits[0]
 
@@ -198,19 +202,13 @@ class Host(ArmRoom):
                 "gw2_rebuild::graphwar_server_connection_handler::GraphwarServerConnectionHandler<L>::new",
                 1,
             )
-            self.bind = self.legacy_call(connection, "std::sys::net::connection::each_addr", 2)
-            self.legacy_call(
-                self.bind, "<std::sys::net::connection::socket::TcpListener>::bind::inner", 1
-            )
+            self.bind, _ = listener_paths(connection, self.legacy_calls)
         else:
             self.port = symbol(
                 0x428264,
                 "<std::sync::mpmc::Sender<core::result::Result<u16, alloc::string::String>>>::send",
             )
-            self.bind = symbol(
-                0x45CF6C,
-                "std::sys::net::connection::each_addr::<&str, <std::sys::net::connection::socket::TcpListener>::bind::inner, std::sys::net::connection::socket::TcpListener>",
-            )
+            self.bind = symbol(0x45CF6C, BORROWED)
         self.local = symbol(0x80B154, "<std::net::tcp::TcpListener>::local_addr")
         self.nonblock = symbol(0x80B674, "<std::net::tcp::TcpListener>::set_nonblocking")
         self.tick_site = method(0x40B6E0, "TickHandler", "tick")
@@ -286,6 +284,12 @@ class Host(ArmRoom):
         self.call(self.thread, args, max_steps=280_000_000)
         return self.finish()
 
+    def handler_offset(self, split):
+        if self.order in NO_PRE:
+            check(not self.port_high)
+            return 0x50
+        return 0x30 if self.port_high else (0x48 if split else 0x40)
+
     def installed(self):
         check(
             not hasattr(self, "handler") and self.net == ["bind", "local", 7],
@@ -310,10 +314,7 @@ class Host(ArmRoom):
             self.handler = self.uc.reg_read(SP) + 0x70
         else:
             (self.handler,) = self.handlers
-            offset = 0x30 if self.port_high else (0x48 if split else 0x40)
-            if self.order in NO_PRE:
-                check(not self.port_high)
-                offset = 0x50
+            offset = self.handler_offset(split)
             check(self.handler == self.uc.reg_read(SP) + offset, "handler stack slot")
         self.queue = self.rq(self.handler)
         container = self.rq(self.handler + 56)

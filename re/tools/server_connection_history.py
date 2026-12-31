@@ -21,8 +21,8 @@ from desktop_history_vm import images, source_locations, source_references
 from effect_replacement_history import AND, PROFILES, machine
 from itch_reference import require
 from player_machine import AX, IP, SP
-from server_accept_sites import FILE, LOC, MODULE, LinuxElf, decode
-from server_constructor_loans import Loans
+from server_accept_sites import FILE, LOC, LinuxElf, decode
+from server_constructor_loans import Loans, constructor
 from v3_gap_b6_backend_drop import resolve_x64_call
 
 # Calls and borrows sorted by source location, not by arrival time.
@@ -173,8 +173,7 @@ def code(guest):
         elf = LinuxElf(guest.binary_file)
         return 0x4500C0, elf.disasm_fde, guest.rq(0x9BBCD8)
 
-    prefix = f"<gw2_rebuild::{MODULE}::GraphwarServerConnectionHandler>::new::<"
-    [start] = {a for a, n in guest.symbols if n.startswith(prefix)}
+    [start] = {a for a, n in guest.symbols if constructor(n)}
     lines = subprocess.check_output(
         ["nm", "-n", "-S", str(guest.binary_file)], text=True
     )
@@ -392,10 +391,10 @@ def linux(path, expected):
     return traces
 
 
-def players(root, truth):
+def players(root, truth, baseline=PREVIOUS):
     for profile in PROFILES:
         ext = "dll" if profile == "win96" else "so"
-        for version, expected in (("baseline", PREVIOUS), ("candidate", CURRENT)):
+        for version, expected in (("baseline", baseline), ("candidate", CURRENT)):
             path = root / profile / f"{version}.{ext}"
             verify_sites(machine(path, profile), expected)
             print(profile, version, len(set(expected.values())))
@@ -408,12 +407,16 @@ def players(root, truth):
 def main():
     ap = ArgumentParser(description=__doc__, allow_abbrev=False)
     ap.add_argument("--check", action="store_true", required=True)
-    ap.add_argument("--players", type=Path)
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--players", type=Path)
+    group.add_argument("--matched-pair", type=Path, help="require current sites in both builds")
     args = ap.parse_args()
     history()
     truth = linux(None, CURRENT)
     if args.players is not None:
         players(args.players, truth)
+    if args.matched_pair is not None:
+        players(args.matched_pair, truth, CURRENT)
 
 
 if __name__ == "__main__":

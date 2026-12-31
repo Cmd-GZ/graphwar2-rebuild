@@ -17,13 +17,6 @@ use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::weak_caller::WeakCaller;
 
-/// A peer and its stream remain paired until the connection is removed.
-#[repr(C)]
-pub struct ConnectionInfo<S = TcpStream> {
-    pub address: SocketAddr,
-    pub stream: S,
-}
-
 pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
     pub weak_self: Weak<RefCell<Self>>,
     pub tcp_listener: L,
@@ -43,10 +36,17 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
         modules: Weak<RefCell<GraphwarModuleContainer>>,
-        bind: impl FnOnce() -> io::Result<L>,
+        #[cfg(feature = "player-build")] requested_port: Option<u16>,
+        #[cfg(not(feature = "player-build"))] bind: impl FnOnce() -> io::Result<L>,
         check_single_connection: bool,
-    ) -> Result<(Rc<RefCell<Self>>, SocketAddr), String> {
-        let tcp_listener = bind().map_err(|e| e.to_string())?;
+    ) -> io::Result<BoundServer<Self>> {
+        #[cfg(feature = "player-build")]
+        let tcp_listener = match requested_port {
+            Some(port) => L::bind("[::]:".to_owned() + &port.to_string()),
+            None => L::bind(crate::graphwar_game_server::SERVER_DEFAULT_BIND_ADDR),
+        }?;
+        #[cfg(not(feature = "player-build"))]
+        let tcp_listener = bind()?;
         let listening_address = tcp_listener.local_addr().unwrap();
         let local_port = listening_address.port();
 
@@ -68,16 +68,16 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
         connection_handler.borrow_mut().tcp_listener.set_nonblocking(true).expect(SERVER_NONBLOCKING_ERR_MSG);
 
         connection_handler.borrow_mut().subscribe_to_events_event_handler(handler);
-        Ok((connection_handler, listening_address))
+        #[cfg(not(feature = "player-build"))]
+        let connection_handler = (connection_handler, listening_address);
+        Ok(connection_handler)
     }
 
     fn subscribe_to_events_event_handler(&mut self, handler: &mut GraphwarEventHandler) {
         let owner = self.weak_self.clone();
         handler.subscribe_to_event(
             "tick_event",
-            Box::new(move |_| {
-                WeakCaller::call_0(owner.clone(), Self::tick)
-            }),
+            Box::new(move |_| WeakCaller::call_0(owner.clone(), Self::tick)),
         );
 
         let owner = self.weak_self.clone();
@@ -358,8 +358,24 @@ impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
 /// Disconnect after more than this many ticks without a complete frame.
 pub const CONNECTION_TIMEOUT: u32 = 600;
 
+/// A peer and its stream remain paired until the connection is removed.
+#[repr(C)]
+pub struct ConnectionInfo<S = TcpStream> {
+    pub address: SocketAddr,
+    pub stream: S,
+}
+
+// Keep the complete bound address for scripted clocks only.
+#[cfg(feature = "player-build")]
+type BoundServer<T> = Rc<RefCell<T>>;
+#[cfg(not(feature = "player-build"))]
+type BoundServer<T> = (Rc<RefCell<T>>, SocketAddr);
+
 /// Listener abstraction defaulting to [`TcpListener`] and supporting deterministic test streams.
 pub trait ServerListener: 'static {
+    #[cfg(feature = "player-build")]
+    fn bind(address: impl std::net::ToSocketAddrs) -> io::Result<Self> where Self: Sized;
+
     #[cfg(not(feature = "player-build"))]
     type Stream: ServerStream;
 
@@ -378,6 +394,12 @@ pub trait ServerStream: PeekRead + Write {
 }
 
 impl ServerListener for TcpListener {
+    #[inline(always)]
+    #[cfg(feature = "player-build")]
+    fn bind(address: impl std::net::ToSocketAddrs) -> io::Result<Self> {
+        TcpListener::bind(address)
+    }
+
     #[cfg(not(feature = "player-build"))]
     type Stream = TcpStream;
 

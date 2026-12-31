@@ -25029,3 +25029,57 @@ for p in arm96 arm99; do
 done
 "$P" -B re/tools/pending_pair.py --check --players "$OUT" --cross --repeat "$OUT/repeat"
 ```
+
+## 965. 房间监听器何时交还绑定错误
+
+〔观测〕[当次构造](../tools/server_bind_history.py)从工作线程独占模块容器前开始，执行 macOS 2.0.53 两包及 .54、.56、.57、.60 的双架构 Rust 库。每个映像交叉四种端口、两种单连接开关和三种绑定结果，含失败、成功并返回模拟 IPv4 或 IPv6 本地地址。12 × 24 共 288 例。地址类别与开关独立改变。代答分配、随机源、地址遍历、本地地址读取、非阻塞设置和订阅入口，成功停在注册模块入口，失败停在 I/O 错误显示入口。
+
+| 2.0.60 | 线程中调用构造 | 构造入口 | 缺省端口 | 指定端口 | 循环构造 |
+| --- | --- | --- | --- | --- | --- |
+| x86_64 | `0x39830` 内 `0x39b10` | `0x52860` | `0x52919` | `0x529ee` | `0x52adf → 0x75990` |
+| arm64 | `0x14fa14` 内 `0x14fc34` | `0xf5290` | `0xf5340` | `0xf53e4` | `0xf54ac → 0x29dec` |
+
+- 〔观测〕先独占容器、增加队列强计数和模块弱计数，后进 `GraphwarServerConnectionHandler::new`。传入端口标记和 16 位载荷。缺省时故意令未用载荷为 `0xa12b`，只见 `each_addr::<&str, …>` 收到 `[::]:0`。显式 0、9876、65535 各走一次 `each_addr::<String, …>`。显式零和缺省零文本相同，实参类型不同。
+- 〔观测〕成功时只读一次本地地址。`new::{closure#0}` 捕获队列、模块、实际返回的端口 46721、单连接开关和监听描述符。非阻塞设置与 43 次订阅均见独占，注册时该对象已归还借用。构造交回 `(0, Rc)`。
+- 〔观测〕失败时无本地地址读取、循环构造或订阅。先减模块弱计数，再减队列强计数。构造返回后才进入错误显示，模块容器仍处于独占借用中。〔逐位，限错误字〕合成的 `0x2e00000002` 在返回寄存器对的第二字和显示入口的实参中均原样保留。两份 .60 合计拒绝 14 份改写记录，覆盖混淆显式零与缺省、交换两次释放、提前显示和倒置订阅。没有实际绑定、展开异常或测量整线程退出。
+- 〔推断〕`Option<u16>` 与 `io::Result<Rc<RefCell<Self>>>` 能表达所见参数和交接顺序。源码的类型别名、字符串拼接、`?` 或 `match` 的选用仍未知。
+
+## 966. 监听器的六组配对构建
+
+〔观测〕[配对构建](../tools/server_bind_build.sh)以 `2f33cbea` 的无 `re/` 导出为基线，只换房间线程与连接处理器两份源码。[三个 v0 配置](../tools/server_bind_players.py)的基线均将绑定闭包传入 `new`，循环构造属于 `closure#1`，在构造函数内部格式化错误。Linux 1.99.1 仍有独立的借用字符串闭包，内部 `bind::inner` 经寄存器调用。Linux 1.96.0 v0 和 Android 1.99.1 直接调用两次同一借用地址实例。这里的两次指静态调用点，执行每次只走一条。
+
+〔观测〕新玩家版由 `new` 接收可选端口，循环构造回到 `closure#0`。三个 v0 构建均可观察到缺省与指定端口各一个调用点，错误显示位于调用方。例如 Linux 1.99.1 中，构造调用 `0x43f7e0`，两个地址调用 `0x47ec87`、`0x47ed39`，显示调用 `0x43f841`。研究配置保留注入监听器和完整本地地址的能力，两种配置的构造失败都先交还 `io::Error`，由装配处转文本。玩家版的 `assemble` 不再传出完整地址，实际端口仍由已注册处理器取得。
+
+- 〔观测〕[Linux 线程](../tools/server_bind_linux.py)以三个配置的六份库分别执行八次错误和一次成功。错误覆盖与 §965 相同的四种端口和两种开关。进入构造时队列强计数与模块弱计数均为 4、2。到错误显示时旧库仍为 4、2，新库已依次减少到 3、1。〔逐位，限合成错误字〕新库交还的 `0x6200000002` 与显示实参相同。成功指定 9876，六库均到达首次报告端口前，20 个模块在表、队列强计数 21。另复跑原有 Linux 工作线程与两平台生命周期的 10 条夹具。
+- 〔观测〕[Android 默认地址](../tools/server_bind_android.py)复核原件和四份库，都经过绑定、本地地址、非阻塞，88 次订阅名字和顺序相同，端口上报前初始事件为 30。两版编译器的处理器栈偏移分别从 `0x38 → 0x40`、`0x48 → 0x60`。旧调度矩阵的栈槽和内联队列断言不适用于新组合。保留旧矩阵，本次止于首次端口上报前，没有据此扩大 C-41 的验收范围。
+- 〔观测〕[连接处理器](../tools/server_connection_history.py)再查 16 个早期映像各 14 个定位、25 个后期映像各 24 个定位。五种常规配置的两侧各 24 个，含 Windows 静态核对。Linux 1.99.1 两侧另比操作路径。Linux 原件和四份 v0 库各测六种构造借用与非阻塞分支。真实窗口、跨机器端口竞争和历史发行包的全部异常路径未测。
+
+### 966.1. 重跑
+
+在本节所在修订上执行。后续提交可在保留相同复核工具的前提下指定 `SERVER_BIND_REVISION` 为本节提交的完整哈希。
+
+```bash
+set -eu
+P=.reference/venv/bin/python
+OUT=$(mktemp -d "$PWD/.reference/server-bind.XXXXXXXX")
+for p in linux99 linux96 linux96v0 arm96 arm99 win96; do
+  bash re/tools/server_bind_build.sh "$p" "$OUT/$p"
+done
+"$P" -B re/tools/server_bind_history.py --check
+"$P" -B re/tools/server_bind_players.py --players "$OUT"
+for t in server_bind_linux server_bind_android; do
+  "$P" -B "re/tools/$t.py" --check --players "$OUT"
+done
+"$P" -B re/tools/server_lifetime_oracle.py --check
+"$P" -B re/tools/server_connection_history.py --check --matched-pair "$OUT"
+libs=()
+for p in linux99 linux96v0; do
+  for f in "$OUT/$p"/{baseline,candidate}.so; do
+    "$P" -B re/tools/module_registration.py --player "$f"
+    libs+=(--player "$f")
+  done
+done
+for t in server_constructor_loans subscription_prototypes; do
+  "$P" -B "re/tools/$t.py" --check "${libs[@]}"
+done
+```

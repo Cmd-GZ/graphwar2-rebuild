@@ -706,11 +706,16 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
     ordered(start, "self.to_server=Some(to_server);", "self.from_server=Some(from_server);",
             "self.port_rx=Some(port_rx);", "self.cached_port=None;", "self.room_info.clone()",
             ".spawn(", "self.thread=Some(handle);")
-    require("game_server_thread(channels)" in body(server, "start") and
-            "run_server(channels," in body(server, "game_server_thread"), "SG-05: worker unwired")
+    require("game_server_thread(channels)" in body(server, "start"), "SG-05: worker unwired")
+    ordered(body(server, "game_server_thread"),
+            "#[cfg(feature=PLAYER_BUILD)]run_server::<TcpListener>(channels);",
+            "#[cfg(not(feature=PLAYER_BUILD))]run_server(channels,|addr|TcpListener::bind(addr),None);")
     worker = body(server, "run_server")
     ordered(worker, "letmutgame_server_data=GameServerData::new(",
-            "letresult=game_server_data.assemble(||matchchannels.requested_port{",
+            "letresult=game_server_data.assemble::<L>(",
+            "#[cfg(feature=PLAYER_BUILD)]channels.requested_port,",
+            "#[cfg(not(feature=PLAYER_BUILD))]||matchchannels.requested_port{",
+            "channels.check_single_connection,)",
             "matchresult{", "Ok(_local_addr)=>{",
             "game_server_data.modules.borrow().get_module::<GraphwarServerConnectionHandler<L>>().unwrap().borrow().local_port",
             "channels.port_tx.send(Ok(port))",
@@ -748,13 +753,26 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
             "SG-05: a receive error ends only the drain, stop drains before shutdown")
     ordered(body(data, "new"), "GraphwarEventQueue::new()", "GraphwarEventHandler::new(",
             "GraphwarModuleContainer::new()")
-    ordered(body(data, "assemble"), "letlisten=|handler|GraphwarServerConnectionHandler::new(",
-            "bind,check_single_connection,);", "GraphwarTickHandler::new(", "GraphwarBanList::new()",
+    ordered(body(data, "assemble"),
+            "letlisten=|handler|{letserver=GraphwarServerConnectionHandler::<L>::new(",
+            "handler,queue.clone(),Rc::downgrade(modules),bind,check_single_connection,)",
+            ".map_err(|error|error.to_string())?;", "Ok::<_,String>(server)",
+            "GraphwarTickHandler::new(", "GraphwarBanList::new()",
             "modules.borrow_mut().add_module({let(server,addr)=listen(handler)?;local_addr=addr;server})",
             "self.subscribe_to_room_info_updates::<L>()")
     ctor = body(connection, "new")
-    ordered(ctor, "lettcp_listener=bind().map_err(", "letlistening_address=tcp_listener.local_addr().unwrap()",
-            "connections:HashMap::new()", "last_received:HashMap::new()", ".set_nonblocking(true)")
+    ordered(ctor,
+            "#[cfg(feature=PLAYER_BUILD)]lettcp_listener=matchrequested_port{",
+            'Some(port)=>L::bind("".to_owned()+&port.to_string()),',
+            "None=>L::bind(crate::graphwar_game_server::SERVER_DEFAULT_BIND_ADDR),}?;",
+            "#[cfg(not(feature=PLAYER_BUILD))]lettcp_listener=bind()?;",
+            "letlistening_address=tcp_listener.local_addr().unwrap()", "Rc::new_cyclic(",
+            "connections:HashMap::new()", "last_received:HashMap::new()", ".set_nonblocking(true)",
+            "#[cfg(not(feature=PLAYER_BUILD))]letconnection_handler=(connection_handler,listening_address);",
+            "Ok(connection_handler)")
+    require(".map_err(" not in ctor and ctor.count("L::bind(") == 2 and
+            ")->io::Result<BoundServer<Self>>{" in "".join(rust_code(connection).split()),
+            "SG-05: return the bind error intact to the room worker")
     require((worker + ctor).count(".local_addr()") == 1, "SG-05: expected one listener address read")
     # Construct all four owned messages after taking the timestamp.
     template = ('macro_rules!room_log{($message:expr)=>{'
@@ -764,7 +782,12 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
     # The macro emits line!() at its caller. Keep both the real call
     # location and the literal text, which rust_code masks by design.
     from extract_annotations import lex_rust_comments
+    _, connection_text, *_ = lex_rust_comments(connection)
+    require(sum('L::bind("[::]:".to_owned() + &port.to_string())' in line
+                for line in connection_text) == 1, "SG-05: wrong explicit bind address")
     lines, display, *_ = lex_rust_comments(server)
+    require(sum('SERVER_DEFAULT_BIND_ADDR: &str = "[::]:0";' in line
+                for line in display) == 1, "SG-05: wrong default bind address")
     require(len(lines) >= 336 and
             "".join(lines[335].split()) == "room_log!(SERVER_STOP_LOG_MSG.to_owned());",
             "SG-05: shutdown log must originate on line 336")

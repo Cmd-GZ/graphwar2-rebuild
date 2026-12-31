@@ -12,9 +12,10 @@ import csv
 from pathlib import Path
 import struct
 
-from capstone.x86_const import X86_OP_MEM, X86_OP_REG, X86_REG_RSP, X86_REG_RSI
+from capstone.x86_const import X86_OP_MEM, X86_OP_REG, X86_REG_RSP, X86_REG_RDI, X86_REG_RSI
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import UC_X86_REG_RBX as BX
+from listener_paths import linux_legacy_paths
 from player_machine import AX, CX, DI, DX, IP, R8, SI, SP, Machine
 from linux_oracle import REF_DIR, REPO_ROOT, _require as check
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
@@ -46,14 +47,14 @@ def expected_subscriptions():
     return expected
 
 
+def constructor(name):
+    prefix = f"gw2_rebuild::{MODULE}::GraphwarServerConnectionHandler"
+    return name in (f"<{prefix}>::new", f"{prefix}<L>::new") or name.startswith(f"<{prefix}>::new::<")
+
+
 def player_entry(m, nonblock):
     """Find the return from cyclic allocation and the saved event-handler pointer."""
-    prefix = f"gw2_rebuild::{MODULE}::GraphwarServerConnectionHandler"
-    [pc] = {
-        a
-        for a, n in m.symbols
-        if n.startswith(f"<{prefix}>::new::<") or n == f"{prefix}<L>::new"
-    }
+    [(pc, name)] = {(a, n) for a, n in m.symbols if constructor(n)}
     end = min(a for a, _ in m.symbols if a > pc)
     code = disasm_x64(m.rd(pc, end - pc), pc)
     calls = [
@@ -66,6 +67,13 @@ def player_entry(m, nonblock):
         dest and any(p == dest[0] and "::new_cyclic_in" in n for p, n in m.symbols),
         hex(alloc.address),
     )
+    # The old tuple result used a hidden return slot. The shorter
+    # io::Result uses both return registers, freeing RDI for the handler.
+    if name.endswith("<L>::new"):
+        compact = linux_legacy_paths(m, pc)[1] is not None
+    else:
+        compact = name.endswith(">::new")
+    register = X86_REG_RDI if compact else X86_REG_RSI
     saved = []
     for i in code:
         if i.mnemonic == "call" or i.mnemonic.startswith("j"):
@@ -77,7 +85,7 @@ def player_entry(m, nonblock):
                 and dst.mem.base == X86_REG_RSP
                 and not dst.mem.index
                 and src.type == X86_OP_REG
-                and src.reg == X86_REG_RSI
+                and src.reg == register
             ):
                 saved.append(dst.mem.disp)
     [disp] = saved

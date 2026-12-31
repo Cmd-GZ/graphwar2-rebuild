@@ -12,6 +12,7 @@ from unicorn.x86_const import UC_X86_REG_RDI as DI, UC_X86_REG_RSI as SI, UC_X86
 
 from game_client_oracle import HIGH, START
 from linux_oracle import _require
+from listener_paths import BORROWED, OWNED
 from manager_sync_oracle import words
 from player_machine import Machine
 from room_lookup_oracle import socket
@@ -106,16 +107,25 @@ class PlayerRoom(Machine):
         return super().host(u, name)
 
     def bind_name(self):
-        # With the bind closure inlined, the same (out, &str) boundary
-        # is available at the TcpListener specialization of each_addr.
+        # Both Linux room fixtures request an explicit port. Older players
+        # passed the formatted address through a borrowed string closure.
         name = "gw2_rebuild::graphwar_game_server::game_server_thread::{closure#0}"
         if any(n == name for _, n in self.symbols):
             return name
-        return (
-            "std::sys::net::connection::each_addr::<&str, "
-            "<std::sys::net::connection::socket::TcpListener>::bind::inner, "
-            "std::sys::net::connection::socket::TcpListener>"
-        )
+        return OWNED if any(n == OWNED for _, n in self.symbols) else BORROWED
+
+    def check_bind_address(self, u, port):
+        s = u.reg_read(SI)
+        expected = f"[::]:{port}".encode()
+        owned = self.bind_name() == OWNED
+        if owned:
+            cap, s, n = struct.unpack("<QQQ", self.rd(s, 24))
+            _require(n <= cap, "owned bind address")
+        else:
+            n = u.reg_read(DX)
+        _require(n == len(expected) and self.rd(s, n) == expected, "bind address")
+        if owned:
+            self.discard(s, cap, 1)
 
     def manager(self, slug):
         name = "Graphwar" + "".join(w.title() for w in slug.split("_"))

@@ -194,27 +194,27 @@ impl GraphwarGameServer {
     }
 }
 
-/// Run the embedded 60 Hz server until it receives a stop command.
-/// Report the port through the host's dedicated channel before the first poll.
+/// Report the room port through the dedicated channel before the first poll.
 pub fn game_server_thread(channels: ServerThreadChannels) {
-    run_server(
-        channels,
-        |addr| TcpListener::bind(addr),
-        #[cfg(not(feature = "player-build"))]
-        None,
-    );
+    #[cfg(feature = "player-build")] run_server::<TcpListener>(channels);
+    #[cfg(not(feature = "player-build"))] run_server(channels, |addr| TcpListener::bind(addr), None);
 }
 
 impl GameServerData {
     pub fn assemble<L: ServerListener>(
         &mut self,
-        bind: impl FnOnce() -> std::io::Result<L>,
+        #[cfg(feature = "player-build")] bind: Option<u16>,
+        #[cfg(not(feature = "player-build"))] bind: impl FnOnce() -> std::io::Result<L>,
         check_single_connection: bool,
-    ) -> Result<SocketAddr, String> {
+    ) -> Result<BoundAddress, String> {
         let (modules, queue, handler) = (&self.modules, &self.event_queue, &mut self.event_handler);
-        let listen = |handler| GraphwarServerConnectionHandler::new(
-            handler, queue.clone(), Rc::downgrade(modules), bind, check_single_connection,
-        );
+        let listen = |handler| {
+            let server = GraphwarServerConnectionHandler::<L>::new(
+                handler, queue.clone(), Rc::downgrade(modules), bind, check_single_connection,
+            ).map_err(|error| error.to_string())?;
+            #[cfg(feature = "player-build")] let server = (server, ());
+            Ok::<_, String>(server)
+        };
         let local_addr;
         modules.borrow_mut().add_module(GraphwarTickHandler::new(handler, queue.clone()));
         modules.borrow_mut().add_module(GraphwarBanList::new());
@@ -424,16 +424,16 @@ impl GameServerData {
 #[inline(always)]
 pub(crate) fn run_server<L: ServerListener>(
     channels: ServerThreadChannels,
-    bind: impl FnOnce(&str) -> std::io::Result<L>,
+    #[cfg(not(feature = "player-build"))] bind: impl FnOnce(&str) -> std::io::Result<L>,
     #[cfg(not(feature = "player-build"))] mut probe: Option<&mut WorkerProbe<'_>>,
 ) {
-    let default_addr = SERVER_DEFAULT_BIND_ADDR;
     #[cfg(not(feature = "player-build"))]
-    let default_addr = probe
-        .as_ref()
-        .map_or(default_addr, |p| p.config.bind_addr.as_str());
+    let default_addr = probe.as_ref()
+        .map_or(SERVER_DEFAULT_BIND_ADDR, |p| p.config.bind_addr.as_str());
     let mut game_server_data = GameServerData::new(channels.room_state, channels.room_info);
-    let result = game_server_data.assemble(
+    let result = game_server_data.assemble::<L>(
+        #[cfg(feature = "player-build")] channels.requested_port,
+        #[cfg(not(feature = "player-build"))]
         || match channels.requested_port {
             Some(port) => bind(&format!("[::]:{port}")),
             None => bind(default_addr),
@@ -465,6 +465,11 @@ pub(crate) fn run_server<L: ServerListener>(
         }
     }
 }
+
+#[cfg(feature = "player-build")]
+type BoundAddress = ();
+#[cfg(not(feature = "player-build"))]
+type BoundAddress = SocketAddr;
 
 /// Thread-local server state holding the 20-manager container, event queue, and shared room snapshot handles.
 pub struct GameServerData {

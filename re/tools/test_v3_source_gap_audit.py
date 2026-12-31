@@ -556,6 +556,11 @@ class TestV3SourceGapAudit(unittest.TestCase):
             ("SG-05", "src/graphwar_game_server.rs", 'SERVER_THREAD_DIED.to_owned()', 'SERVER_THREAD_DIED'),
             ("SG-05", "src/graphwar_game_server.rs", 'room_log!(format!(', 'room_log!(format_args!('),
             ("SG-05", "src/graphwar_game_server.rs", 'self.cached_port = None;', '// self.cached_port = None;'),
+            ("SG-05", "src/graphwar_game_server.rs", 'run_server::<TcpListener>(channels)', 'run_server::<Other>(channels)'),
+            ("SG-05", "src/graphwar_game_server.rs", 'SERVER_DEFAULT_BIND_ADDR: &str = "[::]:0"', 'SERVER_DEFAULT_BIND_ADDR: &str = "[::]:1"'),
+            ("SG-05", "src/graphwar_game_server.rs", '.map_err(|error| error.to_string())?', '.map_err(|_| String::new())?'),
+            ("SG-05", "src/graphwar_server_connection_handler.rs", 'L::bind("[::]:".to_owned()', 'L::bind("127.0.0.1:".to_owned()'),
+            ("SG-05", "src/graphwar_server_connection_handler.rs", 'let tcp_listener = bind()?;', 'let tcp_listener = bind().map_err(|e| e.to_string())?;'),
             ("SG-05", "src/graphwar_server_connection_handler.rs", 'let listening_address = tcp_listener.local_addr()', 'let listening_address = bogus.local_addr()'),
             ("SG-05", "src/graphwar_backend.rs", 'println!(', 'eprintln!('),
         ]

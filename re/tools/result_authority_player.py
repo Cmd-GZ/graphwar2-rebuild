@@ -410,7 +410,7 @@ class BuiltRoom(Guest):
         raise Park
 
     def bind(self, u):
-        check(self.rd(u.reg_read(SI), u.reg_read(DX)) == f"[::]:{PORT}".encode())
+        self.check_bind_address(u, PORT)
         self.wr(u.reg_read(DI), words(0, LISTENER))
         return u.reg_read(DI)
 

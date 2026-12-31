@@ -8,6 +8,7 @@ from struct import pack
 from campaign_dispatch import calls
 from history_recording_pair import RoomSymbols, arm_owner
 from linux_oracle import _require as check
+from listener_paths import BORROWED, OWNED, linux_legacy_paths
 from player_machine import player_elf_machines, rustc_196
 from remote_server_lifetime import Room, TCP
 
@@ -16,7 +17,6 @@ SUBSCRIBE = "::GameServerData>::subscribe_room_info_for::<std::net::tcp::TcpList
 PORT_SEND = (
     "<std::sync::mpmc::Sender<core::result::Result<u16, alloc::string::String>>>::send"
 )
-BIND = "std::sys::net::connection::each_addr"
 TICK = "::GraphwarServerConnectionHandler>::tick"
 HANDLER = f"::GraphwarRemoteEventHandler>::handle_client_remote_event::<{TCP}>"
 WRITE = f"::GraphwarStreamBuffer>::write_event::<{TCP}>"
@@ -65,13 +65,9 @@ def legacy_sites(m):
         sites[key] = m.one(arm_owner(owner) + "::" + method)
     thread = m.one(THREAD)
     new = called(m, thread, CONNECTION + "<L>::new", 1)
-    sites[BIND] = called(m, new, BIND, 2)
-    called(
-        m,
-        sites[BIND],
-        "<std::sys::net::connection::socket::TcpListener>::bind::inner",
-        1,
-    )
+    sites[BORROWED], explicit = linux_legacy_paths(m, new)
+    if explicit is not None:
+        sites[OWNED] = explicit
     sites[PORT_SEND] = called(m, thread, "std::sync::mpmc::Sender<T>::send", 2)
     old = "gw2_rebuild::graphwar_game_server::GameServerData::subscribe_room_info_for"
     if any(name == old for _, name in m.symbols):
@@ -91,7 +87,7 @@ def legacy_sites(m):
         m, sites[HANDLER], arm_owner("GraphwarStreamBuffer") + "::write_event", 1
     )
     # Legacy serde also emits a trait impl ending in GraphwarEvent>::serialize.
-    typed = tuple(sites.keys() - {BIND})
+    typed = tuple(sites.keys() - {BORROWED, OWNED})
     check(
         not any(
             n.startswith("<gw2_rebuild::") and n.endswith(typed) for _, n in m.symbols
@@ -119,7 +115,9 @@ class RequestRoom(Room):
         return super().pick(key)
 
     def bind_name(self):
-        return BIND if self._legacy else super().bind_name()
+        if self._legacy:
+            return OWNED if OWNED in self._legacy else BORROWED
+        return super().bind_name()
 
     @cached_property
     def _registry(self):
