@@ -123,12 +123,20 @@ def pairs(ix):
             if a.rebuilt > b.rebuilt:
                 assert max(a.lines) >= min(b.lines) and a.lines.isdisjoint(b.lines), (a, b)
                 out.append((a, b, adjacent))
-    expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=130, inverted=6)
+    expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=129, inverted=7)
     assert files == {1: 122, 2: 33, 3: 19, 5: 1, 9: 1}, files
     assert ties == {0x4bb6b0, 0x4bb0a0, 0x4b9e70}, ties
     print(f'S/W entries by number of project files: {dict(sorted(files.items()))}, {len(ties)} ties')
     assert stats == expected, stats
-    assert len(out) == 31 and sum(adj for _, _, adj in out) == 6
+    assert len(out) == 39 and sum(adj for _, _, adj in out) == 7
+    # The first Location in the departure callback belongs to collecting
+    # players. Keep the resulting overlaps separate from the original 31.
+    assert [(a.va, b.va, adj) for a, b, adj in out
+            if a.module == 'graphwar_game_state_manager'] == [
+        (0x477540, va, i == 0) for i, va in enumerate((
+            0x474a10, 0x476830, 0x46f310, 0x470b70, 0x475f50, 0x4754c0, 0x473520, 0x476a20,
+        ))
+    ]
     return out
 
 
@@ -193,7 +201,7 @@ def transfers(arm, code, rel, *, slots=None):
 
 
 def check_slots(slots, rel, starts):
-    """Account for every RIP-relative call or jump in the 32 sampled bodies."""
+    """Account for every RIP-relative call or jump in the sampled bodies."""
     for machine in ('windows', 'mac_x86_64'):
         if slots[machine]:
             raise ValueError(f'{machine}: unresolved RIP-relative transfers {slots[machine]}')
@@ -209,7 +217,7 @@ def check_slots(slots, rel, starts):
     internal = [slot for slot in counts if slot in rel]
     assert not set(starts['linux'].values()).intersection(rel[slot] for slot in internal)
     resolved = sum(counts[slot] for slot in internal)
-    assert (len(counts), sum(counts.values()), resolved) == (140, 1433, 1413)
+    assert (len(counts), sum(counts.values()), resolved) == (145, 1594, 1574)
     print(f'Linux RIP-relative sites: {resolved} relative, {sum(counts.values()) - resolved} imported')
 
 
@@ -360,7 +368,7 @@ def render(rows):
     result = ['module\tleft\tright\trole\tadjacent\timage\tleft_va\tright_va\tleft_calls_right']
     baseline = None
     for machine, by_va in starts.items():
-        assert len(set(by_va.values())) == len(entries) == 32
+        assert len(set(by_va.values())) == len(entries) == 41
         if machine == 'linux':
             read, pointer = ctx.read, ctx.rel.__getitem__
         elif machine in ('android', 'windows'):
@@ -387,12 +395,14 @@ def render(rows):
             sites = ','.join(hex(pc) for pc, _, _ in hits) or '-'
             result.append('\t'.join((a.module, a.method, b.method, role, str(int(adj)),
                                      machine, hex(x), hex(y), sites)))
+        assert not any(count for (a, _, _), count in zip(rows, counts, strict=True)
+                       if a.module == 'graphwar_game_state_manager')
         if baseline is None:
-            assert (sum(counts), counts.count(0)) == (31, 19)
+            assert (sum(counts), counts.count(0)) == (31, 27)
             baseline = counts
         else:
             assert counts == baseline, (machine, counts, baseline)
-        print(f'{machine}: 32 entries, {len(counts)} pairs, {sum(counts)} direct calls')
+        print(f'{machine}: {len(entries)} entries, {len(counts)} pairs, {sum(counts)} direct calls')
     return '\n'.join(result) + '\n'
 
 

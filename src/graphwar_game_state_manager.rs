@@ -875,15 +875,6 @@ impl GraphwarGameStateManager {
         self.remove_player(player_id);
     }
 
-    fn remove_player(&mut self, player_id: u32) {
-        self.removed_entities.push(player_id);
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-                entity_id: player_id,
-            }));
-    }
-
     /// Adjusts `player_id`'s soldier count to `want` during `Setup` by adding or removing soldiers.
     pub fn set_player_num_soldiers(&mut self, player_id: u32, want: u32) {
         if self.state != GameState::Setup {
@@ -995,56 +986,27 @@ impl GraphwarGameStateManager {
         self.start_game();
     }
 
-    /// Queues `EntityRemoved` for every currently registered player entity.
+    /// Enqueue removal for every registered player.
     pub fn remove_all_players(&mut self) {
-        let players =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
-                .unwrap();
-        let ids: Vec<_> = players.borrow().get_all_players().map(|&id| id).collect();
-        for id in ids {
-            self.remove_player(id);
+        let player_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules).unwrap();
+        let removed_players: Vec<u32> = player_manager.borrow().get_all_players().map(|&id| id).collect();
+
+        for player_id in removed_players {
+            self.remove_player(player_id);
+        }
+    }
+
+    fn remove_players_from_connection(&mut self, connection_id: u32) {
+        let player_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules).unwrap();
+        let removed_players: Vec<u32> = player_manager.borrow().get_players_from_connection(connection_id);
+
+        for player_id in removed_players {
+            self.remove_player(player_id);
         }
     }
 }
 
 impl GraphwarGameStateManager {
-
-    /// Removes all players owned by a disconnected connection, advances synchronization if no awaited
-    /// connections remain, and emits `ClearBansRequest` if the departing connection was the room leader.
-    pub fn handle_connection_removed_event(&mut self, event: &GraphwarEvent) {
-        let &GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent { connection_id, .. }) =
-            event
-        else {
-            panic!()
-        };
-        let players =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
-                .unwrap();
-        let min_id = players.borrow().get_leader_connection_id();
-        let owners =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
-                .unwrap();
-        let ids = owners.borrow().get_players_from_connection(connection_id);
-        for player_id in ids {
-            self.remove_player(player_id);
-        }
-        drop(owners);
-        self.players.retain(|&id| id != connection_id);
-        if self.is_server && self.state == GameState::SynchronizingResults {
-            self.sync_waiting.retain(|&id| id != connection_id);
-            if self.sync_waiting.is_empty() {
-                self.execute_results();
-            }
-        }
-        if min_id == Some(connection_id) {
-            self.event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::ClearBansRequest(
-                    ge::ClearBansRequestEvent {},
-                ));
-        }
-    }
-
     /// Removes one soldier from `player_id` when in `Setup`.
     pub fn request_remove_soldier(&mut self, player_id: u32) {
         if self.state == GameState::Setup {
@@ -1096,19 +1058,24 @@ impl GraphwarGameStateManager {
         effects.borrow_mut().set_entity_effect(id, effect);
     }
 
-    /// Queues `EntityRemoved` for the last soldier collected for `player_id`, if any.
+    /// Remove the last soldier in the order returned by the ownership table.
     pub fn remove_soldier_from_player(&mut self, player_id: u32) {
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
-        let owned = soldiers.borrow().get_soldiers_from_owner(player_id);
-        if let Some(&last) = owned.last() {
-            self.removed_entities.push(last);
-            self.event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
-                    entity_id: last,
-                }));
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+        let soldiers = soldier_manager.borrow().get_soldiers_from_owner(player_id);
+
+        if let Some(&soldier_id) = soldiers.last() {
+            self.remove_soldier(soldier_id);
         }
+    }
+
+    fn remove_player(&mut self, player_id: u32) {
+        self.removed_entities.push(player_id);
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: player_id }));
+    }
+
+    fn remove_soldier(&mut self, soldier_id: u32) {
+        self.removed_entities.push(soldier_id);
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: soldier_id }));
     }
 
     /// Creates a target entity on `team` with the `"target"` skin and `Spark` hit effect.
@@ -1258,6 +1225,32 @@ impl GraphwarGameStateManager {
                 self.pending_fire.retain(|&id| id != entity_id);
                 if self.pending_fire.is_empty() && self.is_server && self.state == GameState::WaitingForFunctions {
                     self.fire_functions();
+                }
+            }
+            _ => panic!(),
+        }
+    }
+
+    /// Finish synchronization if the last awaited connection left, then clear bans if the leader left.
+    pub fn handle_connection_removed_event(&mut self, event: &GraphwarEvent) {
+        match *event {
+            GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent { connection_id, .. }) => {
+                let player_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules).unwrap();
+                let old_leader = player_manager.borrow().get_leader_connection_id();
+
+                self.remove_players_from_connection(connection_id);
+                self.players.retain(|&id| id != connection_id);
+
+                if self.is_server && self.state == GameState::SynchronizingResults {
+                    self.sync_waiting.retain(|&id| id != connection_id);
+
+                    if self.sync_waiting.is_empty() {
+                        self.execute_results();
+                    }
+                }
+
+                if old_leader == Some(connection_id) {
+                    self.event_queue.borrow_mut().add_event(GraphwarEvent::ClearBansRequest(ge::ClearBansRequestEvent {}));
                 }
             }
             _ => panic!(),

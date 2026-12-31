@@ -125,7 +125,7 @@ class SoldierTrace:
             )
             self.mark(("+" if prev == before else "-") + k)
 
-    def invoke(self, entry):
+    def invoke(self, entry, arg=EVENT):
         u = self.u
         u.reg_write(self.sp, SP if self.img.arm else SP - 8)
         if self.img.arm:
@@ -133,7 +133,7 @@ class SoldierTrace:
         else:
             u.mem_write(SP - 8, q(END))
         u.reg_write(self.args[0], G)
-        u.reg_write(self.args[1], EVENT)
+        u.reg_write(self.args[1], arg)
         u.emu_start(entry, END, count=50000)
 
     def stop_at_panic(self, p, dst, file, *ptrs):

@@ -44,7 +44,7 @@ EXPECTED = {
     340: (42, 72, "request_remove_player"),
     454: (26, 69, "set_lock"),
     554: (26, 14, "remove_player"),
-    559: (26, 14, "remove_soldier_from_player"),
+    559: (26, 14, "remove_soldier"),
     572: (26, 5, "start_game"),
     573: (26, 6, "start_game"),
     660: (38, 33, "request_fire_function"),
@@ -104,6 +104,12 @@ def original_names():
 def source_sites(source, previous):
     text = source.read_text()
     sites = {}
+    # The pinned pre-split control emitted in the caller.
+    groups = EXPECTED
+    if not previous and hashlib.sha256(text.encode("utf-8")).hexdigest() == (
+        "a3912d37d0967bc261784fb7094282a1c543c70f82029f840b1aecacd9663b93"
+    ):
+        groups = {**EXPECTED, 559: (26, 14, "remove_soldier_from_player")}
     pattern = (
         r"self\.event_queue\s*\.(borrow_mut)\(\)\s*\.add_event\("
         r"\s*(?:GraphwarEvent::(\w+)|event\b)"
@@ -126,7 +132,7 @@ def source_sites(source, previous):
         else:
             candidates = [
                 line
-                for line, (_, tag, name) in EXPECTED.items()
+                for line, (_, tag, name) in groups.items()
                 if method == name and EVENTS[tag] == m[2]
             ]
             if candidates == [1040, 1044]:
@@ -207,7 +213,10 @@ def symbols(path):
 
     return (
         names,
-        one("::GraphwarEventQueue>::add_event"),
+        one((
+            "::GraphwarEventQueue>::add_event",
+            "::graphwar_event_queue::GraphwarEventQueue::add_event",
+        )),
         one("core::cell::panic_already_borrowed"),
         one("<alloc::string::String as core::clone::Clone>::clone"),
     )
