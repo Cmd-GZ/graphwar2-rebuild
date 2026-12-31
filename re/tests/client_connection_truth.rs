@@ -26,10 +26,10 @@ fn linux_connection_handler_offsets() {
     assert_eq!(size_of::<Option<u32>>(), 8);
     assert_eq!(offset_of!(C, addr), 8);
     assert_eq!(offset_of!(C, weak_self), 40);
-    assert_eq!(offset_of!(C, stream), 48);
+    assert_eq!(offset_of!(C, tcp_stream), 48);
     assert_eq!(offset_of!(C, event_queue), 56);
     assert_eq!(offset_of!(C, modules), 64);
-    assert_eq!(offset_of!(C, state), 72);
+    assert_eq!(offset_of!(C, connection_state), 72);
     assert_eq!(offset_of!(C, join_handle), 80);
     assert_eq!(offset_of!(C, latched), 104);
     // stream_lifetime_oracle.py reads the 48-byte capture from the actual spawn.
@@ -199,7 +199,7 @@ fn run(case: &Value) {
     let clock = module::<GraphwarTickHandler>(&client);
     let functions = module::<GraphwarFunctionManager>(&client);
     assert_eq!(Rc::weak_count(&c), 27);
-    assert!(slot.set(c.borrow().stream.clone()).is_ok());
+    assert!(slot.set(c.borrow().tcp_stream.clone()).is_ok());
     let mut worker = None;
     for (i, row) in case["steps"].as_array().unwrap().iter().enumerate() {
         let label = format!("{} step {i} {}", case["case"], row["op"]);
@@ -363,8 +363,8 @@ fn linux_function_packets_to_history_samples_and_windows() {
     // a handshake tick. The worker itself is covered by linux_client_tcp_and_event_pump.
     client.tick();
     probe.during(|| client.event_handler.process_events());
-    *c.borrow().stream.lock().unwrap() = Some(Stream(socket.clone()));
-    *c.borrow().state.lock().unwrap() = ConnectionState::Connected;
+    *c.borrow().tcp_stream.lock().unwrap() = Some(Stream(socket.clone()));
+    *c.borrow().connection_state.lock().unwrap() = ConnectionState::Connected;
     client.tick();
     probe.during(|| client.event_handler.process_events());
     for line in include_str!("../fixtures/client_function_truth.jsonl").lines() {
@@ -535,9 +535,9 @@ fn linux_wait_runs_the_real_clock_stream_and_managers_until_level_setup() {
         let players = module::<GraphwarPlayerManager>(&core);
         let local = module::<GraphwarLocalPlayerManager>(&core);
         // Begin at the completed worker. The thread itself is covered above.
-        *handler.borrow().stream.lock().unwrap() =
+        *handler.borrow().tcp_stream.lock().unwrap() =
             Some(Stream(socket.clone()));
-        *handler.borrow().state.lock().unwrap() = ConnectionState::Connected;
+        *handler.borrow().connection_state.lock().unwrap() = ConnectionState::Connected;
         let feed = |i| {
             for chunk in row["chunks"].as_array().unwrap() {
                 if chunk[0] == i {
@@ -618,7 +618,7 @@ fn handshake_id_survives_transport_teardown_in_the_original_slots() {
         let input = match row["op"].as_str().unwrap() {
             "initial" => None,
             "state" => {
-                *c.borrow().state.lock().unwrap() = ConnectionState::from_u8(value as u8).unwrap();
+                *c.borrow().connection_state.lock().unwrap() = ConnectionState::from_u8(value as u8).unwrap();
                 None
             }
             "disconnect" => {
@@ -645,7 +645,7 @@ fn handshake_id_survives_transport_teardown_in_the_original_slots() {
         assert_eq!(json!(guard.connection_id), row["connection"], "{row}");
         assert_eq!(u8::from(guard.latched), row["latch"], "{row}");
         assert_eq!(guard.get_connection_state().as_u8(), row["state"], "{row}");
-        assert!(guard.stream.try_lock().unwrap().is_none());
+        assert!(guard.tcp_stream.try_lock().unwrap().is_none());
         assert_eq!(Rc::weak_count(&c), 27);
     }
 }
@@ -667,11 +667,11 @@ fn disconnects_do_not_decide_the_local_player_wait() {
         let players = module::<GraphwarPlayerManager>(&core);
         let state = module::<GraphwarGameStateManager>(&core);
         if row["failure"] == true {
-            *handler.borrow().state.lock().unwrap() = ConnectionState::Failed;
+            *handler.borrow().connection_state.lock().unwrap() = ConnectionState::Failed;
         } else {
-            *handler.borrow().stream.lock().unwrap() =
+            *handler.borrow().tcp_stream.lock().unwrap() =
                 Some(Stream(socket.clone()));
-            *handler.borrow().state.lock().unwrap() = ConnectionState::Connected;
+            *handler.borrow().connection_state.lock().unwrap() = ConnectionState::Connected;
         }
         let feed = |i| {
             for chunk in row["chunks"].as_array().unwrap() {

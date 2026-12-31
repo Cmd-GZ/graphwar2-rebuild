@@ -1244,7 +1244,7 @@ impl RootWiring {
                     c.latched,
                     c.get_connection_state(),
                 );
-                *c.state.lock().unwrap() = ConnectionState::Connected;
+                *c.connection_state.lock().unwrap() = ConnectionState::Connected;
                 c.latched = false;
                 saved
             };
@@ -1278,7 +1278,7 @@ impl RootWiring {
                 c.get_connection_state().as_u8().to_string(),
             ));
             (c.connection_id, c.latched) = (saved.0, saved.1);
-            *c.state.lock().unwrap() = saved.2;
+            *c.connection_state.lock().unwrap() = saved.2;
         }
 
         if let Some(turn) = self.turn_manager() {

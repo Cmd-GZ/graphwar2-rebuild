@@ -87,10 +87,10 @@
             connection_id: (connected == 1).then_some(7),
             addr: addr(),
             weak_self: Weak::new(),
-            stream: Arc::new(Mutex::new(Some(sock_with_tx(tx, write_fails)))),
+            tcp_stream: Arc::new(Mutex::new(Some(sock_with_tx(tx, write_fails)))),
             event_queue: Rc::new(RefCell::new(GraphwarEventQueue::new())),
             modules: Weak::new(),
-            state: Arc::new(Mutex::new(state)),
+            connection_state: Arc::new(Mutex::new(state)),
             join_handle: None,
             latched: false,
         }
@@ -126,14 +126,14 @@
         h.connect();
         h.join_handle.take().unwrap().join().unwrap();
         assert!(!h.latched);
-        assert_eq!(*h.state.lock().unwrap(), ConnectionState::Failed);
-        assert!(Arc::ptr_eq(&h.stream.lock().unwrap().as_ref().unwrap().tx, &tx));
+        assert_eq!(*h.connection_state.lock().unwrap(), ConnectionState::Failed);
+        assert!(Arc::ptr_eq(&h.tcp_stream.lock().unwrap().as_ref().unwrap().tx, &tx));
 
         h.addr = addr();
         h.connect();
         h.join_handle.take().unwrap().join().unwrap();
-        assert_eq!(*h.state.lock().unwrap(), ConnectionState::Connected);
-        let stream = h.stream.lock().unwrap();
+        assert_eq!(*h.connection_state.lock().unwrap(), ConnectionState::Connected);
+        let stream = h.tcp_stream.lock().unwrap();
         let socket = stream.as_ref().unwrap();
         assert!(socket.nonblocking);
         assert!(!Arc::ptr_eq(&socket.tx, &tx));
@@ -158,7 +158,7 @@
             let conn = GraphwarClientConnectionHandler::<FakeSock>::new(
                 &mut handler, queue.clone(), Weak::new(), addr(),
             );
-            *conn.borrow().stream.lock().unwrap() = Some(sock_with_tx(&tx, false));
+            *conn.borrow().tcp_stream.lock().unwrap() = Some(sock_with_tx(&tx, false));
             queue.borrow_mut().set_buffering(buffered);
 
             let mut expected = Vec::new();
@@ -192,9 +192,9 @@
         let tx = Arc::new(Mutex::new(Vec::new()));
         let mut h = handler(&tx, false, ConnectionState::Connected, 1);
         h.disconnect();
-        assert_eq!(*h.state.lock().unwrap(), ConnectionState::Disconnected);
+        assert_eq!(*h.connection_state.lock().unwrap(), ConnectionState::Disconnected);
         assert_eq!(h.connection_id, Some(7));
-        assert!(h.stream.lock().unwrap().is_none());
+        assert!(h.tcp_stream.lock().unwrap().is_none());
         let bytes = tx.lock().unwrap().clone();
         // 帧层：2 字节大端长度 + 负载（`src/graphwar_stream_buffer.rs` §3 事实 1）
         assert_eq!(
@@ -212,7 +212,7 @@
         let mut h2 = handler(&tx2, false, ConnectionState::Connected, 0);
         h2.disconnect();
         assert!(tx2.lock().unwrap().is_empty());
-        assert_eq!(*h2.state.lock().unwrap(), ConnectionState::Disconnected);
+        assert_eq!(*h2.connection_state.lock().unwrap(), ConnectionState::Disconnected);
     }
 
     /// `0x459700 test rax,rax`（写成功）与 `0x459705 cmp byte [r14],0`（未握手）
@@ -252,6 +252,24 @@
         ] {
             let h = handler(&tx, false, s, 0);
             assert_eq!(h.get_connection_state(), s);
+        }
+    }
+
+    #[test]
+    fn either_terminal_state_consumes_the_handle_before_a_join_failure() {
+        let tx = Arc::new(Mutex::new(Vec::new()));
+        for state in [ConnectionState::Connected, ConnectionState::Failed] {
+            let mut h = handler(&tx, false, state, 0);
+            h.join_handle = Some(std::thread::spawn(|| panic!("worker stopped")));
+            let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.tick()))
+                .expect_err("tick must report the failed worker");
+            let message = error.downcast_ref::<String>().expect("join failure message");
+            assert!(message.starts_with(MSG_JOIN_FAILED), "{message}");
+            assert!(h.latched);
+            assert!(h.join_handle.is_none());
+            assert!(h.event_queue.borrow().is_empty());
+            h.tick();
+            assert!(h.event_queue.borrow().is_empty());
         }
     }
 
@@ -317,7 +335,7 @@
         }
         rx.extend_from_slice(&(9u16).to_be_bytes()); // 头到了、身子没到 ⇒ Pending
         {
-            let mut slot = h.stream.lock().unwrap();
+            let mut slot = h.tcp_stream.lock().unwrap();
             slot.as_mut().unwrap().rx = rx;
         }
         h.tick();

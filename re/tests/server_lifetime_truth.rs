@@ -624,9 +624,9 @@ fn backend_final_owner_disconnects_before_join_without_early_field_release() {
             let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
             let mut h = handler.borrow_mut();
             h.connection_id = Some(92);
-            *h.stream.lock().unwrap() = Some(stream);
-            *h.state.lock().unwrap() = ConnectionState::Connected;
-            Arc::clone(&h.state)
+            *h.tcp_stream.lock().unwrap() = Some(stream);
+            *h.connection_state.lock().unwrap() = ConnectionState::Connected;
+            Arc::clone(&h.connection_state)
         };
 
         let (tx, rx) = mpsc::channel();
@@ -677,7 +677,7 @@ fn backend_drop_handles_either_slot_alone() {
 
     let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     let handler = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
-    *handler.borrow().state.lock().unwrap() = ConnectionState::Failed;
+    *handler.borrow().connection_state.lock().unwrap() = ConnectionState::Failed;
     let mut backend = GraphwarBackend::default();
     backend.client = Some(client);
     drop(backend);

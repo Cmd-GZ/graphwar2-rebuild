@@ -28,7 +28,7 @@
             .borrow()
             .get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>()
             .unwrap();
-        *handler.borrow().state.lock().unwrap() =
+        *handler.borrow().connection_state.lock().unwrap() =
             crate::graphwar_client_connection_handler::ConnectionState::Connected;
         client.disconnect();
         assert_eq!(

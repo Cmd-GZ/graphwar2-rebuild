@@ -26,7 +26,7 @@
         let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
         let modules = Rc::downgrade(&client.modules);
         let conn = client.get_module::<GraphwarClientConnectionHandler<TcpStream>>();
-        *conn.borrow().state.lock().unwrap() = ConnectionState::Connected;
+        *conn.borrow().connection_state.lock().unwrap() = ConnectionState::Connected;
         b.client = Some(client);
         b.replay = Some(crate::graphwar_replay_player::GraphwarReplayPlayer::default());
         b.stop_client();

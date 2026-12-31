@@ -414,7 +414,7 @@ fn client_reads_the_connection_handler_under_a_shared_borrow() {
     let handler = client.get_module::<GraphwarClientConnectionHandler<std::net::TcpStream>>();
     let guard = handler.borrow();
     for state in [Disconnected, Connecting, Connected, Failed] {
-        *guard.state.lock().unwrap() = state;
+        *guard.connection_state.lock().unwrap() = state;
         assert_eq!(client.get_connection_state(), state);
     }
 }

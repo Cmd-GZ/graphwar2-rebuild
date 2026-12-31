@@ -446,7 +446,7 @@ fn all_connection_subscriptions_write_the_original_framed_bytes() {
             bytes: bytes.clone(),
             chunk: u32_of(&row["chunk"]) as usize,
         };
-        *conn.borrow().stream.lock().unwrap() = Some(sink);
+        *conn.borrow().tcp_stream.lock().unwrap() = Some(sink);
         if tag == 6 {
             q.borrow_mut().add_event(GraphwarEvent::ConnectedToServer(ge::ConnectedToServerEvent {
                 connection_id: number,

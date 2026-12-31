@@ -99,7 +99,7 @@
   - `1 Connecting`（`connect()` 起线程前写）
   - `2 Connected`（TCP 连接并 `set_nonblocking` 后写，arm64 `0x48de18`）
   - `3 Failed`（`connect_timeout` 失败后写，arm64 `0x48dd24`）
-- **单次触发闩锁**（`self+0x68`）：`connect()` 清零；`tick()` 首次见到状态 `2` 发送 `NewConnectionRequest` 并置闩锁，见到状态 `3` 将 `GameState` 置为 `7 (Disconnected)` 并置闩锁〔观测〕。
+- **单次触发闩锁**（`self+0x68`）。〔观测〕`connect()` 清零。`tick()` 首次见到传输状态 2 或 3 时先置闩锁，若有线程句柄则取走并等待。等待正常返回后，状态 2 先独占借用队列，再构造并入队 `NewConnectionRequest`。状态 3 将游戏状态置为 `7 (Disconnected)`。见[验证 §954](06-verification.md#954-客户端登记订阅和接收连接结果)和[重试对照](06-verification.md#955-同一客户端建连失败后重试)。
 - 〔观测〕`connect_timeout = 30 s`（arm64 `0x48dccc`）限定 TCP 建连。客户端在连接后和每 60 tick 发送 `TickRequest` 作校时（Linux `0x519630`、`0x519840`）。这条消息与 broker 的 `GameHeartbeat` 用途不同。读流暂时无数据时本轮结束，读失败、写失败以及主动断开的处理见 §2.4 与 `graphwar_client_connection_handler.rs`。
 - **事件订阅（26 条）**。〔观测〕依次为 `connected_to_server_event`、`tick_event` 和 24 条上行事件，其中包括 `functions_calculated_event`。〔逐位〕`fixtures/client_request_truth.jsonl` 对照 96 个转发帧和 1 个主动断开帧，覆盖部分写、空串、中文及 JSON 转义。
 - **地址解析限制**：直连调用 `SocketAddr::from_str`，**仅接受 `IP:port` 字面量（不含 DNS 解析）**；本机建房固定连接 IPv6 环回 `[::1]:<port>`〔观测〕。
@@ -116,7 +116,7 @@
 | 服务端发来带原因的断线事件 | 当场写入原因，仍继续读取同一批中的下一帧。后续 EOF 合成的空原因可覆盖旧原因 |
 | 主动 `disconnect` | 已握手时先试写断线帧，忽略写失败，再清流、将传输状态置 0。握手标志与 ID 保留到下一次确认覆盖 |
 
-〔观测〕订阅入口按转发、已连接、tick 排列，Linux 分别为 `0x4599b0`、`0x4599d0`、`0x459990`，与 ARM64 `0x48afbc`、`0x48afec`、`0x48b01c` 的函数指针目标吻合。`0x438880` 是连接线程。复跑见 [验证方法 §27](06-verification.md#27-客户端建连与同步收包)。
+〔观测〕按实际登记顺序，已连接、tick、转发的 Linux 回调体分别为 `0x4599d0`、`0x459990`、`0x4599b0`，与 ARM64 `0x48afec`、`0x48b01c`、`0x48afbc` 的函数指针目标吻合。`0x438880` 是连接线程。复跑见 [验证方法 §27](06-verification.md#27-客户端建连与同步收包)。
 
 〔观测〕[建连与断开](06-verification.md#267-连接入口的借用范围与线程捕获)先归还模块表的共享借用，再独占连接处理器。服务端[移除连接与封禁](06-verification.md#268-断线回调与封禁借用)先尝试转发移除原因，再关流并清除记录。封禁时读取玩家和房主两项地址，仅在目标地址存在且与房主不同的分支独占写入。
 

@@ -671,7 +671,7 @@ fn client_connection_handler_failed_tick_sets_real_gsm_to_disconnected() {
         Rc::downgrade(&modules),
         addr,
     );
-    *handler_rc.borrow().state.lock().unwrap() = ConnectionState::Failed;
+    *handler_rc.borrow().connection_state.lock().unwrap() = ConnectionState::Failed;
     handler_rc.borrow_mut().tick();
 
     assert!(handler_rc.borrow().latched);

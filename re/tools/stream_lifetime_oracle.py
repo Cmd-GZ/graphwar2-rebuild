@@ -3,8 +3,8 @@
 
 No host thread or socket is created. Run each image's own 22-module client,
 allocator hooks, spawn capture, worker entry, frame codec and event pump.
-Both cases use the same synthetic successful connection and legal frames.
-Only the final ownership release differs.
+The two drop cases use a successful connection and legal frames.
+With --retry, also compare a failed worker followed by a successful one.
 """
 
 import argparse
@@ -19,6 +19,7 @@ from result_lifetime_oracle import Original
 from state_callbacks_oracle import Probe as Initial
 from linux_oracle import _require as check, LinuxOracle
 from client_connection_oracle import FD, JOIN, frame
+from server_connection_oracle import AGAIN
 
 CLIENT = "graphwar_client_connection_handler::GraphwarClientConnectionHandler"
 BUFFER = "graphwar_stream_buffer::GraphwarStreamBuffer"
@@ -471,12 +472,66 @@ def verify(rows, live):
     check(sum(entry[0] == "close" for _, ops, _ in rows for entry in ops) == 1, "close count")
 
 
+class Retry(Probe):
+    """Exercise two attempts on the same client without a real thread or socket."""
+
+    def connect(self, u):
+        result = super().connect(u)
+        if self.fail:
+            self.m.wr(result, struct.pack("<QQ", 1, AGAIN))
+        return result
+
+    def retry(self, disconnect):
+        for failed in (True, False):
+            self.fail = failed
+            if not self.original and not failed:
+                # The join stub only checks ownership. Give the second spawn
+                # a fresh runtime Thread while keeping the client and its Arcs.
+                self.thread = self.m.alloc(64)
+                self.m.wr(self.thread, struct.pack("<QQ", 1, 1))
+            self.step("start")
+            check(self.m.rd(self.conn + 104, 1) == b"\0", "latch not cleared")
+            self.step("worker")
+            state = 3 if failed else 2
+            check(self.m.rd(self.state + 21, 1) == bytes([state]), "worker result")
+            self.step("first")
+            check(
+                self.ops.count(("join",)) == 1 and self.m.rd(self.conn + 104, 1) == b"\1",
+                "first tick",
+            )
+            self.step("second")
+            check(("join",) not in self.ops and not self.out, "second tick")
+            if not failed or disconnect:
+                self.step("disconnect")
+                check(self.m.rd(self.state + 21, 1) == b"\0", "disconnect result")
+        verify_retry(self.records, self.m.history)
+        return self.records, self.m.history
+
+
+def verify_retry(rows, history):
+    request = frame("NewConnectionRequest", major_version="2.0", minor_version="60")
+    check([out for _, _, out in rows if out] == [request], "handshake count or bytes")
+    first = [out for op, _, out in rows if op == "first"]
+    check(first == [b"", request], "handshake timing")
+    check(
+        history == [
+            [frame("GameStateInfo", game_state="Connecting")[2:]],
+            [frame("Tick", current_tick=1)[2:], frame("GameStateInfo", game_state="Disconnected")[2:]],
+            [frame("Tick", current_tick=2)[2:]],
+            [frame("Tick", current_tick=3)[2:], request[2:]],
+            [frame("Tick", current_tick=4)[2:]],
+        ],
+        "retry history",
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--player", type=Path)
     ap.add_argument("--previous", type=Path, help="Optimized build with a StreamBuffer wrapper")
     ap.add_argument("--trace", action="store_true")
     ap.add_argument("--check", action="store_true", help="Run both cases (default)")
+    ap.add_argument("--retry", action="store_true", help="Also check reusing a client after failure")
     args = ap.parse_args()
     for live in (False, True):
         old, history = Probe(Game(77), args.trace).run(live)
@@ -506,6 +561,16 @@ def main():
             "close",
         )
 
+    if args.retry:
+        for disconnect in (False, True):
+            expected = Retry(Game(77), args.trace).retry(disconnect)
+            gc.collect()
+            for p, previous in [(args.player, False), (args.previous, True)]:
+                if p:
+                    actual = Retry(Rebuilt(p, 77), args.trace, previous).retry(disconnect)
+                    check(actual == expected, "retry operations, history or frame")
+                    gc.collect()
+            print("retry after disconnect" if disconnect else "direct retry", "one handshake on tick 3")
 
 if __name__ == "__main__":
     main()
