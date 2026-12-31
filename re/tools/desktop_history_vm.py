@@ -114,6 +114,10 @@ def images(*, apple_atomics=False):
 
 
 def mac_copies(img):
+    return mac_stubs(img, {"_memcpy", "_memmove"})
+
+
+def mac_stubs(img, wanted):
     if not isinstance(img, Image) or not img.tag.startswith("m"):
         return {}
     row = releases()[img.tag]
@@ -126,7 +130,8 @@ def mac_copies(img):
     lines = lines.split("(__TEXT,__stubs)")[1].split("Indirect symbols")[0]
     return {
         int(p, 16): s
-        for p, s in re.findall(r"^(0x\w+)\s+\d+\s+(_memcpy|_memmove)$", lines, re.M)
+        for p, s in re.findall(r"^(0x\w+)\s+\d+\s+(\S+)$", lines, re.M)
+        if s in wanted
     }
 
 

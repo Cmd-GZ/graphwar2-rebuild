@@ -3732,6 +3732,8 @@ unshare --user --map-root-user --net bash -ec '
 
 〔逐位〕`re/tools/roster_platforms.py` 在 Linux、Windows、Android 2.0.60 与 macOS 2.0.53、54、57、60 每版双架构上执行这三个入口。每份映像各比 68 次调用、113 条即时事件的有效字段、入房返回值、ID 游标和待移除列表，同时检查取模块顺序和随机流位置。跨平台探针提供模块引用、初始表、系统设施和固定种子，五次加兵的 15 条事件只在 Linux 完整注册表中执行，跨平台比较借其结果设置前置条件。各端先对自身桶序，跨进程只按士兵 ID 比后缀。最后一组十名玩家陆续转入同一队，六色用满后四次走随机 RGB，共消耗 42 个 32 位字。未覆盖自然随机种子、网络接入或不同系统的实际调度。
 
+[§928](#928-名册的三次请求与借用次序)补充历史版本、共享读取者和完整 Android 序列化结果。
+
 `fixtures/roster_requests_truth.jsonl` 保存 Linux 步骤。复原端通过房间的共享编号、队伍、颜色和事件队列执行，测试才指定初始编号和随机流。
 
 ```bash
@@ -23650,4 +23652,52 @@ done
 "$P" -B re/tools/team_key_history.py --linux-player "$PLAYER"
 "$P" -B re/tools/color_selection.py --check --player "$PLAYER" --player "$PREVIOUS"
 cargo test --offline --test graphwar_team_manager palette_keys_follow_the_texture_enum_encoding
+```
+
+## 928. 名册的三次请求与借用次序
+
+〔观测〕[历史入口](../fixtures/roster_history.tsv)逐片记录申请、换队和移除。11 份 Linux、10 份 Windows、10 份 Mac 的 19 个切片和 Android 2.0.60 均执行了前两项。2.0.53 起的 25 片还执行了独立的移除入口。早 16 片未在这里验证移除，不据此断言当时没有移除操作。2.0.60 的地址如下。
+
+| 平台 | 申请玩家 | 换队 | 申请移除 |
+|---|---|---|---|
+| Linux | `0x4739c0` | `0x473e50` | `0x475590` |
+| Windows | `0x180058d70` | `0x180059220` | `0x18005a750` |
+| Mac Intel | `0x184250` | `0x1846e0` | `0x185e50` |
+| Mac ARM | `0x8a730` | `0x8ac94` | `0x8c49c` |
+| Android | `0x4a9894` | `0x4a9f5c` | `0x4ab7a8` |
+
+〔观测〕[入口对照](../tools/roster_history.py)提供弱引用查询、预置表、每队两个颜色、固定抽取第一个颜色和临时内存。执行原件的取号、查表、改表、借用和入队，不分发。申请每片 62 次，换队 38 次，移除 42 次，含主队列回绕和暂存队列。5,150 次正常返回。另有 715 次停在指定错误调用前，分开核对位置及此前动作，不执行异常展开。
+
+- 申请在玩家表不足十人时才取号。队伍表另算人数，平局选第一队。轮到 `0xffffffff` 仍成功，下一号为零。锁定的房间也能直接调用，连接能否进入另见[§926](#926-入房时先发什么满员时谁还会发消息)。
+- 换队查询使用独占借用。已有七个读取者时，先停在 `308:49`，未写玩家队伍。正常路径归还这次借用后另借一次写入，先发玩家队伍和颜色，再按士兵表的桶序发所属士兵的队伍。士兵表的共享借用跨过循环和临时向量释放。
+- 移除时预置零或七个读取者。空表写回顺序为 `b+1,b`，非空表为 `b+1,b+1,b`，即使目标不存在也如此。队列冲突时能区分两个调用点。在 `340:42` 前尚未登记移除，在 `554:26` 前已经追加编号。详见[§300](#300-移除玩家时的两次查询)。
+
+〔逐位〕按[§126](#126-申请玩家换队与移除)复跑原有 11 片，每片 68 次请求、113 条事件。[Android 对照](../tools/roster_room.py)在注册 22 个模块的原版客户端上赋予服务端标志，固定计数器及随机流，包含 5 次加兵准备。原版和两版编译器的候选库各跑 16 组 73 步，128 条序列化事件逐条同字节，游标、移除列表及所测引用和借用写回一致。移除后停在分发前。未验证真机输入或网络时序。
+
+〔观测〕在 `735ff0cb` 的干净玩家导出上只换[状态管理器](../../src/graphwar_game_state_manager.rs)。四种构建的前后版本都复现上述三种正常路径。Android rustc 1.96.0 中，合并两次查询、将队伍查询改为共享、提前归还士兵表分别改变 8、13、3 步的写回次序，均不改 128 条事件。放行第十一人则在 `cap` 第 11 步额外返回 80。保留 `as_ref()` 的对照无法靠这些写回区分。Linux rustc 1.99.1 普通版与录像版前后各按 §300 检查四条路径和 56 次分派，这次都未出现分开读。
+
+〔逐位〕[Android 指令对照](../tools/roster_arm.py)中，换队在候选、保留别名、7 个代码生成单元、仅动态库及分组调整五个构建下都是 234 条指令。193 条原始字节相同。另 25 处调用核对目标符号与 16 个目标的共享关系，8 对地址装载核对文件、列和位置次序。仅去这些地址位后全部相同。提前释放士兵表仍有 234 条，但去地址位后已有差异。
+
+〔观测〕仅动态库对照未保留独立的 `GraphwarEvent::serialize` 符号，改在客体中直接调用派生序列化实现，分组调整版另验两入口字节相同。分组调整为仅动态库、7 个代码生成单元、内联阈值 200。此时申请玩家与原件都是 339 条指令，但索引 99、108、119、120 的助记符不同。移除为 199 对 203 条。〔未知〕两处残差能否单凭编译配置消除。
+
+〔观测〕2.0.60 三个方法本体各有 8、8、3 个源码位置。候选的列号一致，行号统一比原件大 487。末项 `554:26` 来自内联的 `remove_player`，不算第 20 个本体位置。早期两项的原件行号各比目标大一。〔推断〕据此采用阶段分支内嵌套条件、直接分队和两次相邻查询。变量名、分支拼写、是否经同一引用别名仍不能唯一确定。
+
+复跑时 `D` 取新目录，后续提交重做这次构建时将 `ROSTER_REVISION` 设为本节提交的完整哈希。`PLAYER` 为 Linux 普通版或录像版。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/roster_requests.py --check
+"$P" -B re/tools/roster_platforms.py
+"$P" -B re/tools/roster_history.py --check
+"$P" -B re/tools/roster_room.py --check
+for p in arm96 arm99 linux96 win96; do
+    bash re/tools/roster_build.sh "$p" "$D/$p"
+    "$P" -B re/tools/roster_history.py --players "$p" "$D/$p"
+done
+for p in arm96 arm99; do
+    "$P" -B re/tools/roster_room.py --players "$p" "$D/$p"
+done
+"$P" -B re/tools/roster_arm.py --arm96 "$D/arm96"
+"$P" -B re/tools/player_removal_scope.py --check --player "$PLAYER"
+"$P" -B re/tools/remote_server_lifetime.py --check --player "$PLAYER"
 ```

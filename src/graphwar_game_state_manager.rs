@@ -762,75 +762,82 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Allocates a new player entity for `connection_id` during `Setup` if below `MAX_PLAYERS`,
-    /// assigning them to the less-populated team and allocating a team color.
+    /// Register a player and assign the less populated team before picking a color.
     pub fn request_new_player(&mut self, connection_id: u32) -> Option<u32> {
-        if self.state != GameState::Setup {
-            return None;
-        }
-        let players =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
-                .unwrap();
-        if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
-            return None;
-        }
-        let id = players.borrow_mut().add_new_player(connection_id);
-        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
-        let team = teams.borrow().get_most_empty_team();
-        teams.borrow_mut().add_to_team(id, team);
-        let colors =
-            GraphwarModuleContainer::get_module_wk::<GraphwarColorManager>(&self.modules)
-                .unwrap();
-        colors.borrow_mut().add_team_color(id, team);
-        Some(id)
-    }
+        match self.state {
+            GameState::Setup => {
+                let player_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules).unwrap();
 
-    /// Switches `player_id` and all of their soldiers to the opposing team and assigns a new team color during `Setup`.
-    pub fn request_change_team(&mut self, player_id: u32) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
-        let Some(team) = teams.borrow_mut().get_team(player_id) else {
-            return;
-        };
-        let to = team.other();
-        teams.borrow_mut().add_to_team(player_id, to);
-        let colors =
-            GraphwarModuleContainer::get_module_wk::<GraphwarColorManager>(&self.modules)
-                .unwrap();
-        colors.borrow_mut().add_team_color(player_id, to);
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
-        for id in soldiers.borrow().get_soldiers_from_owner(player_id) {
-            teams.borrow_mut().add_to_team(id, to);
-        }
-    }
+                if player_manager.borrow().get_num_players() < MAX_PLAYERS as u32 {
+                    let new_player_id = player_manager.borrow_mut().add_new_player(connection_id);
 
-    /// Removes `player_id` during `Setup`, emitting `BanConnectionRequest` if owned by a non-leader connection.
-    pub fn request_remove_player(&mut self, player_id: u32) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let handle =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
-                .unwrap();
-        let players = handle.as_ref();
-        let owner = players.borrow().get_player_connection_id(player_id);
-        let leader = players.borrow().get_leader_connection_id();
-        if let (Some(conn), Some(min)) = (owner, leader) {
-            if conn != min {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(GraphwarEvent::BanConnectionRequest(
-                        ge::BanConnectionRequestEvent {
-                            player_connection_id: conn,
-                            leader_connection_id: min,
-                        },
-                    ));
+                    let team_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
+                    let most_empty_team = team_manager.borrow().get_most_empty_team();
+                    team_manager.borrow_mut().add_to_team(new_player_id, most_empty_team);
+
+                    let color_manager = GraphwarModuleContainer::get_module_wk::<GraphwarColorManager>(&self.modules).unwrap();
+                    color_manager.borrow_mut().add_team_color(new_player_id, most_empty_team);
+                    Some(new_player_id)
+                } else {
+                    None
+                }
             }
+            _ => None,
         }
-        self.remove_player(player_id);
+    }
+
+    /// Update the player and color before moving the player's soldiers.
+    pub fn request_change_team(&mut self, player_id: u32) {
+        match self.state {
+            GameState::Setup => {
+                let team_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
+
+                let current_team = team_manager.borrow_mut().get_team(player_id);
+
+                if let Some(current_team) = current_team {
+                    let new_team = match current_team {
+                        GraphwarTeam::Team1 => GraphwarTeam::Team2,
+                        GraphwarTeam::Team2 => GraphwarTeam::Team1,
+                    };
+
+                    team_manager.borrow_mut().add_to_team(player_id, new_team);
+
+                    let color_manager = GraphwarModuleContainer::get_module_wk::<GraphwarColorManager>(&self.modules).unwrap();
+                    color_manager.borrow_mut().add_team_color(player_id, new_team);
+
+                    let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+                    for soldier_id in soldier_manager.borrow().get_soldiers_from_owner(player_id) {
+                        team_manager.borrow_mut().add_to_team(soldier_id, new_team);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn request_remove_player(&mut self, player_id: u32) {
+        match self.state {
+            GameState::Setup => {
+                let player_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules).unwrap();
+                let player_connection_id = player_manager.borrow().get_player_connection_id(player_id);
+                let leader_connection_id = player_manager.borrow().get_leader_connection_id();
+
+                if let (Some(player_connection_id), Some(leader_connection_id)) = (player_connection_id, leader_connection_id) {
+                    if player_connection_id != leader_connection_id {
+                        self.event_queue.borrow_mut().add_event(GraphwarEvent::BanConnectionRequest(
+                            ge::BanConnectionRequestEvent {
+                                player_connection_id,
+                                leader_connection_id,
+                            },
+                        ));
+                    }
+                }
+
+                // Even an unknown player triggers removal.
+                self.remove_player(player_id);
+            }
+            _ => {}
+        }
     }
 
     /// Adjusts `player_id`'s soldier count to `want` during `Setup` by adding or removing soldiers.

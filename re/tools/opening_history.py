@@ -118,8 +118,16 @@ def owners(img):
             if k == INIT and k not in img.names:
                 continue
             (names[k],) = img.names[k]
+    return names, extents(img)
+
+
+def extents(img, path=AND):
     if not isinstance(img, Image):
-        ends = {s["value"]: s["size"] for s in Elf64(AND).symtab() if s["type"] == 2}
+        if img.win:
+            pe = PE(path)
+            ends = {a + pe.image_base: b - a for a, b in pe.pdata_funcs()}
+        else:
+            ends = {s["value"]: s["size"] for s in Elf64(path).symtab() if s["type"] == 2}
     else:
         f = release_path(releases()[img.tag], RUST)
         if img.tag.startswith("l"):
@@ -140,7 +148,7 @@ def owners(img):
                 pos += width
             require(pos == 32 + sz and starts, "missing LC_FUNCTION_STARTS")
             ends = {a: b - a for a, b in zip(starts, starts[1:])}
-    return names, ends
+    return ends
 
 
 def anchor(img, ptr):
