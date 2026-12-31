@@ -14,13 +14,10 @@ unset CARGO_PROFILE_RELEASE_{LTO,OPT_LEVEL,DEBUG,CODEGEN_UNITS,OVERFLOW_CHECKS,D
 source "$tools/player_codegen.sh"
 g=src/graphwar_game_state_manager.rs
 r=src/graphwar_remote_event_handler.rs
+SUBMISSION_REVISION=${SUBMISSION_REVISION:-27bfbde39f135d342278380ca289b4528a5517b7}
+[[ $SUBMISSION_REVISION =~ ^[0-9a-f]{40}$ ]]
 for f in "$g" "$r"; do
-    if [[ -n ${SUBMISSION_REVISION:-} ]]; then
-        [[ $SUBMISSION_REVISION =~ ^[0-9a-f]{40}$ ]]
-        git -C "$root" show "$SUBMISSION_REVISION:$f" > "$out/${f##*/}"
-    else
-        cp "$tools/../../$f" "$out/${f##*/}"
-    fi
+    git -C "$root" show "$SUBMISSION_REVISION:$f" > "$out/${f##*/}"
 done
 game=$out/${g##*/}
 remote=$out/${r##*/}

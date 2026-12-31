@@ -27,6 +27,29 @@ use crate::graphwar_game_state_manager::GraphwarGameResult;
 use crate::graphwar_mode_manager::TimeMode;
 use crate::_scaffold::server::TICKS_PER_SECOND;
 
+impl GraphwarGameResult {
+    /// Parses a decided outcome byte (`0..=2`), returning `None` for undecided sentinel values.
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Team1),
+            1 => Some(Self::Team2),
+            2 => Some(Self::Draw),
+            _ => None,
+        }
+    }
+
+    /// Resolves the match outcome from team survival flags and whether a turn limit is configured.
+    /// When both teams still have living entities, a configured turn limit awards victory to `Team2`.
+    pub const fn from_alive(team1: bool, team2: bool, limit_set: bool) -> Self {
+        match (team1, team2) {
+            (true, false) => Self::Team1,
+            (false, true) => Self::Team2,
+            (true, true) if limit_set => Self::Team2,
+            _ => Self::Draw,
+        }
+    }
+}
+
 /// Raw machine probes also cover disabled payloads and noncanonical tags.
 /// No Rust enum is created from these words.
 #[repr(C)]

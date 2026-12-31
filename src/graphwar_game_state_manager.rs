@@ -115,29 +115,6 @@ pub enum GraphwarGameResult {
     Draw = 2,
 }
 
-impl GraphwarGameResult {
-    /// Parses a decided outcome byte (`0..=2`), returning `None` for undecided sentinel values.
-    pub const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Team1),
-            1 => Some(Self::Team2),
-            2 => Some(Self::Draw),
-            _ => None,
-        }
-    }
-
-    /// Resolves the match outcome from team survival flags and whether a turn limit is configured.
-    /// When both teams still have living entities, a configured turn limit awards victory to `Team2`.
-    pub const fn from_alive(team1: bool, team2: bool, limit_set: bool) -> Self {
-        match (team1, team2) {
-            (true, false) => Self::Team1,
-            (false, true) => Self::Team2,
-            (true, true) if limit_set => Self::Team2,
-            _ => Self::Draw,
-        }
-    }
-}
-
 /// Delay in ticks (`300` ticks = `5.0` seconds at 60 Hz) before `EndingGame` automatically returns to `Setup`.
 pub const ENDING_TO_SETUP_DELAY_TICKS: u32 = 300;
 
@@ -500,23 +477,21 @@ impl GraphwarGameStateManager {
                 self.pending_fire = turn_manager.borrow().get_current_turn_soldiers();
             }
             GameState::EndingGame => {
-                let (a, b) = self.get_alive_teams();
-                self.winner = Some(GraphwarGameResult::from_alive(
-                    a,
-                    b,
-                    self.turn_limit.is_some(),
-                ));
+                self.winner = Some(match self.get_alive_teams() {
+                    (true, false) => GraphwarGameResult::Team1,
+                    (false, true) => GraphwarGameResult::Team2,
+                    (true, true) if self.turn_limit.is_some() => GraphwarGameResult::Team2,
+                    _ => GraphwarGameResult::Draw,
+                });
             }
             _ => {}
         }
     }
 
     fn send_game_state_info(&self) {
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
-                game_state: self.state,
-            }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::GameStateInfo(
+            ge::GameStateInfoEvent { game_state: self.state },
+        ));
     }
 }
 
