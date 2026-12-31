@@ -12,15 +12,11 @@ from pathlib import Path
 import struct
 from types import SimpleNamespace
 
-from capstone import Cs, CS_ARCH_X86, CS_MODE_64
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_HOOK_MEM_READ
 from unicorn import x86_const as X
-from desktop_history import releases, release_path, RUST
 from itch_reference import require
-from pending_state_history import check_producer
+from windows_room import LEGACY, RoomImage, releases_pe
 from team_balance_layout import normalize
-from windows_machine import WindowsMachine
-from windows_pe_check import load_dll
 
 ERROR = b"called `Result::unwrap()` on an `Err` value"
 FILE = b"src/graphwar_game_server.rs"
@@ -43,67 +39,22 @@ CONTROLS = {
     "other": (False, False, TARGET, 715),
     "interpolated": (False, False, TARGET, 715),
 }
-LEGACY = {"w45", "w47", "w48", "w50"}
 
 
-class Readers(WindowsMachine):
-    def specimen(self):
-        pe = load_dll(self.path, expect_sha=False)
-        if self.original:
-            require(pe.sha256 == self.digest, "Windows release")
-        else:
-            check_producer("win96", pe.data)
-        return pe
-
-    def sym(self, predicate):
-        (pc,) = [
-            pc for pc, names in self.text.items() if any(predicate(n) for n in names)
-        ]
-        return pc
-
-    def allocator_site(self, kind):
-        return self.sym(
-            lambda n: n == "__rust_" + kind or n.endswith("___rust_" + kind)
-        )
-
+class Readers(RoomImage):
     def alloc(self, size, align=16):
         p = super().alloc(size, align)
         if getattr(self, "tracking", False):
             self.allocations.append((p, size, align))
         return p
 
-    def proc(self, name):
-        base = "_ZN12graphwarrust" if self.original else "_ZN11gw2_rebuild"
-        prefix = (
-            base
-            + "20graphwar_game_server18GraphwarGameServer"
-            + str(len(name))
-            + name
-            + "17h"
-        )
-        return self.sym(lambda n: n.startswith(prefix))
-
-    def instructions(self, pc):
-        end = self.ends[pc]
-        result = list(Cs(CS_ARCH_X86, CS_MODE_64).disasm(self.rd(pc, end - pc), pc))
-        require(result[-1].address + result[-1].size == end, "decoded extent")
-        return result
-
     def __init__(self, tag, path, digest=None):
-        self.tag, self.path, self.digest = tag, path, digest
-        self.original = digest is not None
+        super().__init__(tag, path, digest)
         self.late, self.reverse, self.expected, self.size = (
             (False, False, EARLY if tag in LEGACY else TARGET, None)
             if self.original
             else CONTROLS[tag]
         )
-        super().__init__()
-        self.B = self.pe.image_base
-        pdata, size = self.pe.data_dirs[3]
-        self.ends = {
-            self.B + a: self.B + b
-            for a, b, _ in struct.iter_unpack("<III", self.pe.read(pdata, size))
-        }
         self.allocs = self.memory_imports()
         self.new, self.query, self.get = map(
             self.proc, ("new", "is_game_info_updated", "get_game_info")
@@ -537,7 +488,7 @@ def compare(vm, control):
 
 
 def validate(rows):
-    expected = {k for k, r in releases().items() if r["os"] == "windows"}
+    expected = {k for k, *_ in releases_pe()}
     require(
         len(rows) == 10 and {r["build"] for r in rows} == expected, "Windows inventory"
     )
@@ -572,12 +523,10 @@ def validate(rows):
 
 def histories():
     rows = []
-    for tag, r in releases().items():
-        if r["os"] != "windows":
-            continue
-        vm = Readers(tag, release_path(r, RUST), r["rust_sha256"])
+    for spec in releases_pe():
+        vm = Readers(*spec)
         rows.append(vm.run())
-        if tag == "w60":
+        if vm.tag == "w60":
             original = compare(vm, None)
         del vm
         gc.collect()

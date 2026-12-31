@@ -131,15 +131,17 @@ impl GraphwarGameServer {
         self.thread = Some(handle);
     }
 
-    /// Store `name` locally and send a `name_<name>` control command if the server is running.
     pub fn set_name(&mut self, name: &str) {
         self.name = name.to_owned();
         if let Some(tx) = &self.to_server {
-            let _ = tx.send(RxTxData(format!("{SERVER_NAME_PREFIX}{name}")));
+            let _ = tx.send({
+                let mut command = SERVER_NAME_PREFIX.to_owned();
+                command.push_str(name);
+                RxTxData(command)
+            });
         }
     }
 
-    /// Send a `reset_modes` command to reset modes, tick counter, lock state, and room name.
     pub fn reset_modes(&self) {
         if let Some(tx) = &self.to_server {
             let _ = tx.send(SERVER_RESET_MODES_CMD.into());
@@ -155,9 +157,7 @@ impl GraphwarGameServer {
 
     /// Send `"stop"` and join the server thread if active, logging join failures without panicking.
     pub fn stop(&mut self) {
-        let Some(thread) = self.thread.take() else {
-            return;
-        };
+        let Some(thread) = self.thread.take() else { return };
         if let Some(tx) = &self.to_server {
             let _ = tx.send(SERVER_STOP_CMD.into());
             if let Err(_payload) = thread.join() {

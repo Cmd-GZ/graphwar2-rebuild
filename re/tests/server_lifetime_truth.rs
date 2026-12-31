@@ -452,6 +452,60 @@ fn room_snapshot_preserves_or_consumes_an_update() {
 }
 
 #[test]
+fn room_name_copies_match_the_windows_control_channel() {
+    let history = include_str!("../fixtures/room_commands.tsv");
+    let mut lines = history.lines();
+    let column = lines.next().unwrap().split('\t').position(|s| s == "length_caps").unwrap();
+    let row = lines.find(|line| line.starts_with("w60\t")).unwrap();
+    let sizes = row.split('\t').nth(column).unwrap().split(',').map(|pair| {
+        let (len, cap) = pair.split_once('/').unwrap();
+        (len.parse::<usize>().unwrap(), cap.parse::<usize>().unwrap())
+    });
+    let mut server = Server::new(None, false);
+    server.name = String::with_capacity(47);
+    server.name.push_str("abc");
+    let (tx, rx) = mpsc::channel();
+    server.to_server = Some(tx);
+    let mut expected = Vec::new();
+    for (i, (len, cap)) in sizes.enumerate() {
+        let name = match i {
+            0 => "abc".to_owned(),
+            15 => "房间名".to_owned(),
+            16 => "a\0b".to_owned(),
+            18 => "name_u".to_owned(),
+            _ => "x".repeat(len),
+        };
+        assert_eq!(name.len(), len);
+        server.set_name(&name);
+        assert_eq!(server.name, name);
+        assert_eq!(server.name.capacity(), len);
+        if len != 0 {
+            assert_ne!(server.name.as_ptr(), name.as_ptr());
+        }
+        expected.push((format!("name_{name}"), cap));
+    }
+    assert_eq!(expected.len(), 19);
+    server.reset_modes();
+    expected.push(("reset_modes".to_owned(), 11));
+    for i in 0..19 {
+        let name = expected[i].0.strip_prefix("name_").unwrap();
+        server.setup_level(name);
+        expected.push((name.to_owned(), name.len()));
+    }
+    assert_eq!(server.name, "name_u");
+    let sent: Vec<_> = rx.try_iter().map(|RxTxData(s)| s).collect();
+    assert_eq!(sent.len(), expected.len());
+    for (payload, (text, cap)) in sent.iter().zip(expected) {
+        assert_eq!(payload, &text);
+        assert_eq!(payload.capacity(), cap);
+    }
+    drop(rx);
+    server.set_name("after");
+    assert_eq!(server.name, "after");
+    assert_eq!(sent[0], "name_abc");
+}
+
+#[test]
 fn room_commands_and_stored_name_follow_the_original_channel_lifetime() {
     let mut server = Server::new(Some(8341), false);
     let info = server.get_game_info(true);
