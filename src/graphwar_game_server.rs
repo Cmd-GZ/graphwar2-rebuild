@@ -11,13 +11,13 @@ use crate::graphwar_mode_manager::GraphwarModeManager;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_player_manager::GraphwarPlayerManager;
 use crate::graphwar_server_connection_handler::{GraphwarServerConnectionHandler, ServerListener};
-use crate::graphwar_turn_manager::TurnManager;
+use crate::graphwar_tick_handler::GraphwarTickHandler;
+use crate::graphwar_turn_manager::GraphwarTurnManager;
 
 use chrono::Utc;
 use std::cell::RefCell;
-use std::net::{IpAddr, SocketAddr, TcpListener};
+use std::net::{SocketAddr, TcpListener};
 use std::rc::Rc;
-use std::str::FromStr;
 use std::sync::{mpsc, Arc, Mutex};
 
 pub const SERVER_THREAD_DIED: &str = "Server thread died before reporting port.";
@@ -194,9 +194,6 @@ impl GraphwarGameServer {
     }
 }
 
-/// Loopback IPv6 address literal used when publishing local room info snapshots.
-pub const ROOM_INFO_LOCAL_ADDR: &str = "::1";
-
 /// Events that refresh the room snapshot, in subscription order.
 pub const ROOM_INFO_UPDATE_EVENTS: [&str; 9] = [
     "game_name_info_event",
@@ -231,6 +228,165 @@ pub fn game_server_thread(channels: ServerThreadChannels) {
     );
 }
 
+impl GameServerData {
+    /// Create an empty room before binding the listener.
+    ///
+    /// Both maps use the thread's hash state, so initialize the handler first.
+    pub fn new(
+        state: Arc<Mutex<bool>>,
+        room_info: Arc<Mutex<GameInfo>>,
+    ) -> Self {
+        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+        let event_handler = GraphwarEventHandler::new(Rc::clone(&queue));
+        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
+        Self {
+            event_queue: queue,
+            event_handler,
+            modules,
+            default_name: String::new(),
+            room_info,
+            state,
+            running: true,
+        }
+    }
+
+    /// Lock the update flag before the room, matching the reader.
+    /// Keep both guards until all fields have been replaced.
+    fn subscribe_to_room_info_updates<L: ServerListener>(&mut self) {
+        let modules = self.modules.clone();
+        let room_info = self.room_info.clone();
+        let room_info_updated = self.state.clone();
+
+        let room_info_updated = room_info_updated.clone();
+        let room_info = room_info.clone();
+        let modules = modules.clone();
+        let update = Box::new(move |_: &GraphwarEvent| {
+            let game_state_manager = modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
+            let game_state = game_state_manager.borrow().state;
+            let room_name = game_state_manager.borrow().game_name.to_string();
+            let locked = game_state_manager.borrow().lock;
+
+            let player_manager = modules.borrow().get_module::<GraphwarPlayerManager>().unwrap();
+            let current_player_count = player_manager.borrow().len() as u32;
+
+            let server_connection_handler = modules.borrow().get_module::<GraphwarServerConnectionHandler<L>>().unwrap();
+            let server_port = server_connection_handler.borrow().local_port;
+
+            let mode_manager = modules.borrow().get_module::<GraphwarModeManager>().unwrap();
+            let axis_mode = mode_manager.borrow().axis_mode;
+            let function_mode = mode_manager.borrow().function_mode;
+            let time_mode = mode_manager.borrow().time_mode;
+
+            let turn_manager = modules.borrow().get_module::<GraphwarTurnManager>().unwrap();
+            let turn_mode = turn_manager.borrow().get_turn_mode();
+
+            let mut room_info_updated = room_info_updated.lock().unwrap();
+            *room_info_updated = true;
+
+            let mut room_info = room_info.lock().unwrap();
+            room_info.room_name = room_name;
+            room_info.game_state = game_state;
+            room_info.current_player_count = current_player_count;
+            room_info.address = SocketAddr::new("::1".parse().unwrap(), server_port);
+            room_info.axis_mode = axis_mode;
+            room_info.function_mode = function_mode;
+            room_info.turn_mode = turn_mode;
+            room_info.time_mode = time_mode;
+            room_info.locked = locked;
+        });
+
+        for name in ROOM_INFO_UPDATE_EVENTS {
+            self.event_handler.subscribe_to_event(name, update.clone());
+        }
+    }
+
+    /// Register room modules in event order.
+    pub fn assemble<L: ServerListener>(
+        &mut self,
+        bind: impl FnOnce() -> std::io::Result<L>,
+        check_single_connection: bool,
+    ) -> Result<SocketAddr, String> {
+        use crate::graphwar_ban_list::GraphwarBanList;
+        use crate::graphwar_color_manager::GraphwarColorManager;
+        use crate::graphwar_effect_manager::GraphwarEffectManager;
+        use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+        use crate::graphwar_function_manager::GraphwarFunctionManager;
+        use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
+        use crate::graphwar_life_manager::LifeState;
+        use crate::graphwar_name_manager::GraphwarNameManager;
+        use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
+        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
+        use crate::graphwar_rank_manager::GraphwarRankManager;
+        use crate::graphwar_soldier_manager::SoldierTable;
+        use crate::graphwar_target_manager::GraphwarTargetManager;
+        use crate::graphwar_team_manager::GraphwarTeamManager;
+
+        let modules = &self.modules;
+        let queue = &self.event_queue;
+        let handler = &mut self.event_handler;
+        modules.borrow_mut().add_module(GraphwarTickHandler::new(handler, queue.clone()));
+        modules.borrow_mut().add_module(GraphwarBanList::new());
+        let local_addr = {
+            let mut registry = modules.borrow_mut();
+            let (server_conn_handler, local_addr) = GraphwarServerConnectionHandler::new(
+                handler, queue.clone(), Rc::downgrade(modules), bind, check_single_connection,
+            )?;
+            registry.add_module(server_conn_handler);
+            local_addr
+        };
+        modules.borrow_mut().add_module(GraphwarPlayerManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(SoldierTable::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarPlanePosManager::new(handler, queue.clone()));
+        modules.borrow_mut().add_module(GraphwarGameStateManager::new(
+            handler, queue.clone(), Rc::downgrade(modules), true,
+        ));
+        modules.borrow_mut().add_module(GraphwarFunctionManager::new(
+            queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarTargetManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarTeamManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(LifeState::new(handler, queue.clone()));
+        modules.borrow_mut().add_module(GraphwarObstacleManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarTurnManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarEffectManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarModeManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarGraphicsManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarEntityEffectManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarNameManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarColorManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+        modules.borrow_mut().add_module(GraphwarRankManager::new(
+            handler, queue.clone(), Rc::downgrade(modules),
+        ));
+
+        self.subscribe_to_room_info_updates::<L>();
+        Ok(local_addr)
+    }
+}
+
 #[inline(always)]
 pub(crate) fn run_server<L: ServerListener>(
     channels: ServerThreadChannels,
@@ -239,7 +395,6 @@ pub(crate) fn run_server<L: ServerListener>(
 ) {
     use crate::graphwar_level_manager::GraphwarLevelManager;
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
-    use crate::graphwar_tick_handler::GraphwarTickHandler;
     use crate::graphwar_turn_manager::TurnMode;
 
     let default_addr = SERVER_DEFAULT_BIND_ADDR;
@@ -353,7 +508,7 @@ pub(crate) fn run_server<L: ServerListener>(
                     state.borrow_mut().set_name(new_name.to_owned());
                 } else if cmd == SERVER_RESET_MODES_CMD {
                     let modes = data.modules.borrow().get_module::<GraphwarModeManager>().unwrap();
-                    let turns = data.modules.borrow().get_module::<TurnManager>().unwrap();
+                    let turns = data.modules.borrow().get_module::<GraphwarTurnManager>().unwrap();
                     let tick = data.modules.borrow().get_module::<GraphwarTickHandler>().unwrap();
                     modes.borrow_mut().set_time_mode(TimeMode::Timer1m);
                     modes.borrow_mut().set_axis_mode(AxisMode::EveryUnit);
@@ -423,179 +578,6 @@ pub(crate) fn run_server<L: ServerListener>(
     drop(channels.inbound);
     drop(data);
     drop(channels.port_tx);
-}
-
-impl GameServerData {
-    #[cfg(all(test, not(feature = "player-build")))]
-    fn module<M: 'static>(&self) -> Rc<RefCell<M>> {
-        self.modules.borrow().get_module().unwrap()
-    }
-
-    /// Initialize an empty [`GameServerData`] prior to calling [`Self::assemble`].
-    ///
-    /// Constructs [`GraphwarEventHandler`] before [`GraphwarModuleContainer`] to match server
-    /// thread startup order.
-    pub fn new(state: Arc<Mutex<bool>>, room_info: Arc<Mutex<GameInfo>>) -> Self {
-        let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
-        let event_handler = GraphwarEventHandler::new(Rc::clone(&queue));
-        let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
-        Self {
-            event_queue: queue,
-            event_handler,
-            modules,
-            default_name: String::new(),
-            room_info,
-            state,
-            running: true,
-        }
-    }
-
-    /// Bind while assembling the connection manager and return the bound address.
-    pub fn assemble<L: ServerListener>(
-        &mut self,
-        bind: impl FnOnce() -> std::io::Result<L>,
-        check_single_connection: bool,
-    ) -> Result<SocketAddr, String> {
-        use crate::graphwar_ban_list::GraphwarBanList;
-        use crate::graphwar_color_manager::GraphwarColorManager;
-        use crate::graphwar_effect_manager::GraphwarEffectManager;
-        use crate::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
-        use crate::graphwar_function_manager::GraphwarFunctionManager;
-        use crate::graphwar_graphics_manager::GraphwarGraphicsManager;
-        use crate::graphwar_life_manager::LifeState;
-        use crate::graphwar_name_manager::GraphwarNameManager;
-        use crate::graphwar_obstacle_manager::GraphwarObstacleManager;
-        use crate::graphwar_plane_pos_manager::GraphwarPlanePosManager;
-        use crate::graphwar_rank_manager::GraphwarRankManager;
-        use crate::graphwar_soldier_manager::SoldierTable;
-        use crate::graphwar_target_manager::GraphwarTargetManager;
-        use crate::graphwar_team_manager::GraphwarTeamManager;
-        use crate::graphwar_tick_handler::GraphwarTickHandler;
-
-        let modules = &self.modules;
-        let queue = &self.event_queue;
-        let handler = &mut self.event_handler;
-        modules.borrow_mut().add_module(GraphwarTickHandler::new(handler, queue.clone()));
-        modules.borrow_mut().add_module(GraphwarBanList::new());
-        let local_addr = {
-            let mut registry = modules.borrow_mut();
-            let (server_conn_handler, local_addr) = GraphwarServerConnectionHandler::new(
-                handler, queue.clone(), Rc::downgrade(modules), bind, check_single_connection,
-            )?;
-            registry.add_module(server_conn_handler);
-            local_addr
-        };
-        modules.borrow_mut().add_module(GraphwarPlayerManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(SoldierTable::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarPlanePosManager::new(handler, queue.clone()));
-        modules.borrow_mut().add_module(GraphwarGameStateManager::new(
-            handler, queue.clone(), Rc::downgrade(modules), true,
-        ));
-        modules.borrow_mut().add_module(GraphwarFunctionManager::new(
-            queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarTargetManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarTeamManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(LifeState::new(handler, queue.clone()));
-        modules.borrow_mut().add_module(GraphwarObstacleManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(TurnManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarEffectManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarModeManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarGraphicsManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarEntityEffectManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarNameManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarColorManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-        modules.borrow_mut().add_module(GraphwarRankManager::new(
-            handler, queue.clone(), Rc::downgrade(modules),
-        ));
-
-        self.subscribe_to_room_info_updates::<L>();
-        Ok(local_addr)
-    }
-
-    /// Publish a fresh snapshot for each change to the room.
-    fn subscribe_to_room_info_updates<L: ServerListener>(&mut self) {
-        let modules = self.modules.clone();
-        let room_info = self.room_info.clone();
-        let state = self.state.clone();
-
-        let update = {
-            let state = state.clone();
-            let room_info = room_info.clone();
-            let modules = modules.clone();
-            Box::new(move |_: &GraphwarEvent| {
-                let game_state_manager = modules
-                    .borrow()
-                    .get_module::<GraphwarGameStateManager>()
-                    .unwrap();
-                let game_state = game_state_manager.borrow().state;
-                let room_name = game_state_manager.borrow().game_name.clone();
-                let locked = game_state_manager.borrow().lock;
-
-                let player_manager = modules.borrow().get_module::<GraphwarPlayerManager>().unwrap();
-                let current_player_count = player_manager.borrow().len() as u32;
-
-                let connection = modules
-                    .borrow()
-                    .get_module::<GraphwarServerConnectionHandler<L>>()
-                    .unwrap();
-                let local_port = connection.borrow().local_port;
-
-                let mode_manager = modules.borrow().get_module::<GraphwarModeManager>().unwrap();
-                let time_mode = mode_manager.borrow().time_mode;
-                let axis_mode = mode_manager.borrow().axis_mode;
-                let function_mode = mode_manager.borrow().function_mode;
-
-                let turn_manager = modules.borrow().get_module::<TurnManager>().unwrap();
-                let turn_mode = turn_manager.borrow().get_turn_mode();
-
-                // Lock in reader order, then release the room before the update flag.
-                let mut updated = state.lock().unwrap();
-                *updated = true;
-
-                let mut info = room_info.lock().unwrap();
-                info.room_name = room_name;
-                info.game_state = game_state;
-                info.current_player_count = current_player_count;
-                info.address =
-                    SocketAddr::new(IpAddr::from_str(ROOM_INFO_LOCAL_ADDR).unwrap(), local_port);
-                info.axis_mode = axis_mode;
-                info.function_mode = function_mode;
-                info.turn_mode = turn_mode;
-                info.time_mode = time_mode;
-                info.locked = locked;
-                drop(info);
-                drop(updated);
-            })
-        };
-        for name in ROOM_INFO_UPDATE_EVENTS {
-            self.event_handler.subscribe_to_event(name, update.clone());
-        }
-    }
 }
 
 /// Control channel stop command.

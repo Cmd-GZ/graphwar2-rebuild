@@ -221,3 +221,72 @@
         .join()
         .expect("server startup order test thread panicked");
     }
+
+    #[test]
+    fn final_room_count_depends_on_the_last_entity_notification() {
+        use crate::_scaffold::id_probe::IdProbe;
+        use crate::graphwar_game_server::GameServerData;
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager as State;
+        use crate::graphwar_id_maker::GraphwarIdMaker;
+        use crate::graphwar_player_manager::GraphwarPlayerManager as Players;
+        use crate::graphwar_soldier_manager::GraphwarSoldierManager as Soldiers;
+
+        #[derive(serde::Deserialize)]
+        struct Sample {
+            remaining: usize,
+            player: u32,
+            callbacks: Vec<(String, Option<u32>, u32)>,
+            advertised: u32,
+        }
+
+        let mut cases = std::collections::BTreeSet::new();
+        for line in include_str!("../../fixtures/server_final_publication.jsonl").lines() {
+            let sample: Sample = serde_json::from_str(line).unwrap();
+            let publish_first = sample.callbacks[1].0 == "publish";
+            assert!(cases.insert((sample.remaining, publish_first)));
+            let ids = IdProbe::install(1);
+            let mut server = GameServerData::new(Default::default(), Default::default());
+            server.assemble(|| std::net::TcpListener::bind("127.0.0.1:0"), false).unwrap();
+            assert_eq!(ids.cursor(), 89);
+            let state = server.modules.borrow().get_module::<State>().unwrap();
+            let players = server.modules.borrow().get_module::<Players>().unwrap();
+            let soldiers = server.modules.borrow().get_module::<Soldiers>().unwrap();
+            let connection = GraphwarIdMaker::get_unique_id();
+            let player = state.borrow_mut().request_new_player(connection).unwrap();
+            assert_eq!(player, sample.player);
+            for _ in 0..2 {
+                state.borrow_mut().request_add_soldier(player);
+            }
+            server.event_handler.process_events();
+            for _ in sample.remaining..2 {
+                state.borrow_mut().request_remove_soldier(player);
+                server.event_handler.process_events();
+            }
+            assert_eq!(soldiers.borrow().get_soldiers_from_owner(player).len(), sample.remaining);
+            assert_eq!(server.room_info.lock().unwrap().current_player_count, 1);
+
+            // Replay both relative orders without adding a subscriber or depending on
+            // the process's RandomState. The other callbacks keep their own slots.
+            let tag = subscription_key("entity_removed_event").unwrap();
+            let callbacks = server.event_handler.subscribers.get_mut(&tag).unwrap();
+            let slots: Vec<_> = callbacks.keys().copied().filter(|&id| id == 46 || id == 87).collect();
+            assert_eq!(slots.len(), 2);
+            if (slots[0] == 87) != publish_first {
+                let [Some(a), Some(b)] = callbacks.get_disjoint_mut([&46, &87]) else {
+                    unreachable!()
+                };
+                std::mem::swap(a, b);
+            }
+            *server.state.lock().unwrap() = false;
+            state.borrow_mut().set_name("A".into());
+            state.borrow_mut().remove_all_players();
+            server.event_handler.process_events();
+            assert!(players.borrow().is_empty());
+            assert!(soldiers.borrow().get_soldiers_from_owner(player).is_empty());
+            assert!(*server.state.lock().unwrap());
+            let room = server.room_info.lock().unwrap();
+            assert_eq!(room.room_name, "A");
+            assert_eq!(room.current_player_count, sample.advertised);
+        }
+        assert_eq!(cases.len(), 6);
+    }

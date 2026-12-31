@@ -1,7 +1,7 @@
     use super::*;
     use crate::graphwar_event as ge;
     use crate::_scaffold::re_meta::graphwar_game_server::{
-        ROOM_INFO_UPDATE_CLOSURE_ARM64_SIZE, ROOM_INFO_UPDATE_CLOSURE_X86_SIZE,
+        ROOM_INFO_LOCAL_ADDR, ROOM_INFO_UPDATE_CLOSURE_ARM64_SIZE, ROOM_INFO_UPDATE_CLOSURE_X86_SIZE,
     };
     use crate::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
     use crate::graphwar_turn_manager::TurnMode;
@@ -12,7 +12,7 @@
         game_state_manager: Rc<RefCell<GraphwarGameStateManager>>,
         player_manager: Rc<RefCell<GraphwarPlayerManager>>,
         mode_manager: Rc<RefCell<GraphwarModeManager>>,
-        turn_manager: Rc<RefCell<TurnManager>>,
+        turn_manager: Rc<RefCell<GraphwarTurnManager>>,
         state: Arc<Mutex<bool>>,
         room_info: Arc<Mutex<GameInfo>>,
     }
@@ -31,7 +31,7 @@
             FunctionMode::DiffEqFunction,
             TimeMode::Timer2m,
         )));
-        let turn_manager = Rc::new(RefCell::new(TurnManager::default()));
+        let turn_manager = Rc::new(RefCell::new(GraphwarTurnManager::default()));
         turn_manager
             .borrow_mut()
             .set_turn_mode(TurnMode::SimultaneousTurns);
@@ -126,7 +126,8 @@
 
         // ② 连接管理器提供新端口，共享更新位从 false 起步。
         {
-            f.data.module::<GraphwarServerConnectionHandler>().borrow_mut().local_port = 40000;
+            let connection = f.data.modules.borrow().get_module::<GraphwarServerConnectionHandler>().unwrap();
+            connection.borrow_mut().local_port = 40000;
             *f.state.lock().unwrap() = false;
         }
 

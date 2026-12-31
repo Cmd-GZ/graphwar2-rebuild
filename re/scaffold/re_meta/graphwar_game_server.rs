@@ -4,6 +4,7 @@ use crate::graphwar_game_server::GameServerData;
 
 pub const SERVER_BIND_FAILED_PREFIX: &str = "Server failed to bind: ";
 pub const THREAD_NAME_PREFIX: &str = "room-";
+pub const ROOM_INFO_LOCAL_ADDR: &str = "::1";
 
 /// Bind failure site embedded in the original log template.
 pub const LOG_FMT_FILE_LINE: &str = "src/graphwar_game_server.rs:175";
