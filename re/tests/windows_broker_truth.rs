@@ -385,6 +385,66 @@ fn updates_from_one_provider_keep_wire_order_through_the_directory() {
 }
 
 #[test]
+fn live_publications_reach_the_expected_room_and_leave_heartbeats_local() {
+    use gw2_rebuild::graphwar_server_broker_handler::GraphwarServerBrokerHandler;
+    use std::time::Duration;
+
+    fn framed(body: &str) -> impl Iterator<Item = u8> + '_ {
+        u16::try_from(body.len()).unwrap().to_be_bytes().into_iter().chain(body.bytes())
+    }
+
+    let mut count = 0;
+    for line in include_str!("../fixtures/server_live_publication.jsonl").lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let _ids = IdProbe::install(1);
+        let io = Listener::default();
+        let mut providers = ServerBrokerRoomProviderHandler::from_listener(io.clone(), 42971);
+        let mut requests = ServerBrokerRoomRequestHandler::from_listener(io.clone(), 42970);
+        io.0.borrow_mut().accept.push_back((81, "::ffff:192.0.2.1".parse().unwrap()));
+        providers.accept_connections();
+        io.0.borrow_mut().accept.push_back((82, Ipv6Addr::LOCALHOST.into()));
+        assert_eq!(requests.accept_connections(), [2]);
+        let mut viewer =
+            ServerBrokerRequestConnectionClient::new(io.stream(83), "[::1]:42970".parse().unwrap());
+        let mut lobby = GraphwarServerBrokerHandler::new();
+        let epoch = Instant::now();
+        for frame in row["frames"].as_array().unwrap() {
+            let now = epoch + Duration::from_nanos(16_666_666 * frame["tick"].as_u64().unwrap());
+            let mut original = VecDeque::new();
+            let mut broadcast = Vec::new();
+            for body in frame["wire"].as_array().unwrap() {
+                let msg = body.as_str().unwrap();
+                original.extend(framed(msg));
+                if !msg.starts_with("{\"GameHeartbeat\"") {
+                    broadcast.extend(framed(&msg.replace("[::1]:", "192.0.2.1:")));
+                }
+            }
+            let pending = io.0.borrow_mut().input.insert(81, Some(original));
+            assert!(pending.flatten().is_none_or(|bytes| bytes.is_empty()));
+            for event in providers.process_with_clock(|| now) {
+                requests.send_event(&event);
+            }
+            let sent = io.0.borrow_mut().output.remove(&82).unwrap_or_default();
+            assert_eq!(sent, broadcast);
+            let pending = io.0.borrow_mut().input.insert(83, Some(sent.into()));
+            assert!(pending.flatten().is_none_or(|bytes| bytes.is_empty()));
+            for event in viewer.process().unwrap() {
+                lobby.apply_event(&encode(event)).unwrap();
+            }
+            let mut labels = serde_json::Map::new();
+            for (address, info) in lobby.get_all_games() {
+                assert_eq!(address, &info.address);
+                let label = json!(format!("  {}  ", info.current_player_count));
+                assert!(labels.insert(info.room_name.clone(), label).is_none());
+            }
+            assert_eq!(Value::Object(labels), frame["labels"]);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 16 * 9 + 4 * 9);
+}
+
+#[test]
 fn room_provider_matches_original_commands_writes_and_failure_state() {
     use gw2_rebuild::_scaffold::room_server_room_provider::RoomServerRoomProvider;
     use gw2_rebuild::graphwar_game_server::{

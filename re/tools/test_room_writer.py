@@ -130,6 +130,53 @@ class Publisher(unittest.TestCase):
                 next(v for name, _, v in reversed(events) if name == "publish"),
             )
 
+    def test_online_and_idle_room_counts(self):
+        path = arm.TABLE.with_name("server_live_publication.jsonl")
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        expected = {
+            (seed, after, n)
+            for seed in (73, 74)
+            for after in ("join", "axis", "keepalive", "silent")
+            for n in range(3 if after in ("join", "axis") else 1)
+        }
+        self.assertEqual(len(rows), 16)
+        self.assertEqual({(r["seed"], r["after"], r["remaining"]) for r in rows}, expected)
+        lengths = [0, 0]
+        for r in rows:
+            extra = r["seed"] == 74 and not r["remaining"]
+            count = int(r["after"] != "join")
+            self.assertEqual(r["players"], count + 1)
+            frames = {f["tick"]: f for f in r["frames"]}
+            ticks = [1, 2, 3, 297, 298, 299, 300, 301, 302]
+            long = r["after"] in ("keepalive", "silent")
+            if long:
+                ticks += [600, 601, 899, 900, 901, 1200, 1201, 1202, 1501]
+            self.assertEqual([f["tick"] for f in r["frames"]], ticks)
+            for tick in (299, 300):
+                self.assertEqual(frames[tick]["actual"], count)
+                self.assertEqual(frames[tick]["advertised"], count + extra)
+            self.assertEqual(frames[300]["wire"], [])
+            self.assertEqual(frames[300]["periodic"], 1 + count)
+            self.assertEqual(frames[301]["advertised"], count + (extra and long))
+            if long:
+                for tick in (601, 1202):
+                    self.assertEqual(list(map(json.loads, frames[tick]["wire"])), [{"GameHeartbeat": {}}])
+                self.assertEqual(frames[899]["advertised"], 1 + extra)
+                end = 0 if r["after"] == "silent" else 1 + extra
+                for tick in (900, 1202, 1501):
+                    self.assertEqual(frames[tick]["advertised"], end)
+            for tick, frame in frames.items():
+                visible = frame["advertised"]
+                names = {"Local 1": f"  {visible}  "}
+                if visible and tick > 2:
+                    names["Local 2"] = "  0  "
+                self.assertEqual(frame["labels"], names)
+                for wire in frame["wire"]:
+                    lengths[0] += len(wire.encode()) + 2
+                    if "GameHeartbeat" not in json.loads(wire):
+                        lengths[1] += len(wire.replace("[::1]:", "192.0.2.1:").encode()) + 2
+        self.assertEqual(lengths, [27012, 27300])
+
 
 if __name__ == "__main__":
     unittest.main()

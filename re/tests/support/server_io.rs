@@ -1,4 +1,4 @@
-//! Scripted byte streams for the server. Match the oracle's 9/17 byte OS limits.
+// Scripted byte streams for the server. Match the oracle's 9/17 byte OS limits.
 
 use gw2_rebuild::graphwar_server_connection_handler::{ServerListener, ServerStream};
 use gw2_rebuild::graphwar_stream_buffer::PeekRead;

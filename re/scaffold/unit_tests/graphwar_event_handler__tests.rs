@@ -222,6 +222,24 @@
         .expect("server startup order test thread panicked");
     }
 
+    #[path = "live_room_publication.rs"]
+    mod live_room_publication;
+
+    fn set_publication_order(server: &mut crate::graphwar_game_server::GameServerData, publish_first: bool) {
+        // Replay both relative orders without adding a subscriber or depending on
+        // the process's RandomState. The other callbacks keep their own slots.
+        let tag = subscription_key("entity_removed_event").unwrap();
+        let callbacks = server.event_handler.subscribers.get_mut(&tag).unwrap();
+        let slots: Vec<_> = callbacks.keys().copied().filter(|&id| id == 46 || id == 87).collect();
+        assert_eq!(slots.len(), 2);
+        if (slots[0] == 87) != publish_first {
+            let [Some(a), Some(b)] = callbacks.get_disjoint_mut([&46, &87]) else {
+                unreachable!()
+            };
+            std::mem::swap(a, b);
+        }
+    }
+
     #[test]
     fn final_room_count_depends_on_the_last_entity_notification() {
         use crate::_scaffold::id_probe::IdProbe;
@@ -265,18 +283,7 @@
             assert_eq!(soldiers.borrow().get_soldiers_from_owner(player).len(), sample.remaining);
             assert_eq!(server.room_info.lock().unwrap().current_player_count, 1);
 
-            // Replay both relative orders without adding a subscriber or depending on
-            // the process's RandomState. The other callbacks keep their own slots.
-            let tag = subscription_key("entity_removed_event").unwrap();
-            let callbacks = server.event_handler.subscribers.get_mut(&tag).unwrap();
-            let slots: Vec<_> = callbacks.keys().copied().filter(|&id| id == 46 || id == 87).collect();
-            assert_eq!(slots.len(), 2);
-            if (slots[0] == 87) != publish_first {
-                let [Some(a), Some(b)] = callbacks.get_disjoint_mut([&46, &87]) else {
-                    unreachable!()
-                };
-                std::mem::swap(a, b);
-            }
+            set_publication_order(&mut server, publish_first);
             *server.state.lock().unwrap() = false;
             state.borrow_mut().set_name("A".into());
             state.borrow_mut().remove_all_players();

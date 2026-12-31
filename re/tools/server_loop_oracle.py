@@ -17,7 +17,7 @@ T = 16_666_666
 
 
 class Thread(Server):
-    def __init__(self, samples, counter, edited=False, join=False):
+    def __init__(self, samples, counter, edited=False, join=False, *, single=False):
         self.edited = edited
         self.join = join
         self.samples = samples
@@ -25,7 +25,7 @@ class Thread(Server):
         self.steps = []
         self.commands = []
         self.pumps = []
-        super().__init__()
+        super().__init__(single=single)
 
     def start_thread(self):
         self.trace(0x451a72, self.at_port)
