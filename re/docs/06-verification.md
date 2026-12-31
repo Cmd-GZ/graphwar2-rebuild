@@ -24750,3 +24750,28 @@ done
 GW2_SNAPSHOT="$PWD/.reference/replays/gw2-replays-snapshot/replays" \
     GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh selftest
 ```
+
+## 953. 战役切关时等待什么
+
+〔观测〕调试入口 `live_start_campaign` 返回时只查询是否已有客户端。[自测](../../client/tools/selftest.gd)另等最多 3,000 毫秒，状态为 `WaitingForFunctions` 且实体非空才算就绪。到期限后保留原有的最后一次判定。失败时打印 `@@SELFTEST_CAMPAIGN_FAILURE`，分别记下请求耗时、等候耗时、轮询次数、末次状态、实体数和 tick。只用判定当时的快照，不另取一次。
+
+[独立检查](../tools/campaign_wait.gd)有两种用法。两者都检查测试环境，不计为原件行为对照。
+
+- `--controls` 在替身上测试五种输入。没有根节点、请求后未建客户端各报一次，均未轮询。保持 `Setup` 且有一个实体、保持等待且没有实体，两者都等满三秒，末次 tick 等于替身调用数。依次返回这两个状态，再返回等待且有一个实体，第三次通过。预期有四条失败诊断。
+- `--selftest` 在同一进程交替启动第 0、10 关各十次。用现有调试参数固定种子。每次检查就绪条件，另等三帧检查掩膜。在 Linux Godot 4.7.2 上按新、旧、旧、新运行四次。新库取 `c82650ef` 同源码的调试产物，旧库取 `950286b8`，均用新检查脚本。80 次全就绪，第 10 关四轮各十次的耗时范围依次为 252–266、253–257、251–255、251–262 毫秒，含请求时间。第 0 关掩膜均为 0，第 10 关均为 51,855 个像素。
+- 开发检查脚本时试用的 `--live` 未获命令行解析器接受，未固定种子，退出还报告两份资源残留。该次不计入上面的 80 次。正式检查在结束本地对局后停止音频，等混音器释放资源再退出。〔未知〕最初的资源类型及残留原因。
+
+[汇总程序](../tools/self_audit_live.py)把失败时的执行数标为 `checks`。若有唯一自测结果且通过数加失败数等于执行数，另列通过、失败和报告的跳过数。即使进程返回 0，出现切关失败标记也拒收。〔未知〕§952 首次失败没有阶段记录。这里未重演此前的整段按键和切屏顺序，不能把首次原因归给机器负载、客户端或服务端。
+
+复跑用已导入的调试项目。用两版库时分别部署在独立副本，每次以相同检查脚本启动。
+
+```sh
+P=.reference/venv/bin/python
+"$P" -B -m unittest discover -s re/tools -p test_self_audit.py
+G=.reference/godot/Godot_v4.7.2-stable_linux.x86_64
+for mode in --controls --selftest; do
+    d=$(mktemp -d)
+    HOME="$d" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_CACHE_HOME="$d/cache" \
+        GW2_BROKER_ADDR=off "$G" --headless --path client --script "$PWD/re/tools/campaign_wait.gd" -- "$mode" || exit 1
+done
+```

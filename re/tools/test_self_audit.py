@@ -783,6 +783,19 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
             self.assertTrue((stage_root / ".reference").is_symlink())
             self.assertEqual((stage_root / ".reference").resolve(), ref_dir.resolve())
 
+    def test_selftest_failure_counts_are_distinct_from_coverage(self) -> None:
+        coverage = {"checks": 783, "expected": 783, "groups": 34, "missing": 0}
+        terminal = "SELFTEST 782 passed, 1 failed\n"
+        failure = sal._selftest_summary(terminal, coverage, False)
+        self.assertIn("FAIL checks=783/783", failure)
+        self.assertIn("reported 782 passed, 1 failed", failure)
+        for log in ("", terminal * 2, terminal.replace("782", "783"), "SELFTEST bad"):
+            self.assertNotIn("reported", sal._selftest_summary(log, coverage, False))
+        skipped = "SELFTEST 718 passed, 0 failed, 2 skipped\n"
+        partial = dict(coverage, checks=718, missing=65)
+        self.assertIn("718 passed, 0 failed, 2 skipped", sal._selftest_summary(skipped, partial, False))
+        self.assertEqual(sal._selftest_summary(terminal, None, False), "FAIL missing @@SELFTEST_COVERAGE")
+
     def test_godot_failure_keeps_assertion_above_unrelated_stack_tail(self) -> None:
         proc = subprocess.CompletedProcess(
             ["godot"], 1,
@@ -971,12 +984,13 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
             }
             ctx.cargo_env.return_value = overrides.copy()
 
-            def audit(st=success, report=summary, editor=self.import_ok):
+            def audit(st=success, report=summary, editor=self.import_ok, selftest_rc=0):
                 def engine(cmd, **kw):
                     self.assertTrue(overrides.keys().isdisjoint(kw["env"]))
                     self.assertEqual(kw["stderr"], subprocess.STDOUT if "--selftest" in cmd else subprocess.PIPE)
                     text = st if "--selftest" in cmd else report if "--script" in cmd else editor
-                    return subprocess.CompletedProcess(cmd, 0, text, "")
+                    rc = selftest_rc if "--selftest" in cmd else 0
+                    return subprocess.CompletedProcess(cmd, rc, text, "")
 
                 with mock.patch.object(sal, "HEADLESS_CHECKS", {"play_flow_check.gd"}), \
                         mock.patch.object(sal.subprocess, "run", side_effect=engine):
@@ -984,7 +998,22 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
 
             self.assertEqual(audit().status, "fail")
             (scripts / "play_flow_check.gd").touch()
-            self.assertEqual(audit().status, "pass")
+            passed = audit()
+            self.assertEqual(passed.status, "pass")
+            self.assertIn("selftest=PASS 2/2", passed.summary_tail)
+            marker = ("@@SELFTEST_CAMPAIGN_FAILURE level=10 reason=timeout request_ms=141 "
+                      "wait_ms=3001 polls=78 state=Setup entities=1 tick=23")
+            failed = audit(st=marker + "\n" + success)
+            self.assertEqual(failed.status, "fail")
+            self.assertFalse(failed.details["selftest_ok"])
+            self.assertEqual(failed.details["campaign_failures"], [marker])
+            self.assertIn(marker, failed.summary_tail)
+            self.assertIn("selftest=FAIL checks=2/2", failed.summary_tail)
+            report = success.replace("fails=0", "fails=1").replace("2 passed, 0 failed", "1 passed, 1 failed")
+            failed = audit(st=marker + "\n" + report.replace("code=0", "code=1"), selftest_rc=1)
+            self.assertEqual(failed.status, "fail")
+            self.assertIn("reported 1 passed, 1 failed", failed.summary_tail)
+            self.assertIn(marker, failed.summary_tail)
             self.assertEqual(audit(st=success + "partialERROR: hidden").status, "fail")
             for prefix in ("", "partial"):
                 injected = audit(st=success + prefix + sal.POLYGON_ERROR)

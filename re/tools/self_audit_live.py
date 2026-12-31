@@ -123,6 +123,8 @@ def _selftest_groups(script: Path) -> dict[str, int]:
 def verify_selftest(log: str, script: Path | None = None) -> dict[str, int]:
     """Check the complete group ledger and completion marker, in addition to exit status."""
     verify_godot_diagnostics("selftest", log)
+    if "@@SELFTEST_CAMPAIGN_FAILURE" in log:
+        raise ValueError("campaign readiness failed")
     coverage = parse_selftest_coverage(log)
     if (
         not coverage
@@ -646,6 +648,25 @@ def _run_headless(
         return subprocess.CompletedProcess(cmd, 124, text(exc.stdout), f"{text(exc.stderr)}\n{message}")
 
 
+def _selftest_summary(log: str, coverage: dict[str, int] | None, ok: bool) -> str:
+    """The coverage counter includes failed assertions and says nothing about skips."""
+    if coverage is None:
+        return "FAIL missing @@SELFTEST_COVERAGE"
+    counts = (
+        f"{coverage['checks']}/{coverage['expected']} "
+        f"(groups={coverage['groups']}, missing={coverage['missing']})"
+    )
+    if ok:
+        return "PASS " + counts
+    summary = "FAIL checks=" + counts
+    rows = re.findall(r"^SELFTEST (.*)$", log, re.M)
+    if len(rows) == 1:
+        reported = re.fullmatch(r"(\d+) passed, (\d+) failed(?:, \d+ skipped)?", rows[0])
+        if reported and int(reported[1]) + int(reported[2]) == coverage["checks"]:
+            summary += ", reported " + rows[0]
+    return summary
+
+
 def _godot_failure(proc: subprocess.CompletedProcess[str]) -> str:
     """Keep assertion failures even when an unrelated engine backtrace ends stderr."""
     import self_audit as sa
@@ -859,6 +880,11 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             else:
                 selftest_ok = True
 
+        campaign_failures = [
+            row[:240] for row in output.splitlines() if row.startswith("@@SELFTEST_CAMPAIGN_FAILURE ")
+        ]
+        failures.extend(campaign_failures)
+
         if polygons:
             first = polygons["first"][0]
             failures.append(
@@ -867,12 +893,10 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
             )
 
         passed = len(completed)
-        cov_str = (
-            f"{cov['checks']}/{cov['expected']} (groups={cov['groups']}, missing={cov['missing']})"
-            if cov is not None
-            else "missing @@SELFTEST_COVERAGE"
+        summary = (
+            f"headless *_check.gd: {passed}/{len(scripts)} passed; "
+            f"selftest={_selftest_summary(output, cov, selftest_ok)}"
         )
-        summary = f"headless *_check.gd: {passed}/{len(scripts)} passed; selftest={'PASS' if selftest_ok else 'FAIL'} {cov_str}"
         if failures:
             summary += "\n" + "\n".join(failures)
         return sa.StepResult(
@@ -891,6 +915,7 @@ def run_godot_suite(ctx: AuditContext, spec: StepSpec) -> StepResult:
                 "check_assertion_counts": completed,
                 "selftest_ok": selftest_ok,
                 "selftest_coverage": cov,
+                **({"campaign_failures": campaign_failures} if campaign_failures else {}),
                 **({"selftest_polygon_errors": polygons} if polygons else {}),
             },
         )

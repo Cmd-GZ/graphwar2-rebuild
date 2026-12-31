@@ -2972,12 +2972,28 @@ func _wait_until_ms(pred: Callable, timeout_ms: int = 10000) -> bool:
 
 # 0x3b2bba 在排入关卡请求后返回。等独立的服务端与客户端完成开局。
 func _start_campaign_and_wait(native_root: Node, level: int) -> bool:
-	if native_root == null or not native_root.call("live_start_campaign", level):
-		return false
-	return await _wait_until_ms(func():
-		var state: Dictionary = native_root.call("live_state_snapshot")
-		return state.get("game_state") == "WaitingForFunctions" and not Array(state.get("entities", [])).is_empty(),
-		3000)
+	var started := Time.get_ticks_msec()
+	var accepted := native_root != null and bool(native_root.call("live_start_campaign", level))
+	var requested := Time.get_ticks_msec()
+	var last := {"polls": 0, "state": "unread", "entities": -1, "tick": -1}
+	if accepted:
+		var ready := await _wait_until_ms(func():
+			var state: Dictionary = native_root.call("live_state_snapshot")
+			last.polls += 1
+			last.state = state.get("game_state", "inactive")
+			last.entities = Array(state.get("entities", [])).size()
+			last.tick = state.get("tick", -1)
+			return last.state == "WaitingForFunctions" and last.entities > 0,
+			3000)
+		if ready:
+			return true
+
+	# 只报最后一次实际判定，失败后再取快照可能已跨帧。
+	var reason := "timeout" if accepted else ("no_client" if native_root != null else "no_root")
+	print("@@SELFTEST_CAMPAIGN_FAILURE level=%d reason=%s request_ms=%d wait_ms=%d polls=%d state=%s entities=%d tick=%d" % [
+		level, reason, requested - started, Time.get_ticks_msec() - requested,
+		last.polls, last.state, last.entities, last.tick])
+	return false
 
 # 0x46f690 的开局旋转可能让 Bot 先出手。等待本地玩家可提交，再记录相对回合和事件数。
 func _wait_live_human_turn(native_root: Node) -> bool:
