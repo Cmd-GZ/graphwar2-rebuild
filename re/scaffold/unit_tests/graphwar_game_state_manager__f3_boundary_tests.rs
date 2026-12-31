@@ -351,6 +351,12 @@
                 }
             }
             client.event_queue.borrow_mut().clear();
+            let both = [0, 1].into_iter().all(|team| {
+                ["soldiers", "targets"].into_iter().any(|key| {
+                    row[key].as_array().unwrap().iter().any(|member| *member == team)
+                })
+            });
+            assert_eq!(m.both_teams_present(), both, "{line}");
             let ok = m.can_start();
             assert_eq!(row["started"], ok, "{line}");
             if !ok {
@@ -361,6 +367,36 @@
             checks += 1;
         }
         assert_eq!((checks, accepted), (192, 48));
+    }
+
+    #[test]
+    fn pending_removal_and_a_complete_pair_still_require_the_target_table() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let client = room_with_players(0);
+        let teams = client.get_module::<GraphwarTeamManager>();
+        let soldiers = client.get_module::<GraphwarSoldierManager>();
+        let targets = client.get_module::<GraphwarTargetManager>();
+        let gsm = client.get_module::<GraphwarGameStateManager>();
+        for (id, team) in [(50, GraphwarTeam::Team1), (51, GraphwarTeam::Team2)] {
+            soldiers.borrow_mut().set_silent(id, 10);
+            teams.borrow_mut().add_to_team(id, team);
+        }
+        let mut m = gsm.borrow_mut();
+        m.state = GameState::Setup;
+        m.removed_entities.push(989);
+        client.event_queue.borrow_mut().clear();
+        let readers = (teams.borrow(), soldiers.borrow(), targets.borrow());
+        assert!(m.both_teams_present());
+        assert!(!m.can_start());
+        drop(readers);
+        let writer = targets.borrow_mut();
+        let result = catch_unwind(AssertUnwindSafe(|| m.request_start_game()));
+        assert!(result.is_err());
+        drop(writer);
+        m.request_start_game();
+        assert!(client.event_queue.borrow().is_empty());
+        assert_eq!(m.removed_entities, [989]);
     }
 
     /// 原版 0x4748ea / 0x4748f7 / 0x474906 为容器查找失败的 panic 臂。

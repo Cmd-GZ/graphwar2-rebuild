@@ -920,37 +920,7 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Updates the room lock flag and emits `LockInfo` unconditionally.
-    pub fn set_lock(&mut self, lock: bool) {
-        self.lock = lock;
-        self.event_queue.borrow_mut().add_event(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
-    }
-
-    /// Returns `true` if both teams have at least one soldier or target and `removed_entities` is empty.
-    pub(crate) fn can_start(&self) -> bool {
-        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
-        let targets =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.modules)
-                .unwrap();
-        let mut present = [false; 2];
-        let mut visit = |id| {
-            if let Some(team) = teams.borrow().get_team(id) {
-                present[team as usize] = true;
-            }
-        };
-        for &id in soldiers.borrow().get_all_soldiers() {
-            visit(id);
-        }
-        for &id in targets.borrow().get_all_targets() {
-            visit(id);
-        }
-        drop((targets, soldiers, teams));
-        present[0] && present[1] && self.removed_entities.is_empty()
-    }
-
-    /// Generates a new random level and starts the match if both teams are populated and no removals are pending.
+    /// Generate the terrain only after both teams are ready and removals have been delivered.
     pub fn setup_and_start_game(&mut self) {
         if !self.can_start() {
             return;
@@ -963,7 +933,43 @@ impl GraphwarGameStateManager {
         self.start_game();
     }
 
-    /// Enqueue removal for every registered player.
+    pub(crate) fn can_start(&self) -> bool {
+        self.both_teams_present() && self.removed_entities.is_empty()
+    }
+
+    /// Updates the room lock flag and emits `LockInfo` unconditionally.
+    pub fn set_lock(&mut self, lock: bool) {
+        self.lock = lock;
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
+    }
+
+    fn both_teams_present(&self) -> bool {
+        let team_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+        let target_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.modules).unwrap();
+
+        let mut team1_present = false;
+        let mut team2_present = false;
+
+        for soldier_id in soldier_manager.borrow().get_all_soldiers() {
+            match team_manager.borrow().get_team(*soldier_id) {
+                Some(GraphwarTeam::Team1) => team1_present = true,
+                Some(GraphwarTeam::Team2) => team2_present = true,
+                None => {}
+            }
+        }
+
+        for target_id in target_manager.borrow().get_all_targets() {
+            match team_manager.borrow().get_team(*target_id) {
+                Some(GraphwarTeam::Team1) => team1_present = true,
+                Some(GraphwarTeam::Team2) => team2_present = true,
+                None => {}
+            }
+        }
+
+        team1_present && team2_present
+    }
+
     pub fn remove_all_players(&mut self) {
         let player_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules).unwrap();
         let removed_players: Vec<u32> = player_manager.borrow().get_all_players().map(|&id| id).collect();
