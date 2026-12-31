@@ -27,7 +27,8 @@ class InventoryTests(unittest.TestCase):
         for broken in (
             doc.replace(line, ""),
             doc.replace(next(row for row in doc.splitlines() if "**C-42（" in row), ""),
-            doc + "\n**C-43（开放）** | example | A | B | C | D |",
+            doc.replace(next(row for row in doc.splitlines() if "**C-43（" in row), ""),
+            doc + "\n**C-44（开放）** | example | A | B | C | D |",
             doc + "\n" + line,
             doc.replace("C-01（", "C-01（未知，"),
         ):

@@ -24688,3 +24688,65 @@ for k in linux96 linux99 arm96 arm99; do old+=(--early "$B/$k/baseline.so"); don
 "$P" -B re/tools/history_recording_pair.py --check --negative --player "$B/arm99/candidate.so" \
     --length-first "$B/arm96/baseline.so" --length-first "$B/arm96/candidate.so"
 ```
+
+## 951. 连接处理器的三处移除通知
+
+〔观测〕[连接处理器对照](../tools/server_connection_history.py)对 §948 的 41 份映像逐一取 `src/graphwar_server_connection_handler.rs` 的完整定位。早期 16 份各 14 处，后期 25 份各 24 处，后者与 §493 的 2.0.60 行列一致。同一代内逐项相同。新出现的 10 处对应登记、移除、处理封禁和清空封禁的 2、2、4、2 个位置。不能由这 10 处定位推算新增了几个函数。
+
+〔观测〕11 份 Linux 原件另按指令引用和展开表分组。五份早期原件各分六组。2.0.50 的 `272:18` 和 `282:18` 分别在 `0x9c090` 和 `0x9c0a0` 单独成组。六份后期原件各七组。以 Linux 2.0.60 的回调为单位，比较分支、借用和诊断所用的行列。
+
+| Linux 2.0.60 入口 | 取到的位置 | 所核路径 |
+|---|---|---|
+| `0x4500c0` 中的构造 | 50:59、68:28、68:76、70:28 | 本地地址、首次独占、设置非阻塞、订阅前独占 |
+| `0x45b020` | 206:42、207:97、208:18、258:99、259:41、291:105、292:41、303:38 | 接入、两次时钟查询和超时通知 |
+| `0x45a7b0` | 224:97、225:18、316:18 | 注销地址、回调事件类型 |
+| `0x45ad30` | 233:105、234:42、238:34、242:18 | 查询、读写借用、回调事件类型 |
+| `0x45a6b0` | 247:97、248:18 | 清空时查询和独占 |
+| `0x45aab0` | 326:18、336:38 | 目标选择、单发写失败 |
+| `0x45a560` | 350:38 | 广播写失败 |
+
+〔观测〕使用内存事件、合成时钟和代答的 I/O 返回值。`0x450737` 调用返回后，地址结果标记 0、1 通过，2 走到 `0x452b77` 取 `50:59`。接入新流后设置非阻塞失败到 `0x45b6e5`。向三个回调分别传另一个合法事件，抵达 `0x45aa1e / 0x45afac / 0x45ac27`。这五条在加载位置时停下。其余检查借用或缺项时传给报错入口的位置，不执行展开。没有向真实房间发送事件。
+
+- 令上次收包为 20，只在表内预置一项收包时间，不提供新帧。开启单连接检查时，620 不排入通知，621 排入一次，关闭后 621 也不排入。预占队列可区分超时 `303:38`、单发 `336:38` 和广播 `350:38`。移除回调内部转发失败仍取单发位置。
+- 〔推断〕[连接处理器](../../src/graphwar_server_connection_handler.rs)把每轮接入、逐流收包和过期检查分开，移除回调转交给独立清理方法。三处分别建立移除通知。第 196 行诊断改用调用处行号，保留 §493 的时间戳和两次格式化。〔未知〕辅助方法是否独立、`tcp_listener` 等字段的原名、参数和具体布局写法。
+
+〔观测〕[五组导出](../tools/server_connection_build.sh)沿用 §949 的工具链和功能选项，以 `950286b8` 为底，只替换连接处理器。五份基线各 23 处，五份新库各 24 处。Linux 1.99.1 基线的超时和单发同经 `queue_removal` 的 `218:14`。该配置新库与原件的 24 个操作逐项对应，36 个回调对照和 43 次订阅仍相符。另四种配置只计行列集合，未把同一编译器的不同目标当作相同执行证据。
+
+复跑需备齐历史原件和 §949 的构建环境。后续可设 `CONNECTION_REVISION` 为本轮完整提交号。
+
+```sh
+P=.reference/venv/bin/python
+B=$(mktemp -d)
+for role in linux96 linux99 arm96 arm99 win96; do
+    bash re/tools/server_connection_build.sh "$role" "$B/$role" || exit 1
+done
+"$P" -B re/tools/server_connection_history.py --check --players "$B"
+"$P" -B re/tools/connection_subscriptions.py --check
+for tool in connection_callback_lifetime server_constructor_loans server_accept_sites connection_drop_order; do
+    "$P" -B "re/tools/$tool.py" --check --player "$B/linux99/candidate.so" || exit 1
+done
+```
+
+## 952. 移除通知和清理操作的行号跨度
+
+〔观测〕§951 的 `0x45a7b0` 处理正确类型时会取 224、225 两行。传入另一类事件后取第 316 行。按第一行排序，整个回调都在处理封禁的 233–242 行与清空封禁的 247–248 行之前。按判别事件的行号则在两者之后。
+
+- 〔推断〕复原源码把前两行留给清理方法，按 316 排列回调。由此[行号表](../fixtures/file_structure.tsv)的 S/W 组新增两对逆序，其中只有与处理封禁的一对相邻。总计 1,285 对中 84 对逆序，82 对跨度相交，另 2 对见 §949。相邻的 136 对中 126 对同序，9 对相交逆序，1 对不相交逆序。
+- 〔观测〕[相交组](../fixtures/method_boundaries.tsv)在 Linux、Windows、Android 和 macOS 两种架构各检查 60 个入口、82 对关系。每份有 32 处可解析调用，69 对没有找到直接或可静态解析的互调，包含新增两对。Linux 用 `0x3c30c1` 经 `0x9bac98` 至 `0x3c2530` 作正对照，另核 1,939 处相对重定位和 25 处导入转移。〔未知〕不能据此排除动态分派或内联。
+- 〔观测〕[初始同步](../tools/connection_sync_order.py)原来只在独立的 `dispatch` 内找回调。§951 的 Linux 1.99.1 两份玩家库都在 `process_events` 内直接调用，两份都在旧检查的定位步骤中止。现在要求唯一调用点，并逐次比对实际的返回地址。〔逐位〕分别与原件对照，四组握手各返回 15 次，出现三种排队顺序。每次的七帧均与对应原件相同。
+
+〔观测〕调试库首轮无窗口运行通过 24 个检查，自测中 782 项通过，1 项失败。失败项为切换到第 10 关后的首次就绪检查。再过三帧检查障碍掩膜和贴图都通过。原样带冻结样本重跑，24 个检查与 783 项自测通过。两轮均保留原来的三秒等待条件。
+
+另用临时副本记录发出请求到首次看到就绪的耗时。按新、旧、旧、新依次为 270、253、269、258 毫秒，均先见 `Setup` 和 0 个实体，后见 `WaitingForFunctions` 和 3 个实体。旧库取自 `950286b8`。这四次均缺两组回放，只用于计时。〔未知〕首次失败没有记录请求返回值、等候耗时和末次状态，见 [C-43](CONFLICTS.md)。
+
+复跑承接 §951 的构建输出。自测另需在 `client/` 部署本轮调试库、准备自备素材和本地辅助程序。
+
+```bash
+"$P" -B re/tools/method_boundaries.py --check
+for v in baseline candidate; do
+    "$P" -B re/tools/connection_sync_order.py --check --player "$B/linux99/$v.so" || exit 1
+done
+"$P" -B -m unittest discover -s re/tools -p test_server_connection_history.py
+GW2_SNAPSHOT="$PWD/.reference/replays/gw2-replays-snapshot/replays" \
+    GW2_NET_SERVER="$CARGO_TARGET_DIR/debug/examples/serve_match" bash client/run.sh selftest
+```

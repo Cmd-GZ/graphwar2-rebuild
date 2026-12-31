@@ -162,7 +162,7 @@ fn linux_server_offsets() {
     assert_eq!(offset_of!(S, last_received), 56);
     assert_eq!(offset_of!(S, event_queue), 104);
     assert_eq!(offset_of!(S, modules), 112);
-    assert_eq!(offset_of!(S, listener), 120);
+    assert_eq!(offset_of!(S, tcp_listener), 120);
     assert_eq!(offset_of!(S, local_port), 124);
     assert_eq!(offset_of!(S, check_single_connection), 126);
     type D = GameServerData;

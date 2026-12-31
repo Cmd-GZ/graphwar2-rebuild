@@ -69,6 +69,25 @@ def extent(m, name):
     return range(start, min(pc for pc, _ in m.symbols if pc > start))
 
 
+def callback_return(m):
+    """Locate the call site, then require every observed callback to return there."""
+    prefix = "::GraphwarEventHandler>::"
+    if any(name.endswith(prefix + "dispatch") for _, name in m.symbols):
+        owner = "dispatch"
+    else:
+        if any(name.endswith(prefix + "process_events_with") for _, name in m.symbols):
+            raise ValueError("unknown dispatch boundary")
+        owner = "process_events"
+    region = extent(m, prefix + owner)
+    data = m.rd(region.start, len(region))
+    code = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(data, region.start)
+    [ret] = [
+        pc + n for pc, n, op, arg in code
+        if op == "call" and arg == "qword ptr [rax + 0x20]"
+    ]
+    return ret
+
+
 class Enqueues:
     """Witness each queue append inside one live NewConnection callback."""
 
@@ -78,14 +97,7 @@ class Enqueues:
         self.queued, self.sites = [], []
         if isinstance(m, BuiltRoom):
             self.add = extent(m, "::GraphwarEventQueue>::add_event")
-            dispatch = extent(m, "::GraphwarEventHandler>::dispatch")
-            code = Cs(CS_ARCH_X86, CS_MODE_64).disasm_lite(
-                m.rd(dispatch.start, len(dispatch)), dispatch.start
-            )
-            [self.ret] = [
-                pc + n for pc, n, op, arg in code
-                if op == "call" and arg == "qword ptr [rax + 0x20]"
-            ]
+            self.ret = callback_return(m)
             heap, size = m.HEAP_BASE, m.HEAP_SIZE
             self.stack = range(m.STACK_BASE, m.STACK_BASE + m.STACK_SIZE)
         else:

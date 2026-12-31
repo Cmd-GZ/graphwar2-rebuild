@@ -43,6 +43,11 @@ LOGS = {
     DELIVERY: {129, 465},
 }
 END_TURN = 0x4759f0
+CONNECTION = {
+    0x45a7b0: ('handle_connection_removed_event', {224, 225, 316}),
+    0x45ad30: ('handle_ban_connection_request_event', {233, 234, 238, 242}),
+    0x45a6b0: ('handle_clear_bans_request_event', {247, 248}),
+}
 
 
 @dataclass(frozen=True)
@@ -53,6 +58,16 @@ class Entry:
     lines: frozenset[int]
     rebuilt: int
     tier: str
+
+
+def connection_method(va, method, path, lines, tier):
+    # The generic impl gets a short W label in file_structure. Keep that
+    # grade while checking the owning type in all four named siblings.
+    if va not in CONNECTION:
+        return method
+    assert path == 'src/graphwar_server_connection_handler.rs'
+    assert tier == 'W' and (method, lines) == CONNECTION[va]
+    return 'GraphwarServerConnectionHandler::' + method
 
 
 def full_order_rows(lines):
@@ -136,7 +151,8 @@ def pairs(ix):
             assert (min(lines), max(lines), len(lines)) == (*map(int, r[9].split('..')), int(r[8])), r
             file, rebuilt = r[3].rsplit(':', 1)
             assert file == path and int(r[10]) == 1
-            entries.append(Entry(Path(path).stem, r[2], va, lines, int(rebuilt), r[13]))
+            method = connection_method(va, r[2], path, lines, r[13])
+            entries.append(Entry(Path(path).stem, method, va, lines, int(rebuilt), r[13]))
         stats['groups'] += len(entries)
         for (i, a), (j, b) in combinations(enumerate(entries), 2):
             assert min(a.lines) <= min(b.lines)
@@ -158,12 +174,15 @@ def pairs(ix):
                         assert {c for file, line, c in ix.locs_of_func(va)
                                 if file == path and line == 256} == {26}, hex(va)
                 out.append((a, b, adjacent))
-    expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=127, inverted=9)
+    expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=126, inverted=10)
     assert files == {1: 122, 2: 33, 3: 19, 5: 1, 9: 1}, files
     assert ties == {0x4bb6b0, 0x4bb0a0, 0x4b9e70}, ties
     print(f'S/W entries by number of project files: {dict(sorted(files.items()))}, {len(ties)} ties')
     assert stats == expected, stats
-    assert len(out) == 80 and sum(adj for _, _, adj in out) == 8
+    assert len(out) == 82 and sum(adj for _, _, adj in out) == 9
+    assert [(a.va, b.va, adj) for a, b, adj in out if a.va in CONNECTION or b.va in CONNECTION] == [
+        (0x45a7b0, 0x45ad30, True), (0x45a7b0, 0x45a6b0, False),
+    ]
     # Check the three callbacks separately from the original 31 pairs.
     common = (0x474a10, 0x476830, 0x46f310, 0x470b70, 0x475f50, 0x4754c0, 0x473520)
     admission = (
@@ -259,13 +278,13 @@ def check_slots(slots, rel, starts):
         if len(row) >= 5 and row[2] == 'R_X86_64_GLOB_DAT':
             if (slot := int(row[0], 16)) in counts:
                 imports[slot] = row[4].split('@')[0]
-    assert imports == {0x9ba638: 'memcpy', 0x9ba980: 'close', 0x9baa10: 'bcmp'}, imports
+    assert imports == {0x9ba638: 'memcpy', 0x9ba980: 'close', 0x9baa10: 'bcmp', 0x9bad08: 'memset'}, imports
     assert counts.keys() - rel.keys() == imports.keys()
     internal = [slot for slot in counts if slot in rel]
     targets = set(starts['linux'].values())
     assert {slot: rel[slot] for slot in internal if rel[slot] in targets} == {0x9bb0b8: 0x4780c0}
     resolved = sum(counts[slot] for slot in internal)
-    assert (len(counts), sum(counts.values()), resolved) == (158, 1941, 1919)
+    assert (len(counts), sum(counts.values()), resolved) == (161, 1964, 1939), (len(counts), sum(counts.values()), resolved)
     print(f'Linux RIP-relative sites: {resolved} relative, {sum(counts.values()) - resolved} imported')
 
 
@@ -311,7 +330,7 @@ def bodies(entries, ctx, arm, win, apple):
     tables = {arch: mac_tables(m) for arch, m in apple.items()}
     for entry in entries:
         va = entry.va
-        assert entry.tier == ('W' if va in (closure, END_TURN) else 'S')
+        assert entry.tier == ('W' if va in (closure, END_TURN) or va in CONNECTION else 'S')
         start, end = ctx.fde_extent(va)
         assert start == va
         yield 'linux', entry, va, ctx.read(va, end - va)
@@ -491,7 +510,7 @@ def render(rows, disjoint):
     result = ['module\tleft\tright\trole\tadjacent\timage\tleft_va\tright_va\tleft_calls_right']
     baseline = None
     for machine, by_va in starts.items():
-        assert len(set(by_va.values())) == len(entries) == 57
+        assert len(set(by_va.values())) == len(entries) == 60
         if machine == 'linux':
             read, pointer = ctx.read, ctx.rel.__getitem__
         elif machine in ('android', 'windows'):
@@ -517,6 +536,8 @@ def render(rows, disjoint):
             turn_setter = a.va == END_TURN and b.va == 0x4780c0
             expected_slot = 0x9bb0b8 if turn_setter and machine == 'linux' else None
             assert all(op in ('call', 'bl') and slot == expected_slot for _, op, slot in hits)
+            if a.va in CONNECTION:
+                assert not hits, (machine, a, b, hits)
             if a.module == 'graphwar_game_state_manager':
                 assert len(hits) == int(turn_setter), (machine, a, b, hits)
             assert not any(dest == x for _, _, dest, _ in calls[machine][y])
@@ -528,7 +549,7 @@ def render(rows, disjoint):
             result.append('\t'.join((a.module, a.method, b.method, role, str(int(adj)),
                                      machine, hex(x), hex(y), sites)))
         if baseline is None:
-            assert (sum(counts), counts.count(0)) == (32, 67)
+            assert (sum(counts), counts.count(0)) == (32, 69)
             baseline = counts
         else:
             assert counts == baseline, (machine, counts, baseline)

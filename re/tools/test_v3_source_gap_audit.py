@@ -556,7 +556,7 @@ class TestV3SourceGapAudit(unittest.TestCase):
             ("SG-05", "src/graphwar_game_server.rs", 'SERVER_THREAD_DIED.to_owned()', 'SERVER_THREAD_DIED'),
             ("SG-05", "src/graphwar_game_server.rs", 'room_log!(format!(', 'room_log!(format_args!('),
             ("SG-05", "src/graphwar_game_server.rs", 'self.cached_port = None;', '// self.cached_port = None;'),
-            ("SG-05", "src/graphwar_server_connection_handler.rs", 'let local_addr = listener.local_addr()', 'let local_addr = bogus.local_addr()'),
+            ("SG-05", "src/graphwar_server_connection_handler.rs", 'let listening_address = tcp_listener.local_addr()', 'let listening_address = bogus.local_addr()'),
             ("SG-05", "src/graphwar_backend.rs", 'println!(', 'eprintln!('),
         ]
         for gid, rel_src, old_snip, new_snip in fix_cases:

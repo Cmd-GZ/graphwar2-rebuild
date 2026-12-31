@@ -75,6 +75,8 @@ entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_face_sprite	method	0	l
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_hat_sprite	method	0	linux	0x4b2890	0x4b9e70	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_name_label	method	0	linux	0x4b2890	0x4ba4a0	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::ready	method	0	linux	0x4b2890	0x4b4130	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_ban_connection_request_event	method	1	linux	0x45a7b0	0x45ad30	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_clear_bans_request_event	method	0	linux	0x45a7b0	0x45a6b0	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::obstacle_partial_update_event	method	1	linux	0x4b5df0	0x4be3e0	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::ready	method	0	linux	0x4b5df0	0x4b7a70	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::process	method	0	linux	0x4b5df0	0x4b83f0	-
@@ -155,6 +157,8 @@ entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_face_sprite	method	0	a
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_hat_sprite	method	0	android	0x4b9430	0x4bfbb0	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_name_label	method	0	android	0x4b9430	0x4c0084	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::ready	method	0	android	0x4b9430	0x4bab44	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_ban_connection_request_event	method	1	android	0x48bd30	0x48c32c	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_clear_bans_request_event	method	0	android	0x48bd30	0x48bc28	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::obstacle_partial_update_event	method	1	android	0x4bc54c	0x4c38d8	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::ready	method	0	android	0x4bc54c	0x4bdc74	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::process	method	0	android	0x4bc54c	0x4be534	-
@@ -235,6 +239,8 @@ entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_face_sprite	method	0	w
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_hat_sprite	method	0	windows	0x1800c0b50	0x1800c9580	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_name_label	method	0	windows	0x1800c0b50	0x1800c9bb0	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::ready	method	0	windows	0x1800c0b50	0x1800c2580	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_ban_connection_request_event	method	1	windows	0x18019f810	0x1801a0880	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_clear_bans_request_event	method	0	windows	0x18019f810	0x18019f710	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::obstacle_partial_update_event	method	1	windows	0x1800c43d0	0x1800cc5c0	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::ready	method	0	windows	0x1800c43d0	0x1800c6250	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::process	method	0	windows	0x1800c43d0	0x1800c6c20	-
@@ -315,6 +321,8 @@ entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_face_sprite	method	0	m
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_hat_sprite	method	0	mac_x86_64	0x14d4f0	0x141cb0	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_name_label	method	0	mac_x86_64	0x14d4f0	0x142290	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::ready	method	0	mac_x86_64	0x14d4f0	0x14ec90	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_ban_connection_request_event	method	1	mac_x86_64	0x51fe0	0x52590	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_clear_bans_request_event	method	0	mac_x86_64	0x51fe0	0x51ef0	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::obstacle_partial_update_event	method	1	mac_x86_64	0x150560	0x143b50	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::ready	method	0	mac_x86_64	0x150560	0x1522a0	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::process	method	0	mac_x86_64	0x150560	0x152840	-
@@ -395,6 +403,8 @@ entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_face_sprite	method	0	m
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_hat_sprite	method	0	mac_arm64	0x12a150	0x120108	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::get_entity_name_label	method	0	mac_arm64	0x12a150	0x1205c0	-
 entity_drawer	EntityDrawer::draw	EntityDrawer::ready	method	0	mac_arm64	0x12a150	0x12b748	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_ban_connection_request_event	method	1	mac_arm64	0xf4990	0xf4f74	-
+graphwar_server_connection_handler	GraphwarServerConnectionHandler::handle_connection_removed_event	GraphwarServerConnectionHandler::handle_clear_bans_request_event	method	0	mac_arm64	0xf4990	0xf4898	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::obstacle_partial_update_event	method	1	mac_arm64	0x12cdf8	0x121b48	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::ready	method	0	mac_arm64	0x12cdf8	0x12e514	-
 graphwar_plane	GraphwarPlane::draw	GraphwarPlane::process	method	0	mac_arm64	0x12cdf8	0x12ea8c	-

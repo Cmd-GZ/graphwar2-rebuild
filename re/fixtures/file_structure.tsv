@@ -22,7 +22,7 @@
 # Location 槽 5301 / 其中非原版 crate 路径 3259 被排除（plan §1.3）
 # τ_eff=206 行（plan §4.1 由 control-b 标定），G1 灵敏度（相邻跨度对数）100:11 / 200:2 / 400:0
 # 自对照 control-b 构建配置：libgw2_rebuild.so | profile=dev/debug | arch=x86_64 | symtab=not-stripped | debuginfo=yes（我方开发自对照，不等于原版 release 或 player-build）
-# 自对照 control-b 结果（我方自己的二进制，plan §5.2）：相邻对一致率 99.54%（429/431）；Δ=lo−源码行 中位数 3 / p99 29 / 最大 633
+# 自对照 control-b 结果（我方自己的二进制，plan §5.2）：相邻对一致率 99.54%（430/432）；Δ=lo−源码行 中位数 3 / p99 29 / 最大 633
 # §5.2 顺序统计纳入全部选中文件。
 #
 # ── 每模块骨架摘要 ──
@@ -40,7 +40,7 @@
 #   src/graphwar_level_generator.rs                槽=26   锚点行=26   同锚组=4   可定序=4   funcstart=4   lines=49..261   S/W/A/X=3/1/0/0 相邻对一致=100%(3/3) 全局一致=100% [扩展口径 100%(3/3)] G1/G2/G3/G4=0/1/0/0(+G1灵敏度0) hyb未锚定=4
 #   src/graphwar_player_screen_control.rs          槽=22   锚点行=22   同锚组=8   可定序=8   funcstart=8   lines=113..271  S/W/A/X=8/0/0/0 相邻对一致=100%(7/7) 全局一致=100% [扩展口径 100%(7/7)] G1/G2/G3/G4=0/1/0/0(+G1灵敏度0) hyb未锚定=8
 #   src/graphwar_computer_player_manager.rs        槽=27   锚点行=20   同锚组=5   可定序=5   funcstart=5   lines=84..331   S/W/A/X=5/0/0/0 相邻对一致=100%(4/4) 全局一致=100% [扩展口径 100%(4/4)] G1/G2/G3/G4=0/0/0/0(+G1灵敏度1) hyb未锚定=3
-#   src/graphwar_server_connection_handler.rs      槽=24   锚点行=20   同锚组=6   可定序=6   funcstart=6   lines=206..350  S/W/A/X=0/6/0/0 相邻对一致=100%(5/5) 全局一致=100% [扩展口径 100%(5/5)] G1/G2/G3/G4=0/2/0/0(+G1灵敏度0) hyb未锚定=0
+#   src/graphwar_server_connection_handler.rs      槽=24   锚点行=20   同锚组=6   可定序=6   funcstart=6   lines=206..350  S/W/A/X=0/6/0/0 相邻对一致=80%(4/5) 全局一致=87% [扩展口径 80%(4/5)] G1/G2/G3/G4=0/2/0/0(+G1灵敏度0) hyb未锚定=0
 #   src/graphwar_function_evolutionator.rs         槽=25   锚点行=19   同锚组=6   可定序=4   funcstart=16  lines=67..331   S/W/A/X=4/0/0/0 相邻对一致=100%(3/3) 全局一致=100% [扩展口径 100%(3/3)] G1/G2/G3/G4=0/1/0/2(+G1灵敏度0) hyb未锚定=1
 #   src/graphwar_lan_vbox.rs                       槽=19   锚点行=19   同锚组=5   可定序=3   funcstart=11  lines=30..174   S/W/A/X=1/0/0/0 相邻对一致=n/a 全局一致=n/a [扩展口径 n/a] G1/G2/G3/G4=0/1/0/2(+G1灵敏度0) hyb未锚定=5
 #   src/graphwar_plane.rs                          槽=19   锚点行=19   同锚组=7   可定序=6   funcstart=10  lines=33..292   S/W/A/X=4/0/0/0 相邻对一致=67%(2/3) 全局一致=50% [扩展口径 67%(2/3)] G1/G2/G3/G4=0/1/0/1(+G1灵敏度0) hyb未锚定=10
@@ -55,8 +55,8 @@
 # 200 | 2 | 0 | 0 | 0
 # 206 (τ_eff) | 2 | 0 | 0 | 0
 # 400 | 0 | 0 | 0 | 0
-# S/W 相邻对一致 127/136，排除锚点同起行 6 对、复原同行 13 对（两侧同时并列只计前者）。
-# S/W 全部 1285 对中，82 对逆序，其中 80 对跨度重叠。以下仅列相邻逆序对。
+# S/W 相邻对一致 126/136，排除锚点同起行 6 对、复原同行 13 对（两侧同时并列只计前者）。
+# S/W 全部 1285 对中，84 对逆序，其中 82 对跨度重叠。以下仅列相邻逆序对。
 # 逆序线索 src/graphwar_game_state_manager.rs 0x477140 → 0x4780c0  203..1048 → 223..256（跨度重叠）  GraphwarGameStateManager::handle_new_connection_event:1157 → GraphwarGameStateManager::set_state:350
 # 逆序线索 src/graphwar_game_state_manager.rs 0x477540 → 0x474a10  494..1114 → 503..538（跨度重叠）  GraphwarGameStateManager::handle_connection_removed_event:1217 → GraphwarGameStateManager::add_soldier_to_player:906
 # 逆序线索 src/graphwar_root_node.rs 0x3a5760 → 0x3afcf0  635..1445 → 656..676（跨度重叠）  GraphwarRootNode::process:2632 → GraphwarRootNode::check_save_level:2342
@@ -64,6 +64,7 @@
 # 逆序线索 src/graphwar_setup_control.rs 0x4d3180 → 0x4c1e40  100..831 → 178..180（跨度重叠）  GraphwarSetupControl::process:821 → GraphwarSetupControl::update_name:305
 # 逆序线索 src/entity_drawer.rs 0x4b4b60 → 0x4b9530  60..597 → 192..192（跨度重叠）  EntityDrawer::process:1070 → EntityDrawer::update_sprite:582
 # 逆序线索 src/entity_drawer.rs 0x4b2890 → 0x4bb6b0  244..608 → 323..323（跨度重叠）  EntityDrawer::draw:1139 → EntityDrawer::get_entity_skin_sprite:734
+# 逆序线索 src/graphwar_server_connection_handler.rs 0x45a7b0 → 0x45ad30  224..316 → 233..242（跨度重叠）  handle_connection_removed_event:310 → handle_ban_connection_request_event:230
 # 逆序线索 src/graphwar_plane.rs 0x4b5df0 → 0x4be3e0  84..292 → 174..174（跨度重叠）  GraphwarPlane::draw:549 → GraphwarPlane::obstacle_partial_update_event:257
 # 逆序线索 src/player_showcase.rs 0x4e6480 → 0x4efd70  18..52 → 31..33（跨度重叠）  PlayerShowcase::ready:94 → PlayerShowcase::on_text_change:69
 原版文件	行号	我方函数	我方文件:行	位置序	与前一锚行号差	判定	与前组跨度	锚点数	行号跨度	同锚组funcstart数	定序	函数地址(代表+组内)	匹配档	hyb 候选（线索）	跨度内有锚行数	最长连续无锚行数	跨度内连续无锚段
@@ -263,12 +264,12 @@ src/graphwar_function_evolutionator.rs	169	—	—	3	63	交叠(G2)	0	1	169..169	
 src/graphwar_function_evolutionator.rs	203	GraphwarFunctionEvolutionator::calculate_functions_old	src/graphwar_function_evolutionator.rs:395	4	34	顺序一致	33	4	203..237	1	是	0x51d080	S	—	1	18	170..187,189..202
 src/graphwar_function_evolutionator.rs	273	—	—	5	70	同锚组不可定序	35	1	273..273	6	否	0x41ab40,0x41b720,0x41bdf0,0x4602f0…	—	—	0	35	238..272
 src/graphwar_function_evolutionator.rs	306	GraphwarFunctionEvolutionator::score_function	src/graphwar_function_evolutionator.rs:442	6	33	顺序一致	32	5	306..331	1	是	0x51a750	S	—	0	32	274..305
-src/graphwar_server_connection_handler.rs	206	tick	src/graphwar_server_connection_handler.rs:226	1	0	首个匹配	—	8	206..303	1	是	0x45b020	W	—	—	—	—
-src/graphwar_server_connection_handler.rs	224	handle_connection_removed_event	src/graphwar_server_connection_handler.rs:291	2	18	交叠(G2)	0	3	224..316	1	是	0x45a7b0	W	—	—	—	—
-src/graphwar_server_connection_handler.rs	233	handle_ban_connection_request_event	src/graphwar_server_connection_handler.rs:310	3	9	交叠(G2)	0	4	233..242	1	是	0x45ad30	W	—	—	—	—
-src/graphwar_server_connection_handler.rs	247	handle_clear_bans_request_event	src/graphwar_server_connection_handler.rs:329	4	14	顺序一致	4	2	247..248	1	是	0x45a6b0	W	—	0	4	243..246
-src/graphwar_server_connection_handler.rs	326	forward_connection_specific_event	src/graphwar_server_connection_handler.rs:336	5	79	顺序一致	77	2	326..336	1	是	0x45aab0	W	—	6	31	249..257,260..290,293..302,304..315,317..325
-src/graphwar_server_connection_handler.rs	350	forward_event	src/graphwar_server_connection_handler.rs:352	6	24	顺序一致	13	1	350..350	1	是	0x45a560	W	—	0	13	337..349
+src/graphwar_server_connection_handler.rs	206	tick	src/graphwar_server_connection_handler.rs:178	1	0	首个匹配	—	8	206..303	1	是	0x45b020	W	—	—	—	—
+src/graphwar_server_connection_handler.rs	224	handle_connection_removed_event	src/graphwar_server_connection_handler.rs:310	2	18	交叠(G2)	0	3	224..316	1	是	0x45a7b0	W	—	—	—	—
+src/graphwar_server_connection_handler.rs	233	handle_ban_connection_request_event	src/graphwar_server_connection_handler.rs:230	3	9	交叠(G2)	0	4	233..242	1	是	0x45ad30	W	—	—	—	—
+src/graphwar_server_connection_handler.rs	247	handle_clear_bans_request_event	src/graphwar_server_connection_handler.rs:246	4	14	顺序一致	4	2	247..248	1	是	0x45a6b0	W	—	0	4	243..246
+src/graphwar_server_connection_handler.rs	326	forward_connection_specific_event	src/graphwar_server_connection_handler.rs:321	5	79	顺序一致	77	2	326..336	1	是	0x45aab0	W	—	6	31	249..257,260..290,293..302,304..315,317..325
+src/graphwar_server_connection_handler.rs	350	forward_event	src/graphwar_server_connection_handler.rs:343	6	24	顺序一致	13	1	350..350	1	是	0x45a560	W	—	0	13	337..349
 src/graphwar_player_screen_control.rs	113	GraphwarPlayerScreenControl::load_items	src/graphwar_player_screen_control.rs:296	1	0	首个匹配	—	9	113..192	1	是	0x4f57d0	S	—	—	—	—
 src/graphwar_player_screen_control.rs	118	GraphwarPlayerScreenControl::skin_button_pressed	src/graphwar_player_screen_control.rs:306	2	5	交叠(G2)	0	3	118..123	1	是	0x4f7940	S	—	—	—	—
 src/graphwar_player_screen_control.rs	127	GraphwarPlayerScreenControl::face_button_pressed	src/graphwar_player_screen_control.rs:318	3	9	顺序一致	3	1	127..127	1	是	0x4f7870	S	—	0	3	124..126

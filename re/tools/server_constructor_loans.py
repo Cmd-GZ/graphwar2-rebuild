@@ -282,6 +282,7 @@ class Loans(Machine):
             check(
                 (a, failure, b) == ((68, 28), (68, 76), (70, 28)), "reference locations"
             )
+        return a, failure, b
 
 
 def shape(rows, column):

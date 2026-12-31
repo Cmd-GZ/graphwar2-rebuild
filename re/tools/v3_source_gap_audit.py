@@ -753,7 +753,7 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
             "modules.borrow_mut().add_module({let(server,addr)=listen(handler)?;local_addr=addr;server})",
             "self.subscribe_to_room_info_updates::<L>()")
     ctor = body(connection, "new")
-    ordered(ctor, "letlistener=bind().map_err(", "listener.local_addr().unwrap()",
+    ordered(ctor, "lettcp_listener=bind().map_err(", "letlistening_address=tcp_listener.local_addr().unwrap()",
             "connections:HashMap::new()", "last_received:HashMap::new()", ".set_nonblocking(true)")
     require((worker + ctor).count(".local_addr()") == 1, "SG-05: expected one listener address read")
     # Construct all four owned messages after taking the timestamp.
