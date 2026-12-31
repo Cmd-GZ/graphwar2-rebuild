@@ -108,8 +108,8 @@ class Player(Machine):
         print(f"inline calls {a:#x} -> {wait:#x}, {b:#x} -> {server:#x} (static only)")
 
 
-def inlined_tcp(e, game, wait, cname, legacy):
-    """Resolve both registrations and observe TCP lookup inside its registry borrow."""
+def tcp_sites(e, game, wait, cname, legacy):
+    """Resolve both registrations and the corresponding lookups inside registry borrows."""
     reg = "gw2_rebuild::graphwar_module_container::GraphwarModuleContainer"
     new = e.one(game + "new")
     sites = list(calls(e, new))
@@ -139,6 +139,19 @@ def inlined_tcp(e, game, wait, cname, legacy):
         )
     start, end, insert = registration(tcp)
     _, _, add = registration(cname)
+    # Legacy symbols erase the module type. Some builds keep both add and
+    # get out of line. Identify the TCP pair from two independent callers.
+    if legacy and insert in e.sites(add_name):
+        assert add in e.sites(add_name) and insert != add
+        handler = called(e, e.one(game + "connect"), getter, 1)
+        assert called(e, e.one(game + "disconnect"), getter, 1) == handler
+        getters = set(e.sites(getter))
+        tcp_get, player_get = (pc for _, _, pc in calls(e, wait) if pc in getters)
+        assert tcp_get == handler and player_get != handler
+        return (
+            {HANDLER: insert, PLAYERS: add},
+            {HANDLER: tcp_get, PLAYERS: player_get},
+        )
     assert insert in e.sites(insert_name) and add in e.sites(add_name)
     refs = [
         (i.mnemonic, i.reg_name(i.operands[0].reg), i.address + i.size + i.disp)
@@ -226,7 +239,7 @@ def player(path, require_setup, mutant):
     if legacy or (
         old and any(n == game + f"get_module::<{TCP_HANDLER}>" for _, n in e.symbols)
     ):
-        add, get = inlined_tcp(e, game, wait, cname, legacy)
+        add, get = tcp_sites(e, game, wait, cname, legacy)
     else:
         add, get = index("add_module"), index("get_module")
 
@@ -257,13 +270,15 @@ def player(path, require_setup, mutant):
             e.wr(pc - 4, bytes([e.rd(pc - 4, 1)[0] ^ 1]))
             print(f"mutant: wrong lookup TypeId at {pc:#x}")
         else:
-            assert port_payload_register(e, send) == CX
+            split = port_payload_register(e, send) == CX
+            pointer = x.UC_X86_REG_RDX if split else x.UC_X86_REG_RSI
 
             def corrupt(u, *_):
-                u.reg_write(x.UC_X86_REG_RDX, u.reg_read(x.UC_X86_REG_RDX) ^ 8)
+                u.reg_write(pointer, u.reg_read(pointer) ^ 8)
 
             e.uc.hook_add(UC_HOOK_CODE, corrupt, begin=send, end=send)
-            print(f"mutant: wrong channel pointer at {send:#x}")
+            kind = "channel" if split else "sender"
+            print(f"mutant: wrong {kind} pointer at {send:#x}")
     pcs = wait, e.one(game + "process"), e.one("std::thread::functions::sleep"), collect
     w = Wait(e, False, pcs, add, get, None)
     assert not e.blocks
@@ -368,7 +383,7 @@ def check(name, w, backend, handoff, send, live, negative):
                     if arm
                     else (arg0, arg1, arg2)
                 )
-                assert chan == server
+                assert chan == server, "sender address"
             v = e.rd(string, 24)
             cap, p, n = struct.unpack("<3Q", v)
             assert n == cap == len(payload) and (

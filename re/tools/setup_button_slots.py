@@ -30,7 +30,7 @@ from linux_oracle import _require as check
 from macos_machine import MachMachine
 from macos_symbols import Mach, slices
 from module_container_oracle import AndroidOracle
-from player_machine import player_elf_machines
+from player_machine import player_elf_machines, rustc_196
 from windows_machine import WindowsMachine
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -131,6 +131,185 @@ def targets(one, crate):
     )
 
 
+class LegacyTables:
+    """Resolve erased Rust 1.96 names from the consumer and the actual relocations."""
+
+    def __init__(self, path, vm, arm, symbols, one):
+        from method_boundaries import decode, transfers
+
+        check(rustc_196(path), "unverified legacy setup compiler")
+        self.vm, self.arm, self.symbols = vm, arm, symbols
+        sizes = {}
+        data = subprocess.check_output(["nm", "-S", "--defined-only", path], text=True)
+        for row in data.splitlines():
+            parts = row.split(maxsplit=3)
+            if len(parts) == 4 and parts[2] in ("t", "T"):
+                sizes.setdefault(int(parts[0], 16), set()).add(int(parts[1], 16))
+
+        def code(pc):
+            (size,) = sizes[pc]
+            return decode(arm, vm.rd(pc, size), pc)
+
+        def edges(pc):
+            return [t for _, _, t, _ in transfers(arm, code(pc), vm.rel)]
+
+        # The backend destructor calls both methods and releases its typed Weak.
+        stop = one("gw2_rebuild::graphwar_game_server::GraphwarGameServer::stop")
+        disconnect = one(
+            "gw2_rebuild::graphwar_game_client::GraphwarGameClient::disconnect"
+        )
+        weak = one(
+            "core::ptr::drop_in_place<alloc::rc::Weak<core::cell::RefCell<"
+            "gw2_rebuild::graphwar_backend::GraphwarBackend>,&alloc::alloc::Global>>"
+        )
+        drops = symbols["alloc::rc::Rc<T,A>::drop_slow"]
+        (self.final,) = [
+            pc
+            for pc in drops
+            if [p for p in edges(pc) if p in (disconnect, stop, weak)]
+            == [disconnect, stop, weak, weak]
+        ]
+
+        def drop_calls(pc):
+            return [p for p in edges(pc) if p in drops]
+
+        self.drop_calls = drop_calls
+        owner = "gw2_rebuild::graphwar_setup_control::GraphwarSetupControl"
+        names = {
+            ROW: owner + "::" + ROW,
+            MODE: "<"
+            + owner
+            + " as godot_core::gen::classes::control::re_export::IControl>::ready",
+        }
+        self.parents = {
+            m: (s + "::{{closure}}", code(one(s))) for m, s in names.items()
+        }
+
+    def find(self, row):
+        from capstone import CS_OP_IMM, CS_OP_MEM, CS_OP_REG
+        from macos_grid_check import references
+        from method_boundaries import transfers
+
+        vm, arm = self.vm, self.arm
+        parent = row["method"]
+        closure, code = self.parents[parent]
+        label = row["consumer"].encode()
+        # Preserve repeated references. Never assume the symbol order matches the UI.
+        addresses = [
+            (i, ptr)
+            for i in range(len(code))
+            for ptr in references(code[max(0, i - int(arm)) : i + 1], arm)
+        ]
+        [(index, load, vt)] = [
+            (i, j, v)
+            for (i, p), (j, v) in zip(addresses, addresses[1:])
+            if 0 < p < len(vm.data) - len(label) and vm.rd(p, len(label)) == label
+        ]
+        arg, _, length, call = code[index : index + 4]
+        value_reg, length_reg = ("x2", "w3") if arm else ("rcx", "r8d")
+        check(arg.reg_name(arg.operands[0].reg) == value_reg, label)
+        check(
+            length.mnemonic == "mov"
+            and length.reg_name(length.operands[0].reg) == length_reg
+            and length.operands[1].type == CS_OP_IMM
+            and length.operands[1].imm == len(label),
+            label,
+        )
+        get = "gw2_rebuild::graphwar_nodes::GraphwarNodes::get_node_by_name"
+        if parent == ROW:
+            get += "_rec"
+        [(_, op, target, _)] = transfers(arm, [call], vm.rel)
+        check(op == ("bl" if arm else "call") and target in self.symbols[get], label)
+        # The next reference is the vtable stored in the second pointer of the callback.
+        store = code[load + (3 if arm else 1)]
+        check(store.mnemonic == ("stp" if arm else "mov"), label)
+        mem, source = store.operands[2 if arm else 0], store.operands[1]
+        check(mem.type == CS_OP_MEM and mem.mem.disp == (0 if arm else 8), label)
+        check(
+            source.type == CS_OP_REG and source.reg == code[load].operands[0].reg, label
+        )
+        # Compare the two slots to the same table and its own destruction path.
+        _, once, body = slots(vm.rd, vt)
+        glue = vm.rq(vt)
+        check([glue, once, body] == [vm.rel[vt + i] for i in (0, 24, 32)], label)
+        check(body in self.symbols[closure], label)
+        check(
+            once
+            in self.symbols["core::ops::function::FnOnce::call_once{{vtable.shim}}"],
+            label,
+        )
+        check(glue in self.symbols[f"core::ptr::drop_in_place<{closure}>"], label)
+        check(
+            self.drop_calls(glue) == [self.final]
+            and self.drop_calls(once) == [self.final] * 2,
+            label,
+        )
+        return vt, once, body
+
+    def negative(self, probe, ledger):
+        """Exercise both static and execution checks on plausible wrong slots."""
+
+        def reject(fn, reason, exc=AssertionError):
+            try:
+                fn()
+            except exc as e:
+                check(reason in str(e), e)
+                return
+            raise RuntimeError(("legacy mutation accepted", reason))
+
+        first, second = ledger[:2]
+        label = first["consumer"]
+        vt, once, body = self.find(first)
+        other, once2, body2 = self.find(second)
+        prefix = label[:-1]
+        reject(lambda: self.find(dict(first, consumer=prefix)), prefix)
+        parent = first["method"]
+        closure, code = self.parents[parent]
+        with patch.dict(self.parents, {parent: (closure, code + code)}):
+            reject(lambda: self.find(first), "too many", ValueError)
+        wrong = next(
+            p for p in self.symbols["alloc::rc::Rc<T,A>::drop_slow"] if p != self.final
+        )
+        with patch.object(self, "final", wrong):
+            reject(lambda: self.find(first), label)
+        vm = self.vm
+        with patch.dict(vm.rel, {vt + 24: once2}):
+            reject(lambda: self.find(first), label)
+
+        # Swapping both equal-sized tables preserves the set of callback
+        # addresses. The emulated event and both borrow sites must catch it.
+        def assign(p, a, b):
+            for offset, target in ((24, a), (32, b)):
+                vm.rel[p + offset] = target
+                vm.wq(p + offset, target)
+
+        try:
+            assign(vt, once2, body2)
+            assign(other, once, body)
+            pairs = list(tables(probe.name, vm, self, ledger))
+            check(len(set(pc for pair in pairs for pc in pair)) == 16, "slot collision")
+            for pc, consume in zip(pairs[0], (True, False)):
+                case = (True, 0, 0, 1, 37)
+                trace = probe.execute(0, pc, case)
+                reject(
+                    lambda: verify(trace, expected(0, consume, case)), "trace mismatch"
+                )
+                reject(
+                    lambda: probe.execute(0, pc, (True, 1, 0, 4, 37)),
+                    "src/graphwar_setup_control.rs",
+                )
+                reject(
+                    lambda: probe.execute(0, pc, (True, 0, 1, 4, 37)),
+                    "src/graphwar_game_client.rs",
+                )
+        finally:
+            assign(vt, once, body)
+            assign(other, once2, body2)
+        print(
+            "   rejected legacy label, duplicate, drop, relocation and swapped callback pairs"
+        )
+
+
 def player(path, machine):
     arm = machine == 183
     if arm:
@@ -157,13 +336,18 @@ def player(path, machine):
         return pc
 
     vm.rel = rel
-    return (
-        "player-" + sha256(vm.data).hexdigest()[:16],
-        vm,
-        arm,
-        targets(one, "gw2_rebuild"),
-        one,
-    )
+    name = "player-" + sha256(vm.data).hexdigest()[:16]
+    queue = "gw2_rebuild::graphwar_event_queue::GraphwarEventQueue"
+    if queue + "::add_event" in symbols:
+        check("<" + queue + ">::add_event" not in symbols, "mixed setup symbols")
+        legacy = LegacyTables(path, vm, arm, symbols, one)
+        pcs = (
+            one(queue + "::add_event"),
+            one("core::cell::panic_already_borrowed"),
+            legacy.final,
+        )
+        return name, vm, arm, pcs, legacy
+    return name, vm, arm, targets(one, "gw2_rebuild"), one
 
 
 def tables(name, vm, one, rows):
@@ -175,7 +359,7 @@ def tables(name, vm, one, rows):
             lookups[method] = refs(False, pc, vm.rd(pc, end - start))
     for j, r in enumerate(rows):
         method = r["method"]
-        if one:
+        if one and not isinstance(one, LegacyTables):
             crate = "gw2_rebuild" if rebuilt else "graphwarrust"
             recv = crate + "::graphwar_setup_control::GraphwarSetupControl"
             if method == MODE:
@@ -187,7 +371,9 @@ def tables(name, vm, one, rows):
                 + sym
                 + " as core::ops::function::FnOnce<(&str,)>>::call_once::{shim:vtable#0}"
             )
-        if rebuilt:
+        if isinstance(one, LegacyTables):
+            vt, once, body = one.find(r)
+        elif rebuilt:
             (vt,) = [
                 p - 32
                 for p, v in vm.rel.items()
@@ -251,6 +437,18 @@ def expected(j, consume, case):
     return seq + [("return",)]
 
 
+def request_site(lines, line, method):
+    """Match the complete request, with or without a trailing argument comma."""
+    variant = "".join(part.title() for part in method.split("_")) + "Request"
+    fields = "{}" if method.endswith("_mode_change") else "{ player_id }"
+    event = f"GraphwarEvent::{variant}(ge::{variant}Event {fields})"
+    call = "self.event_queue.borrow_mut().add_event("
+    if lines[line].strip() == call:
+        check([s.strip() for s in lines[line + 1:line + 4]] == [event + ",", ");", "}"], method)
+    else:
+        check([s.strip() for s in lines[line:line + 2]] == [call + event + ");", "}"], method)
+
+
 def player_locations(root):
     """Read the expected panic sites from the caller-supplied source, never from the ELF."""
     setup, client = (
@@ -279,7 +477,7 @@ def player_locations(root):
             for j, text in enumerate(client)
             if text.strip().startswith(f"pub fn request_{forward}(")
         ]
-        check(client[j].strip() == "self.event_queue.borrow_mut().add_event(", forward)
+        request_site(client, j, forward)
         pairs.append(
             tuple(
                 (n + 1, lines[n].index("borrow_mut") + 1)
@@ -486,6 +684,8 @@ def run(item, rows, negative, expected_sites=None):
             print("   rejected", len(variants) + 1, "wrong traces")
         else:
             raise RuntimeError("accepted wrong conflict")
+        if isinstance(one, LegacyTables):
+            one.negative(probe, rows)
     return records
 
 

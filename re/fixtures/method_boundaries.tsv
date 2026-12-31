@@ -64,6 +64,8 @@ graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_te
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::force_title_update	method	0	linux	0x4d3180	0x4c4850	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_chat_submitted	method	0	linux	0x4d3180	0x4c44b0	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::ready	method	0	linux	0x4d3180	0x4cf670	-
+graphwar_game_client	GraphwarGameClient::request_add_bot	GraphwarGameClient::request_lock_change	shared_client_lookup	0	linux	0x516970	0x517490	-
+graphwar_game_client	GraphwarGameClient::send_chat_message	GraphwarGameClient::request_lock_change	shared_client_lookup	1	linux	0x5172d0	0x517490	-
 entity_drawer	EntityDrawer::process	EntityDrawer::update_sprite	method	1	linux	0x4b4b60	0x4b9530	0x4b50a1,0x4b50f9,0x4b5151
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_skin_sprite	method	0	linux	0x4b4b60	0x4bb6b0	0x4b5069,0x4b51df
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_face_sprite	method	0	linux	0x4b4b60	0x4bb0a0	0x4b50c1,0x4b5236
@@ -146,6 +148,8 @@ graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_te
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::force_title_update	method	0	android	0x4d00a8	0x4c8e54	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_chat_submitted	method	0	android	0x4d00a8	0x4c8aec	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::ready	method	0	android	0x4d00a8	0x4cceb8	-
+graphwar_game_client	GraphwarGameClient::request_add_bot	GraphwarGameClient::request_lock_change	shared_client_lookup	0	android	0x408e7c	0x409a30	-
+graphwar_game_client	GraphwarGameClient::send_chat_message	GraphwarGameClient::request_lock_change	shared_client_lookup	1	android	0x409818	0x409a30	-
 entity_drawer	EntityDrawer::process	EntityDrawer::update_sprite	method	1	android	0x4bb508	0x4bf418	0x4bb92c,0x4bb970,0x4bb9b4
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_skin_sprite	method	0	android	0x4bb508	0x4c1068	0x4bb900,0x4bba24
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_face_sprite	method	0	android	0x4bb508	0x4c0b94	0x4bb944,0x4bba70
@@ -228,6 +232,8 @@ graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_te
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::force_title_update	method	0	windows	0x1800de640	0x1800d4d10	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_chat_submitted	method	0	windows	0x1800de640	0x1800d4960	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::ready	method	0	windows	0x1800de640	0x1800da9e0	-
+graphwar_game_client	GraphwarGameClient::request_add_bot	GraphwarGameClient::request_lock_change	shared_client_lookup	0	windows	0x1801314d0	0x180132040	-
+graphwar_game_client	GraphwarGameClient::send_chat_message	GraphwarGameClient::request_lock_change	shared_client_lookup	1	windows	0x180131d60	0x180132040	-
 entity_drawer	EntityDrawer::process	EntityDrawer::update_sprite	method	1	windows	0x1800c2ff0	0x1800c8bd0	0x1800c3569,0x1800c35c5,0x1800c3621
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_skin_sprite	method	0	windows	0x1800c2ff0	0x1800cae00	0x1800c3531,0x1800c36b5
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_face_sprite	method	0	windows	0x1800c2ff0	0x1800ca7f0	0x1800c358d,0x1800c371e
@@ -310,6 +316,8 @@ graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_te
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::force_title_update	method	0	mac_x86_64	0x155750	0x1468a0	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_chat_submitted	method	0	mac_x86_64	0x155750	0x146510	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::ready	method	0	mac_x86_64	0x155750	0x152ed0	-
+graphwar_game_client	GraphwarGameClient::request_add_bot	GraphwarGameClient::request_lock_change	shared_client_lookup	0	mac_x86_64	0x90190	0x90c90	-
+graphwar_game_client	GraphwarGameClient::send_chat_message	GraphwarGameClient::request_lock_change	shared_client_lookup	1	mac_x86_64	0x90ad0	0x90c90	-
 entity_drawer	EntityDrawer::process	EntityDrawer::update_sprite	method	1	mac_x86_64	0x14f4e0	0x1413d0	0x14fa3b,0x14fa95,0x14faef
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_skin_sprite	method	0	mac_x86_64	0x14f4e0	0x143460	0x14fa02,0x14fb7d
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_face_sprite	method	0	mac_x86_64	0x14f4e0	0x142e90	0x14fa5c,0x14fbd6
@@ -392,6 +400,8 @@ graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_te
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::force_title_update	method	0	mac_arm64	0x130e80	0x124204	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::on_chat_submitted	method	0	mac_arm64	0x130e80	0x123e9c	-
 graphwar_setup_control	GraphwarSetupControl::process	GraphwarSetupControl::ready	method	0	mac_arm64	0x130e80	0x12efe4	-
+graphwar_game_client	GraphwarGameClient::request_add_bot	GraphwarGameClient::request_lock_change	shared_client_lookup	0	mac_arm64	0xb8dbc	0xb9988	-
+graphwar_game_client	GraphwarGameClient::send_chat_message	GraphwarGameClient::request_lock_change	shared_client_lookup	1	mac_arm64	0xb976c	0xb9988	-
 entity_drawer	EntityDrawer::process	EntityDrawer::update_sprite	method	1	mac_arm64	0x12bf7c	0x11f978	0x12c3a0,0x12c3e4,0x12c428
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_skin_sprite	method	0	mac_arm64	0x12bf7c	0x121590	0x12c374,0x12c498
 entity_drawer	EntityDrawer::process	EntityDrawer::get_entity_face_sprite	method	0	mac_arm64	0x12bf7c	0x1210d8	0x12c3b8,0x12c4e4

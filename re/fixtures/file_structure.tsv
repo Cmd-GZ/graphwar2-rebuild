@@ -33,7 +33,7 @@
 #   src/graphwar_game_server.rs                    槽=86   锚点行=69   同锚组=3   可定序=3   funcstart=3   lines=130..429  S/W/A/X=1/2/0/0 相邻对一致=100%(2/2) 全局一致=100% [扩展口径 100%(2/2)] G1/G2/G3/G4=0/1/0/0(+G1灵敏度0) hyb未锚定=4
 #   src/graphwar_play_screen_control.rs            槽=64   锚点行=64   同锚组=10  可定序=10  funcstart=10  lines=71..625   S/W/A/X=9/0/1/0 相邻对一致=100%(8/8) 全局一致=100% [扩展口径 100%(8/8)] G1/G2/G3/G4=0/1/0/0(+G1灵敏度0) hyb未锚定=3
 #   src/graphwar_setup_control.rs                  槽=70   锚点行=62   同锚组=17  可定序=15  funcstart=21  lines=46..831   S/W/A/X=10/0/0/0 相邻对一致=89%(8/9) 全局一致=80% [扩展口径 89%(8/9)] G1/G2/G3/G4=0/2/0/1(+G1灵敏度2) hyb未锚定=19
-#   src/graphwar_game_client.rs                    槽=59   锚点行=54   同锚组=24  可定序=15  funcstart=36  lines=53..242   S/W/A/X=10/1/4/1 相邻对一致=100%(5/5) 全局一致=100% [扩展口径 100%(7/7)] G1/G2/G3/G4=0/9/3/1(+G1灵敏度0) hyb未锚定=6
+#   src/graphwar_game_client.rs                    槽=59   锚点行=54   同锚组=24  可定序=15  funcstart=36  lines=53..242   S/W/A/X=10/1/4/1 相邻对一致=100%(5/5) 全局一致=96% [扩展口径 86%(6/7)] G1/G2/G3/G4=0/9/3/1(+G1灵敏度0) hyb未锚定=6
 #   src/graphwar_turn_manager.rs                   槽=45   锚点行=45   同锚组=14  可定序=14  funcstart=14  lines=80..428   S/W/A/X=13/0/0/1 相邻对一致=100%(12/12) 全局一致=100% [扩展口径 100%(12/12)] G1/G2/G3/G4=0/1/0/0(+G1灵敏度0) hyb未锚定=68
 #   src/entity_drawer.rs                           槽=36   锚点行=35   同锚组=11  可定序=10  funcstart=14  lines=38..608   S/W/A/X=8/0/0/0 相邻对一致=71%(5/7) 全局一致=61% [扩展口径 71%(5/7)] G1/G2/G3/G4=0/2/0/1(+G1灵敏度1) hyb未锚定=6
 #   src/graphwar_function_input.rs                 槽=33   锚点行=32   同锚组=10  可定序=9   funcstart=13  lines=27..607   S/W/A/X=7/0/0/0 相邻对一致=100%(6/6) 全局一致=100% [扩展口径 100%(6/6)] G1/G2/G3/G4=0/0/0/1(+G1灵敏度0) hyb未锚定=21
@@ -56,7 +56,7 @@
 # 206 (τ_eff) | 2 | 0 | 0 | 0
 # 400 | 0 | 0 | 0 | 0
 # S/W 相邻对一致 126/136，排除锚点同起行 6 对、复原同行 13 对（两侧同时并列只计前者）。
-# S/W 全部 1285 对中，84 对逆序，其中 82 对跨度重叠。以下仅列相邻逆序对。
+# S/W 全部 1285 对中，86 对逆序，其中 84 对跨度重叠。以下仅列相邻逆序对。
 # 逆序线索 src/graphwar_game_state_manager.rs 0x477140 → 0x4780c0  203..1048 → 223..256（跨度重叠）  GraphwarGameStateManager::handle_new_connection_event:1157 → GraphwarGameStateManager::set_state:350
 # 逆序线索 src/graphwar_game_state_manager.rs 0x477540 → 0x474a10  494..1114 → 503..538（跨度重叠）  GraphwarGameStateManager::handle_connection_removed_event:1217 → GraphwarGameStateManager::add_soldier_to_player:906
 # 逆序线索 src/graphwar_root_node.rs 0x3a5760 → 0x3afcf0  635..1445 → 656..676（跨度重叠）  GraphwarRootNode::process:2632 → GraphwarRootNode::check_save_level:2342
@@ -190,20 +190,20 @@ src/graphwar_play_screen_control.rs	591	GraphwarPlayScreenControl::enable_replay
 src/graphwar_play_screen_control.rs	605	GraphwarPlayScreenControl::disable_replay_buttons	src/graphwar_play_screen_control.rs:661	8	14	顺序一致	4	5	605..614	1	是	0x3d9e40	S	—	0	4	601..604
 src/graphwar_play_screen_control.rs	619	GraphwarPlayScreenControl::update_view_function_button_texture	src/graphwar_play_screen_control.rs:685	9	14	顺序一致	4	1	619..619	1	是	0x3dc630	S	—	0	4	615..618
 src/graphwar_play_screen_control.rs	625	GraphwarPlayScreenControl::update_names_button_texture	src/graphwar_play_screen_control.rs:692	10	6	顺序一致	5	1	625..625	1	是	0x3dc470	S	—	0	5	620..624
-src/graphwar_game_client.rs	53	GraphwarGameClient::new	src/graphwar_game_client.rs:102	1	0	首个匹配	—	22	53..74	1	是	0x517690	S	—	—	—	—
+src/graphwar_game_client.rs	53	GraphwarGameClient::new	src/graphwar_game_client.rs:36	1	0	首个匹配	—	22	53..74	1	是	0x517690	S	—	—	—	—
 src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_local_server	src/graphwar_backend.rs:474	2	31	他在别文件	9	2	84..222	1	是	0x515590	A	—	0	9	75..83
 src/graphwar_game_client.rs	84	GraphwarBackend::start_client_to_remote_server	src/graphwar_backend.rs:510	3	0	交叠(G2)	0	1	84..84	1	是	0x5159a0	A	—	—	—	—
-src/graphwar_game_client.rs	93	GraphwarGameClient::connect	src/graphwar_game_client.rs:222	4	9	顺序一致	8	2	93..152	1	是	0x518320	S	—	0	8	85..92
-src/graphwar_game_client.rs	101	GraphwarGameClient::wait_for_players	src/graphwar_game_client.rs:260	5	8	交叠(G2)	0	3	101..152	1	是	0x516fd0	S	—	—	—	—
-src/graphwar_game_client.rs	118	GraphwarGameClient::disconnect	src/graphwar_game_client.rs:319	6	17	交叠(G2)	0	2	118..152	1	是	0x516370	S	—	—	—	—
-src/graphwar_game_client.rs	130	GraphwarGameClient::process	src/graphwar_game_client.rs:325	7	12	交叠(G2)	0	2	130..132	1	是	0x518400	S	—	—	—	—
-src/graphwar_game_client.rs	139	GraphwarGameClient::tick	src/graphwar_game_client.rs:341	8	9	顺序一致	6	2	139..140	1	是	0x518240	A	—	0	6	133..138
-src/graphwar_game_client.rs	152	GraphwarGameClient::fire_function	src/graphwar_game_client.rs:351	9	13	顺序一致	11	4	152..165	1	是	0x516510	S	—	0	11	141..151
-src/graphwar_game_client.rs	152	GraphwarGameClient::update_function	src/graphwar_game_client.rs:376	10	0	交叠(G2)	0	4	152..179	1	是	0x516ad0	S	—	—	—	—
-src/graphwar_game_client.rs	152	GraphwarGameClient::request_add_bot	src/graphwar_game_client.rs:401	11	0	交叠(G2)	0	3	152..235	1	是	0x516970	S	—	—	—	—
-src/graphwar_game_client.rs	152	GraphwarGameClient::send_chat_message	src/graphwar_game_client.rs:414	12	0	交叠(G2)	0	3	152..242	1	是	0x5172d0	S	—	—	—	—
-src/graphwar_game_client.rs	152	GraphwarGameClient::request_lock_change	src/graphwar_game_client.rs:427	13	0	交叠(G2)	0	3	152..228	1	是	0x517490	S	—	—	—	—
-src/graphwar_game_client.rs	152	GraphwarGameClient::process	src/graphwar_game_client.rs:325	14	0	交叠(G2)	0	1	152..152	5	否	0x3d6080,0x3d7380,0x3d7630,0x516450…	W	—	—	—	—
+src/graphwar_game_client.rs	93	GraphwarGameClient::connect	src/graphwar_game_client.rs:91	4	9	顺序一致	8	2	93..152	1	是	0x518320	S	—	0	8	85..92
+src/graphwar_game_client.rs	101	GraphwarGameClient::wait_for_players	src/graphwar_game_client.rs:97	5	8	交叠(G2)	0	3	101..152	1	是	0x516fd0	S	—	—	—	—
+src/graphwar_game_client.rs	118	GraphwarGameClient::disconnect	src/graphwar_game_client.rs:116	6	17	交叠(G2)	0	2	118..152	1	是	0x516370	S	—	—	—	—
+src/graphwar_game_client.rs	130	GraphwarGameClient::process	src/graphwar_game_client.rs:128	7	12	交叠(G2)	0	2	130..132	1	是	0x518400	S	—	—	—	—
+src/graphwar_game_client.rs	139	GraphwarGameClient::tick	src/graphwar_game_client.rs:138	8	9	顺序一致	6	2	139..140	1	是	0x518240	A	—	0	6	133..138
+src/graphwar_game_client.rs	152	GraphwarGameClient::fire_function	src/graphwar_game_client.rs:155	9	13	顺序一致	11	4	152..165	1	是	0x516510	S	—	0	11	141..151
+src/graphwar_game_client.rs	152	GraphwarGameClient::update_function	src/graphwar_game_client.rs:171	10	0	交叠(G2)	0	4	152..179	1	是	0x516ad0	S	—	—	—	—
+src/graphwar_game_client.rs	152	GraphwarGameClient::request_add_bot	src/graphwar_game_client.rs:232	11	0	交叠(G2)	0	3	152..235	1	是	0x516970	S	—	—	—	—
+src/graphwar_game_client.rs	152	GraphwarGameClient::send_chat_message	src/graphwar_game_client.rs:239	12	0	交叠(G2)	0	3	152..242	1	是	0x5172d0	S	—	—	—	—
+src/graphwar_game_client.rs	152	GraphwarGameClient::request_lock_change	src/graphwar_game_client.rs:225	13	0	交叠(G2)	0	3	152..228	1	是	0x517490	S	—	—	—	—
+src/graphwar_game_client.rs	152	GraphwarGameClient::process	src/graphwar_game_client.rs:128	14	0	交叠(G2)	0	1	152..152	5	否	0x3d6080,0x3d7380,0x3d7630,0x516450…	W	—	—	—	—
 src/graphwar_game_client.rs	186	GraphwarBackend::button_pressed	src/graphwar_backend.rs:641	15	34	他在别文件	33	1	186..186	1	是	0x514a10	X	—	6	7	153..158,160..163,166..172,174..177,180..185
 src/graphwar_game_client.rs	190	—	—	16	4	同锚组不可定序	3	1	190..190	2	否	0x4c5b50,0x4d8d30	—	—	0	3	187..189
 src/graphwar_game_client.rs	194	—	—	17	4	同锚组不可定序	3	1	194..194	2	否	0x4c5d60,0x4d9370	—	—	0	3	191..193
@@ -213,7 +213,7 @@ src/graphwar_game_client.rs	206	—	—	20	4	同锚组不可定序	3	1	206..206	
 src/graphwar_game_client.rs	210	—	—	21	4	同锚组不可定序	3	1	210..210	2	否	0x4d2550,0x4d96e0	—	—	0	3	207..209
 src/graphwar_game_client.rs	214	—	—	22	4	同锚组不可定序	3	1	214..214	2	否	0x4d1d50,0x4d8ff0	—	—	0	3	211..213
 src/graphwar_game_client.rs	218	—	—	23	4	同锚组不可定序	3	1	218..218	2	否	0x4d1ca0,0x4d9500	—	—	0	3	215..217
-src/graphwar_game_client.rs	222	GraphwarGameClient::request_game_name_change	src/graphwar_game_client.rs:437	24	4	顺序一致	3	1	222..222	1	是	0x5175b0	A	—	0	3	219..221
+src/graphwar_game_client.rs	222	GraphwarGameClient::request_game_name_change	src/graphwar_game_client.rs:221	24	4	逆序线索	3	1	222..222	1	是	0x5175b0	A	—	0	3	219..221
 src/graphwar_turn_manager.rs	80	GraphwarTurnData::get_current_turn_players	src/graphwar_turn_manager.rs:113	1	0	首个匹配	—	1	80..80	1	是	0x4627c0	S	—	—	—	—
 src/graphwar_turn_manager.rs	98	GraphwarTurnData::get_current_turn_soldiers	src/graphwar_turn_manager.rs:129	2	18	顺序一致	17	3	98..110	1	是	0x4628d0	S	—	0	17	81..97
 src/graphwar_turn_manager.rs	133	GraphwarTurnManager::new	src/graphwar_turn_manager.rs:192	3	35	顺序一致	22	1	133..133	1	是	0x463790	S	—	0	22	111..132

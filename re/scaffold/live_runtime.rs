@@ -102,14 +102,19 @@ pub struct FrameTicks {
 }
 
 impl GraphwarGameClient {
+    pub fn wait_for_players<S: crate::graphwar_client_connection_handler::Transport + Send + 'static>(
+        &mut self,
+        process: impl FnMut(&mut Self),
+        sleep: impl FnMut(std::time::Duration),
+    ) {
+        self.wait_for_players_with::<S>(process, sleep);
+    }
+
     /// Count actual deadline checks and event pumps in the shared frame loop.
     pub fn process_counted(&mut self, mut pump: impl FnMut(&mut Self)) -> FrameTicks {
         let mut frame = FrameTicks::default();
         self.process_with(
-            |clock| {
-                frame.probes += 1;
-                clock.should_tick()
-            },
+            || frame.probes += 1,
             |client| {
                 frame.ticks += 1;
                 pump(client);

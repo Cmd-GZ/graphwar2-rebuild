@@ -42,6 +42,14 @@ LOGS = {
     REQUEST: {77, 155, 175, 193, 216, 233, 326, 349, 372, 395, 417, 437},
     DELIVERY: {129, 465},
 }
+# Three tied first lines in the all-pairs projection. Each request also has
+# two unique locations beyond the inlined get_module checks.
+LOCK = 0x517490
+CLIENT_REQUESTS = {
+    LOCK: ('request_lock_change', {(227, 40), (228, 26)}),
+    0x516970: ('request_add_bot', {(234, 57), (235, 30)}),
+    0x5172d0: ('send_chat_message', {(241, 57), (242, 30)}),
+}
 END_TURN = 0x4759f0
 CONNECTION = {
     0x45a7b0: ('handle_connection_removed_event', {224, 225, 316}),
@@ -108,10 +116,27 @@ def project_lines(locations, path):
 
 
 def overlapping_lines(left, right):
-    """The state-notification Location is the only shared line in these pairs."""
+    """Account for the shared state notification and client module lookups."""
+    if right == LOCK and left != LOCK and left in CLIENT_REQUESTS:
+        return {152}
     if left in (0x477140, END_TURN) and right in (0x4780c0, 0x470eb0, 0x472470, 0x470840):
         return {256}
     return set()
+
+
+def client_requests(entries, ix):
+    """Check the tied group without treating its address order as source order."""
+    positions = []
+    for pc, (method, own) in CLIENT_REQUESTS.items():
+        entry, = [e for e in entries if e.va == pc]
+        assert entry.method == 'GraphwarGameClient::' + method and entry.tier == 'S'
+        points = {(r, c) for file, r, c in ix.locs_of_func(pc)
+                  if file == 'src/graphwar_game_client.rs'}
+        assert points == own | {(152, 22), (152, 49)}, (entry, points)
+        assert entry.lines == {r for r, _ in points}
+        positions.append((min(own), max(own), entry.rebuilt))
+    assert all(end < start and a < b for (_, end, a), (start, _, b)
+               in zip(positions, positions[1:])), positions
 
 
 def disjoint_pairs(rows):
@@ -153,6 +178,8 @@ def pairs(ix):
             assert file == path and int(r[10]) == 1
             method = connection_method(va, r[2], path, lines, r[13])
             entries.append(Entry(Path(path).stem, method, va, lines, int(rebuilt), r[13]))
+        if path == 'src/graphwar_game_client.rs':
+            client_requests(entries, ix)
         stats['groups'] += len(entries)
         for (i, a), (j, b) in combinations(enumerate(entries), 2):
             assert min(a.lines) <= min(b.lines)
@@ -169,7 +196,7 @@ def pairs(ix):
                     continue
                 common_lines = overlapping_lines(a.va, b.va)
                 assert a.lines & b.lines == common_lines, (a, b)
-                if common_lines:
+                if common_lines == {256}:
                     for va in (a.va, b.va):
                         assert {c for file, line, c in ix.locs_of_func(va)
                                 if file == path and line == 256} == {26}, hex(va)
@@ -179,7 +206,11 @@ def pairs(ix):
     assert ties == {0x4bb6b0, 0x4bb0a0, 0x4b9e70}, ties
     print(f'S/W entries by number of project files: {dict(sorted(files.items()))}, {len(ties)} ties')
     assert stats == expected, stats
-    assert len(out) == 82 and sum(adj for _, _, adj in out) == 9
+    assert len(out) == 84 and sum(adj for _, _, adj in out) == 10
+    assert [(a.va, b.va, adj) for a, b, adj in out
+            if a.va in CLIENT_REQUESTS or b.va in CLIENT_REQUESTS] == [
+        (0x516970, LOCK, False), (0x5172d0, LOCK, True),
+    ]
     assert [(a.va, b.va, adj) for a, b, adj in out if a.va in CONNECTION or b.va in CONNECTION] == [
         (0x45a7b0, 0x45ad30, True), (0x45a7b0, 0x45a6b0, False),
     ]
@@ -282,9 +313,11 @@ def check_slots(slots, rel, starts):
     assert counts.keys() - rel.keys() == imports.keys()
     internal = [slot for slot in counts if slot in rel]
     targets = set(starts['linux'].values())
-    assert {slot: rel[slot] for slot in internal if rel[slot] in targets} == {0x9bb0b8: 0x4780c0}
+    assert {slot: rel[slot] for slot in internal if rel[slot] in targets} == {
+        0x9bb0b8: 0x4780c0, 0x9bc128: 0x5172d0,
+    }
     resolved = sum(counts[slot] for slot in internal)
-    assert (len(counts), sum(counts.values()), resolved) == (161, 1964, 1939), (len(counts), sum(counts.values()), resolved)
+    assert (len(counts), sum(counts.values()), resolved) == (161, 1989, 1964), (len(counts), sum(counts.values()), resolved)
     print(f'Linux RIP-relative sites: {resolved} relative, {sum(counts.values()) - resolved} imported')
 
 
@@ -498,11 +531,13 @@ def render(rows, disjoint):
         calls[machine][va] = list(transfers(a64, code, rel, slots=slots[machine]))
     check_slots(slots, ctx.rel, starts)
     # The fire path and end-turn callback share a state setter slot.
-    # Only the latter call contributes to an inverted pair.
+    # Only the latter call contributes to an inverted pair. The chat call
+    # crosses from SetupControl to GameClient and is also outside the pairs.
     assert sorted((src, edge) for src, found in calls['linux'].items() for edge in found
                   if edge[3] is not None and edge[2] in starts['linux']) == [
         (0x470eb0, (0x471c7e, 'call', 0x4780c0, 0x9bb0b8)),
         (END_TURN, (0x475dc6, 'call', 0x4780c0, 0x9bb0b8)),
+        (0x4c44b0, (0x4c4649, 'call', 0x5172d0, 0x9bc128)),
     ]
 
     assert starts.keys() == PARTIAL.keys()
@@ -510,7 +545,7 @@ def render(rows, disjoint):
     result = ['module\tleft\tright\trole\tadjacent\timage\tleft_va\tright_va\tleft_calls_right']
     baseline = None
     for machine, by_va in starts.items():
-        assert len(set(by_va.values())) == len(entries) == 60
+        assert len(set(by_va.values())) == len(entries) == 63
         if machine == 'linux':
             read, pointer = ctx.read, ctx.rel.__getitem__
         elif machine in ('android', 'windows'):
@@ -536,20 +571,22 @@ def render(rows, disjoint):
             turn_setter = a.va == END_TURN and b.va == 0x4780c0
             expected_slot = 0x9bb0b8 if turn_setter and machine == 'linux' else None
             assert all(op in ('call', 'bl') and slot == expected_slot for _, op, slot in hits)
-            if a.va in CONNECTION:
+            if a.va in CONNECTION or a.va in CLIENT_REQUESTS:
                 assert not hits, (machine, a, b, hits)
             if a.module == 'graphwar_game_state_manager':
                 assert len(hits) == int(turn_setter), (machine, a, b, hits)
             assert not any(dest == x for _, _, dest, _ in calls[machine][y])
             counts.append(len(hits))
             role = 'command_sender' if b.va == 0x3a5660 else 'method'
+            if a.va in CLIENT_REQUESTS:
+                role = 'shared_client_lookup'
             if a.va == END_TURN:
                 role = 'turn_closure'
             sites = ','.join(hex(pc) for pc, _, _ in hits) or '-'
             result.append('\t'.join((a.module, a.method, b.method, role, str(int(adj)),
                                      machine, hex(x), hex(y), sites)))
         if baseline is None:
-            assert (sum(counts), counts.count(0)) == (32, 69)
+            assert (sum(counts), counts.count(0)) == (32, 71)
             baseline = counts
         else:
             assert counts == baseline, (machine, counts, baseline)
