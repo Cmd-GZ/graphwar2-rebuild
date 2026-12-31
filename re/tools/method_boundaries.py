@@ -84,6 +84,13 @@ def project_lines(locations, path):
     return lines, len(ordered), tied
 
 
+def overlapping_lines(left, right):
+    """The state-notification Location is the only shared line in these pairs."""
+    if left == 0x477140 and right in (0x4780c0, 0x470eb0, 0x472470, 0x470840):
+        return {256}
+    return set()
+
+
 def pairs(ix):
     """Reproduce the S/W sequence and verify each source-line range at the instruction level."""
     assert any(f == 'src/math_function.rs' for f, _, _ in ix.locs_of_func(0x4ed670))
@@ -121,21 +128,35 @@ def pairs(ix):
                 stats[key] += 1
             stats['all'] += 1
             if a.rebuilt > b.rebuilt:
-                assert max(a.lines) >= min(b.lines) and a.lines.isdisjoint(b.lines), (a, b)
+                assert max(a.lines) >= min(b.lines), (a, b)
+                common_lines = overlapping_lines(a.va, b.va)
+                assert a.lines & b.lines == common_lines, (a, b)
+                if common_lines:
+                    for va in (a.va, b.va):
+                        assert {c for file, line, c in ix.locs_of_func(va)
+                                if file == path and line == 256} == {26}, hex(va)
                 out.append((a, b, adjacent))
-    expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=129, inverted=7)
+    expected = dict(groups=176, all=1285, original_tie=6, rebuilt_tie=13, forward=128, inverted=8)
     assert files == {1: 122, 2: 33, 3: 19, 5: 1, 9: 1}, files
     assert ties == {0x4bb6b0, 0x4bb0a0, 0x4b9e70}, ties
     print(f'S/W entries by number of project files: {dict(sorted(files.items()))}, {len(ties)} ties')
     assert stats == expected, stats
-    assert len(out) == 39 and sum(adj for _, _, adj in out) == 7
-    # The first Location in the departure callback belongs to collecting
-    # players. Keep the resulting overlaps separate from the original 31.
+    assert len(out) == 60 and sum(adj for _, _, adj in out) == 8
+    # Both connection callbacks include earlier helpers. Check the exact
+    # 21 and 8 new overlaps independently of the original 31 pairs.
+    common = (0x474a10, 0x476830, 0x46f310, 0x470b70, 0x475f50, 0x4754c0, 0x473520)
+    callbacks = {
+        0x477140: (
+            0x4780c0, 0x470eb0, 0x472470, 0x470840, 0x4739c0, 0x473e50, 0x475590,
+            0x476320, 0x4764b0, 0x477410, 0x476730, 0x4765f0, 0x474490, 0x4737a0,
+            *common,
+        ),
+        0x477540: (*common, 0x476a20),
+    }
     assert [(a.va, b.va, adj) for a, b, adj in out
             if a.module == 'graphwar_game_state_manager'] == [
-        (0x477540, va, i == 0) for i, va in enumerate((
-            0x474a10, 0x476830, 0x46f310, 0x470b70, 0x475f50, 0x4754c0, 0x473520, 0x476a20,
-        ))
+        (caller, va, i == 0) for caller, others in callbacks.items()
+        for i, va in enumerate(others)
     ]
     return out
 
@@ -215,9 +236,10 @@ def check_slots(slots, rel, starts):
     assert imports == {0x9ba638: 'memcpy', 0x9ba980: 'close', 0x9baa10: 'bcmp'}, imports
     assert counts.keys() - rel.keys() == imports.keys()
     internal = [slot for slot in counts if slot in rel]
-    assert not set(starts['linux'].values()).intersection(rel[slot] for slot in internal)
+    targets = set(starts['linux'].values())
+    assert {slot: rel[slot] for slot in internal if rel[slot] in targets} == {0x9bb0b8: 0x4780c0}
     resolved = sum(counts[slot] for slot in internal)
-    assert (len(counts), sum(counts.values()), resolved) == (145, 1594, 1574)
+    assert (len(counts), sum(counts.values()), resolved) == (158, 1916, 1894)
     print(f'Linux RIP-relative sites: {resolved} relative, {sum(counts.values()) - resolved} imported')
 
 
@@ -236,14 +258,15 @@ def mac_tables(image):
 
 def mac_code(image, start, tables):
     raw = image.span(start)
-    for loc, size, _ in tables:
-        if start <= loc < start + len(raw):
-            # Only one such table intersects a selected body. Verify the tail
-            # is padding before bounding the linear decoder by the first entry.
-            assert (image.arch, loc, size) == ('x86_64', 0x13298c, 32)
-            padding = raw[loc + size - start:]
-            assert padding and all(i.mnemonic == 'nop' for i in decode(False, padding, loc + size))
-            return raw[:loc - start]
+    chunks = [(loc, size, kind) for loc, size, kind in tables if start <= loc < start + len(raw)]
+    if chunks:
+        # The Intel process and execute_results bodies end with a jump table and padding.
+        (loc, size, kind), = chunks
+        assert image.arch == 'x86_64' and kind == 4
+        assert (start, loc, size) in ((0x12d510, 0x13298c, 32), (0x182d50, 0x183d98, 20))
+        padding = raw[loc + size - start:]
+        assert padding and all(i.mnemonic == 'nop' for i in decode(False, padding, loc + size))
+        return raw[:loc - start]
     return raw
 
 
@@ -362,13 +385,18 @@ def render(rows):
         rel = ctx.rel if machine == 'linux' else {}
         calls[machine][va] = list(transfers(a64, code, rel, slots=slots[machine]))
     check_slots(slots, ctx.rel, starts)
+    # An edge between two right endpoints is not an edge in an inverted pair.
+    assert [(src, edge) for src, found in calls['linux'].items() for edge in found
+            if edge[3] is not None and edge[2] in starts['linux']] == [
+        (0x470eb0, (0x471c7e, 'call', 0x4780c0, 0x9bb0b8))
+    ]
 
     assert starts.keys() == PARTIAL.keys()
     showcase(ctx)
     result = ['module\tleft\tright\trole\tadjacent\timage\tleft_va\tright_va\tleft_calls_right']
     baseline = None
     for machine, by_va in starts.items():
-        assert len(set(by_va.values())) == len(entries) == 41
+        assert len(set(by_va.values())) == len(entries) == 56
         if machine == 'linux':
             read, pointer = ctx.read, ctx.rel.__getitem__
         elif machine in ('android', 'windows'):
@@ -398,7 +426,7 @@ def render(rows):
         assert not any(count for (a, _, _), count in zip(rows, counts, strict=True)
                        if a.module == 'graphwar_game_state_manager')
         if baseline is None:
-            assert (sum(counts), counts.count(0)) == (31, 27)
+            assert (sum(counts), counts.count(0)) == (31, 48)
             baseline = counts
         else:
             assert counts == baseline, (machine, counts, baseline)

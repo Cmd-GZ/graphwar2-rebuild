@@ -367,46 +367,6 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Admits a new connection during unlocked `Setup` if below `MAX_PLAYERS` (sending `GameStateInfo`
-    /// and `GameNameInfo`), kicks it with `ConnectionRemoved` if locked or not in `Setup`, and silently
-    /// ignores it when the room already has 10 players.
-    pub fn handle_new_connection_event(&mut self, event: &GraphwarEvent) {
-        let &GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }) = event else {
-            panic!()
-        };
-        if self.state != GameState::Setup {
-            self.event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::ConnectionRemoved(
-                    ge::ConnectionRemovedEvent {
-                        connection_id,
-                        reason: None,
-                    },
-                ));
-            return;
-        }
-        if self.lock {
-            self.event_queue
-                .borrow_mut()
-                .add_event(GraphwarEvent::ConnectionRemoved(
-                    ge::ConnectionRemovedEvent {
-                        connection_id,
-                        reason: None,
-                    },
-                ));
-            return;
-        }
-        let players =
-            GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules)
-                .unwrap();
-        if players.borrow().get_num_players() >= MAX_PLAYERS as u32 {
-            return;
-        }
-        self.send_game_state_info();
-        self.send_game_name_info();
-        self.players.push(connection_id);
-    }
-
     /// Resets entity life states, clears functions, initializes player and soldier turn queues, and enters `WaitingForFunctions`.
     pub fn start_game(&mut self) {
         let sync_connection_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
@@ -443,11 +403,9 @@ impl GraphwarGameStateManager {
     }
 
     fn send_game_name_info(&self) {
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
-                game_name: self.game_name.clone(),
-            }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::GameNameInfo(ge::GameNameInfoEvent {
+            game_name: self.game_name.clone(),
+        }));
     }
 
     /// Records `FunctionsCalculated` confirmation from `connection_id` during `SynchronizingResults`,
@@ -1196,6 +1154,34 @@ impl GraphwarGameStateManager {
     pub fn request_add_soldier(&mut self, player_id: u32) {
         if self.state == GameState::Setup {
             self.add_soldier_to_player(player_id);
+        }
+    }
+
+    /// Reject locked or active rooms. A full lobby silently ignores a new connection.
+    pub fn handle_new_connection_event(&mut self, event: &GraphwarEvent) {
+        match *event {
+            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id }) => {
+                match self.state {
+                    GameState::Setup => {
+                        if !self.lock {
+                            let player_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlayerManager>(&self.modules).unwrap();
+
+                            if player_manager.borrow().get_num_players() < MAX_PLAYERS as u32 {
+                                self.send_game_state_info();
+                                self.send_game_name_info();
+
+                                self.players.push(connection_id);
+                            }
+                        } else {
+                            self.event_queue.borrow_mut().add_event(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent { connection_id, reason: None }));
+                        }
+                    }
+                    _ => {
+                        self.event_queue.borrow_mut().add_event(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent { connection_id, reason: None }));
+                    }
+                }
+            }
+            _ => panic!(),
         }
     }
 

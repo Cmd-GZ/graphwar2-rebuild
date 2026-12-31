@@ -130,7 +130,7 @@ def mac_copies(img):
     }
 
 
-def source_groups(tag, file, groups):
+def source_groups(tag, file, groups, *, sizes=None):
     """Find Linux function owners by complete sets of panic locations."""
     ctx = Ctx(release_path(releases()[tag], RUST))
     text = ctx.elf.sec(".text")
@@ -149,9 +149,16 @@ def source_groups(tag, file, groups):
         if dst in loc:
             hits.setdefault(ctx.owner(pc), []).append(loc[dst])
     out = {}
+    lengths = dict(ctx.fde_ranges)
+    if sizes is not None:
+        require(sizes.keys() <= groups.keys(), "unknown size constraint")
     for name, keys in groups.items():
-        (owner,) = [p for p, ks in hits.items() if sorted(ks) == sorted(keys)]
-        require(owner and owner in dict(ctx.fde_ranges), (tag, keys))
+        size = None if sizes is None else sizes.get(name)
+        (owner,) = [
+            p for p, ks in hits.items()
+            if sorted(ks) == sorted(keys) and (size is None or lengths.get(p) == size)
+        ]
+        require(owner and owner in lengths, (tag, keys))
         out[name] = owner
     return out
 

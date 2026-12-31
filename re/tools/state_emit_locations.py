@@ -136,10 +136,23 @@ def source_sites(source, previous):
                 if method == name and EVENTS[tag] == m[2]
             ]
             if candidates == [1040, 1044]:
-                condition = re.findall(r"\bif\s+([^{]+)\{", text[:pos])[-1].strip()
-                origin = {"self.lock": 1040, "self.state != GameState::Setup": 1044}[
-                    condition
-                ]
+                start = text.rindex("fn handle_new_connection_event(", 0, pos)
+                before = text[start:m.start()].rstrip()
+                if "match self.state {" in before:
+                    assert re.search(
+                        r"match self\.state\s*\{\s*GameState::Setup => \{\s*if !self\.lock \{",
+                        before,
+                    ), "unexpected admission gate"
+                    if before.endswith("} else {"):
+                        origin = 1040
+                    else:
+                        assert before.endswith("_ => {") and "} else {" in before
+                        origin = 1044
+                else:
+                    condition = re.findall(r"\bif\s+([^{]+)\{", before)[-1].strip()
+                    origin = {"self.lock": 1040, "self.state != GameState::Setup": 1044}[
+                        condition
+                    ]
             else:
                 assert len(candidates) == 1, (loc, method, m[2])
                 origin = candidates[0]
