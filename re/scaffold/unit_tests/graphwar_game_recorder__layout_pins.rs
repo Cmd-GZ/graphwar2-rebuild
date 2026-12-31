@@ -15,7 +15,7 @@
         assert_eq!(offset_of!(GraphwarGameRecorder, events), 0x00);
         assert_eq!(offset_of!(GraphwarGameRecorder, self_weak), 0x18);
         assert_eq!(offset_of!(GraphwarGameRecorder, event_queue), 0x20);
-        assert_eq!(offset_of!(GraphwarGameRecorder, module_container), 0x28);
+        assert_eq!(offset_of!(GraphwarGameRecorder, modules), 0x28);
         assert_eq!(
             offset_of!(GraphwarGameRecorder, last_state),
             OFFSET_LAST_STATE

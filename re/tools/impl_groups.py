@@ -282,6 +282,107 @@ def controls(refs, before, after, plan=FIRST):
     print("Rejected 4 altered player tables")
 
 
+RECURSIVE = (
+    "polish_notation_converter",
+    "PolishNotationConverter",
+    "reorder_recursive",
+)
+LOST = {
+    RECURSIVE: "M",
+    ("graphwar_game_recorder", "GraphwarGameRecorder", "save_game_text"): "M",
+    ("graphwar_game_recorder", "EventInfo", "to_json_line"): "Ms_",
+}
+APPEAR = {
+    ("graphwar_color_manager", "GraphwarColorManager", "set_color"): "M",
+    (
+        "graphwar_entity_effect_manager",
+        "GraphwarEntityEffectManager",
+        "set_entity_effect",
+    ): "M",
+    ("graphwar_game_client", "GraphwarGameClient", "request_start_game"): "M",
+    (
+        "graphwar_game_state_manager",
+        "GraphwarGameStateManager",
+        "report_fired_function",
+    ): "M",
+    ("graphwar_game_state_manager", "GraphwarGameStateManager", "set_turn_count"): "M",
+    ("graphwar_mode_manager", "GraphwarModeManager", "set_axis_mode"): "Ms_",
+    ("graphwar_mode_manager", "GraphwarModeManager", "set_function_mode"): "Ms_",
+    ("graphwar_player_manager", "GraphwarPlayerManager", "add_player"): "M",
+    ("graphwar_soldier_manager", "GraphwarSoldierManager", "add_soldier"): "M",
+    ("graphwar_target_manager", "GraphwarTargetManager", "add_target"): "M",
+}
+
+
+def recorder_delta(refs, before, after):
+    """Keep the common set and the symbol filter fixed; account for each excluded row."""
+    x, a = (refs["m60", arch] for arch in ARCHS)
+    old, new = before.keys(), after.keys()
+    require({k: before[k][0] for k in old - new} == LOST, "recorder missing keys")
+    require({k: after[k][0] for k in new - old} == APPEAR, "recorder added keys")
+    require(
+        len(old) == 366 and all(before[k][0] == after[k][0] for k in old & new),
+        "retained marks",
+    )
+    mac = x.keys() & a.keys()
+    require(
+        (old - new) & mac == {RECURSIVE} and not (new - old) & mac,
+        "changed Mac intersection",
+    )
+    require(
+        x[RECURSIVE][0] == a[RECURSIVE][0] == before[RECURSIVE][0],
+        "previous recursive mark",
+    )
+    common = old & new & mac
+    counts = Counter(after[k][0] == x[k][0] == a[k][0] for k in common)
+    require(counts == {True: 243, False: 77}, counts)
+    return counts
+
+
+def recorder_pair(refs, path):
+    before = player(path / "baseline.so")
+    after = player(path / "candidate.so")
+    result = recorder_delta(refs, before, after)
+    # The strict filter excludes a suffixed name even with one definition.
+    raw = subprocess.check_output(
+        ["llvm-nm", "--defined-only", path / "candidate.so"], text=True
+    )
+    [name] = re.findall(r"^[0-9a-fA-F]+ [tT] (\S*17reorder_recursive\S*)$", raw, re.M)
+    stem = re.sub(r"\.llvm\.[0-9]+$", "", name)
+    require(
+        stem != name
+        and mark(stem, "gw2_rebuild", RECURSIVE) == "M"
+        and mark(name, "gw2_rebuild", RECURSIVE) is None,
+        "recursive LLVM suffix",
+    )
+    first = next(iter(APPEAR))
+    kept = min(before.keys() & after.keys())
+    bad = dict(after)
+    del bad[first]
+    bad[RECURSIVE] = before[RECURSIVE]
+    for candidate in (
+        bad,
+        {**after, kept: ("MsZZ_", 1)},
+        {**after, first: ("MsZZ_", 1)},
+    ):
+        try:
+            recorder_delta(refs, before, candidate)
+        except ValueError:
+            continue
+        raise ValueError("unexpected recorder keys or marks accepted")
+    print(
+        "Recorder direct methods",
+        len(before),
+        "->",
+        len(after),
+        "shared status",
+        result,
+        "separate LLVM suffix",
+        name,
+        "rejected 3 altered tables",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -294,10 +395,15 @@ def main():
     trial.add_argument(
         "--pair", type=Path, help="Linux 1.96 v0 output of the five-module comparison"
     )
+    trial.add_argument(
+        "--recorder", type=Path, help="Linux 1.96 v0 from recorder_write_build.sh"
+    )
     args = parser.parse_args()
     refs = reference()
     actual = summarize(refs).encode()
-    if path := args.pair or args.managers:
+    if args.recorder:
+        recorder_pair(refs, args.recorder)
+    elif path := args.pair or args.managers:
         plan = FIRST if args.pair else MANAGERS
         before = player(path / "baseline.so")
         after = player(path / "candidate.so")

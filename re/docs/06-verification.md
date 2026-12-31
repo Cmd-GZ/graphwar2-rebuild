@@ -25506,3 +25506,72 @@ done
 "$P" -B re/tools/replay_path_pair.py --check "${libs[@]}"
 "$P" -B re/tools/recorder_epoch.py --check "${libs[@]}"
 ```
+
+## 989. 录像事件的序列化位置与历史写入失败路径
+
+〔观测〕对 31 个桌面发行包的 40 个架构切片和 Android 2.0.60 arm64 核对
+`src/graphwar_game_recorder.rs`，共同的四个位置是 `107:105`、`108:41`、`150:81`、`156:74`。
+Linux 2.0.60 的 `save_event`（`0x3d4fa0`）先取时钟模块再借用，`save_game`（`0x3d5740`，Android `0x3d8184`）
+取纪元间隔并在打开文件成功后逐条序列化。34 片有具名入口，12 片 Mac v0 共 78 条含闭包、适配层的记录
+可追到首个固有实现块 `M`。两种计数有交集。
+
+〔推断〕把逐条生成 JSON 和追加换行的循环放回 `save_game`，共用压缩与关闭文件的实现。
+此前玩家版也只在打开成功后才调用文本助手。保留 `save_game_text` 和 `EventInfo::to_json_line`
+接口。〔逐位，限行列值〕§990 六种编译配置的四个位置均从
+`120:18 121:26 173:18 205:37` 变为上述四值。Windows GNU 另有构造位置 `103:14 → 91:14`
+和候选中单独保留的 `212:37`，原版 Windows 2.0.60 此文件只见四处。〔未知〕原文的字段名、
+局部变量拼写及额外位置能否由构建差异解释。行列吻合不能唯一确定源码。
+
+〔观测〕2.0.45 至 2.0.50 的 16 片还保留 `162:61` 和 `163:47`。8 片从 `write_all`
+返回处注入错误。例如 Linux 2.0.47 的 `0x215942 → 0x11c030`，写入和 `try_finish` 失败分别到
+`0x215cd1`、`0x215cfd`。另 8 片从内联循环的 `Crc::update` 后开始，分别检查零进展、
+一字节进展和继续写入，零进展产生 `WriteZero`。Linux 2.0.50 还在 `0x1049f1 → 0x1940f0`
+的写入返回处注入错误。历史片只执行受测分支，替代了结束压缩和析构调用，未制造实际磁盘错误。
+
+〔观测〕Linux 2.0.60 在 `0x3d59c4`、`0x3d59eb` 对应的事件和 tick 写入返回处分别注入
+序列化错误，均到 `0x3d5f19`，定位槽 `0x953300` 指向 `156:74`。两个 Linux 1.96 候选均验证两处。
+1.99.1 只测事件，未见单独可失败的 tick 写入，后者未执行。三种配置各拒绝缺失路径、歧义路径、
+错误字符串指针和错误返回槽四个反例。压缩阶段另测写失败先关闭文件再释放编码器工作区，
+结束压缩失败顺序相反，两者均返回并清空队列。序列化错误停在 panic 入口。
+
+〔观测〕Linux v0 严格筛选的直接方法键由 366 变为 373。两个文本助手退出表，十个方法新入表，
+`PolishNotationConverter::reorder_recursive` 仍有符号，因 `.llvm.<数字>` 后缀不入表。
+与两个 Mac 2.0.60 切片都可比的 320 键中，243 键仍吻合，77 键仍不同。三个篡改表被拒绝。
+C-44 保持开放。
+
+## 990. 复跑录像写入与片段退出
+
+在本节提交的完整研究树，依照 §988 准备工具链及原件。`OUT` 指向新的输出目录。
+构建脚本固定对照提交 `6739ca69`，只替换录像模块。以后复跑可将 `RECORDER_WRITE_REVISION`
+设为本节提交的完整哈希。每个 Linux 库核对 72 项状态转移、20 个连续动作和 3 种错误。
+〔逐位，限压缩内容〕每库 20 份 gzip 载荷吻合。
+
+```bash
+set -e
+P=.reference/venv/bin/python
+for p in linux96 linux96v0 linux99 arm96 arm99 win96; do
+  bash re/tools/recorder_write_build.sh "$p" "$OUT/$p"
+done
+"$P" -B re/tools/recorder_history.py --check --write-pair "$OUT"
+"$P" -B re/tools/recorder_sites.py --check --negative --write-pair "$OUT"
+"$P" -B re/tools/impl_groups.py --check --recorder "$OUT/linux96v0"
+libs=()
+for p in linux96 linux96v0 linux99; do
+  for role in baseline candidate; do
+    f="$OUT/$p/$role.so"
+    libs+=(--player "$f")
+    "$P" -B re/tools/replay_storage_pair.py --check --player "$f"
+    "$P" -B re/tools/replay_record_order.py --check --player "$f"
+  done
+done
+"$P" -B re/tools/recorder_text.py --check --negative "${libs[@]}"
+"$P" -B re/tools/replay_path_pair.py --check "${libs[@]}"
+"$P" -B re/tools/recorder_epoch.py --check "${libs[@]}"
+```
+
+〔观测〕本轮 Linux 录像构建把根对象存入 RBP 并溢出到 `rsp+0x28`，另由 R15 和 R14
+读取偏移 `0x16fc` 的结束 tick。旧探针遇到未知接收者即停止。补验两路时钟调用返回值与结束 tick
+的比较，保留入口路径、录像写入器与回放状态校验。用自备资源的 `player-build,video-codecs`
+客户端目录作为 `VIDEO`，在隔离的 Linux 临时目录运行
+`"$P" -B re/tools/replay_clip_exit_scene.py --check --client "$VIDEO"`。
+原版和复原版首次导出各 19 帧，已有前序状态时各 61 帧，均查到退出后第 1、2 帧。结论限这两组场景。

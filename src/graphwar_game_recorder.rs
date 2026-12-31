@@ -64,22 +64,10 @@ pub struct EventInfo {
 pub struct GraphwarGameRecorder {
     self_weak: Weak<RefCell<GraphwarGameRecorder>>,
     event_queue: Rc<RefCell<GraphwarEventQueue>>,
-    module_container: Weak<RefCell<GraphwarModuleContainer>>,
+    modules: Weak<RefCell<GraphwarModuleContainer>>,
     events: Vec<EventInfo>,
     last_state: Option<GameState>,
 }
-
-#[cfg(target_pointer_width = "64")]
-const _: () = {
-    use core::mem::{offset_of, size_of};
-    type M = GraphwarGameRecorder;
-    assert!(size_of::<M>() == 56);
-    assert!(offset_of!(M, events) == 0);
-    assert!(offset_of!(M, self_weak) == 24);
-    assert!(offset_of!(M, event_queue) == 32);
-    assert!(offset_of!(M, module_container) == 40);
-    assert!(offset_of!(M, last_state) == 48);
-};
 
 #[cfg(not(feature = "player-build"))]
 #[path = "../re/scaffold/replay_recorder_model.rs"]
@@ -95,7 +83,7 @@ impl GraphwarGameRecorder {
             RefCell::new(Self {
                 self_weak: weak.clone(),
                 event_queue,
-                module_container,
+                modules: module_container,
                 events: Vec::new(),
                 last_state: None,
             })
@@ -114,15 +102,15 @@ impl GraphwarGameRecorder {
         }
     }
 
+    /// Append the event before a state change can trigger a save.
     fn save_event(&mut self, event: &GraphwarEvent) {
-        let clock =
-            GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.module_container)
-                .unwrap();
-        let tick = clock.borrow().current_tick;
+        let tick_handler = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(&self.modules).unwrap();
+        let current_tick = tick_handler.borrow().current_tick;
         self.events.push(EventInfo {
             event: event.clone(),
-            tick,
+            tick: current_tick,
         });
+
         if let GraphwarEvent::GameStateInfo(info) = event {
             let state = info.game_state;
             let save = match state {
@@ -138,16 +126,6 @@ impl GraphwarGameRecorder {
                 self.save_game();
             }
         }
-    }
-
-    pub fn save_game_text(&self) -> String {
-        let mut out = String::new();
-        for e in &self.events {
-            let line = e.to_json_line();
-            out.push_str(&line);
-            out.push('\n');
-        }
-        out
     }
 
     /// Save the current buffer, then clear it even if the file could not be opened.
@@ -168,15 +146,18 @@ impl GraphwarGameRecorder {
             use std::time::{SystemTime, UNIX_EPOCH};
 
             DirAccess::make_dir_recursive_absolute(REPLAY_DIR);
-            let name = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_secs()
-                .to_string();
-            let mut path = String::from(REPLAY_DIR);
-            path.push_str(&name);
+
+            let time_since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+            let name = time_since_epoch.as_secs().to_string();
+            let path = String::from(REPLAY_DIR) + &name;
             if let Some(mut file) = FileAccess::open(&path, ModeFlags::WRITE) {
-                self.write_game(|bytes| {
+                let mut text = String::new();
+                for event_info in &self.events {
+                    let event_string = serde_json::to_string(event_info).unwrap();
+                    text.push_str(&event_string);
+                    text.push('\n');
+                }
+                Self::write_text(text, |bytes| {
                     if let Some(bytes) = bytes {
                         let packed: godot::builtin::PackedByteArray = bytes.into_iter().collect();
                         let _ = file.store_buffer(&packed);
@@ -188,8 +169,22 @@ impl GraphwarGameRecorder {
         }
     }
 
+    pub fn save_game_text(&self) -> String {
+        let mut out = String::new();
+        for e in &self.events {
+            let line = e.to_json_line();
+            out.push_str(&line);
+            out.push('\n');
+        }
+        out
+    }
+
+    #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
     pub(crate) fn write_game(&self, store_and_close: impl FnOnce(Option<Vec<u8>>)) {
-        let text = self.save_game_text();
+        Self::write_text(self.save_game_text(), store_and_close);
+    }
+
+    fn write_text(text: String, store_and_close: impl FnOnce(Option<Vec<u8>>)) {
         let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         let bytes = if gzip.write_all(text.as_bytes()).is_ok() {
             gzip.finish().ok()
@@ -199,6 +194,18 @@ impl GraphwarGameRecorder {
         store_and_close(bytes);
     }
 }
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use core::mem::{offset_of, size_of};
+    type M = GraphwarGameRecorder;
+    assert!(size_of::<M>() == 56);
+    assert!(offset_of!(M, events) == 0);
+    assert!(offset_of!(M, self_weak) == 24);
+    assert!(offset_of!(M, event_queue) == 32);
+    assert!(offset_of!(M, modules) == 40);
+    assert!(offset_of!(M, last_state) == 48);
+};
 
 impl EventInfo {
     pub fn to_json_line(&self) -> String {

@@ -33,6 +33,6 @@ impl GraphwarGameRecorder {
         &self.event_queue
     }
     pub fn module_container(&self) -> &Weak<RefCell<GraphwarModuleContainer>> {
-        &self.module_container
+        &self.modules
     }
 }

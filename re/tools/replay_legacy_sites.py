@@ -7,7 +7,9 @@ from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
 from linux_oracle import _require as check
 
 
-def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
+def legacy_196_sites(
+    vm, path, body, target, targets, called, encoder_init, serialization, serde_site
+):
     """Resolve legacy names by their callers, including erased generic arguments."""
     import subprocess
 
@@ -54,8 +56,7 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     save = called(producer, recorder + "save_game")
     drop_pc = called(producer, drop)
     check(drop_pc == called(save, drop), "different recorder event destructors")
-    text = called(save, recorder + "save_game_text")
-    line = called(text, "gw2_rebuild::graphwar_game_recorder::EventInfo::to_json_line")
+    text, line, unwrap = serialization(save, recorder, legacy=True)
     # Distinguish the event and tick map entries via the derived serializer.
     entries = targets(line).intersection(vm.sites("serde::ser::SerializeMap::serialize_entry"))
     event_ser = vm.one(
@@ -84,8 +85,7 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     else:
         check(len(entries) == 2, "expected two map entries")
         [serialize] = [pc for pc in entries if event_ser in targets(pc)]
-    [serde_return] = [i.address + i.size for i in body(line) if target(i) == serialize]
-    check(vm.rd(serde_return, 5) == bytes.fromhex("4885c00f85"), "expected test rax, rax / jne")
+    serde_return = serde_site(serialize, line, unwrap)
 
     # The erased Write::write_all name has several specializations. Follow
     # save_game's actual edge and inject only at the nonempty run_vec call.
@@ -93,7 +93,8 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     gz = "flate2::gz::write::GzEncoder<W>::"
     zio = "flate2::zio::Writer<W,D>::"
     [finish_name] = {
-        n for pc, n in vm.symbols
+        n
+        for pc, n in vm.symbols
         if n in {gz + "try_finish", gz + "finish", zio + "finish"} and pc in targets(save)
     }
     finish = called(save, finish_name)
@@ -108,7 +109,9 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
         check(wrapper[j].mnemonic == "call" and j > 0, "writer finish edge")
         check((wrapper[j - 1].mnemonic, wrapper[j - 1].op_str) == ("mov", "rdi, rbx"))
         check((wrapper[j + 1].mnemonic, wrapper[j + 1].op_str) == ("test", "rax, rax"))
-        check(wrapper[j + 4].mnemonic == "je" and wrapper[j + 5].op_str == "qword ptr [r14 + 8], rax")
+        check(
+            wrapper[j + 4].mnemonic == "je" and wrapper[j + 5].op_str == "qword ptr [r14 + 8], rax"
+        )
     elif finish_name == zio + "finish":
         # GzEncoder::finish and try_finish were both inlined into save_game.
         # The direct Writer::finish still returns a scalar error in RAX.
@@ -118,13 +121,18 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
         check((test.mnemonic, test.op_str) == ("test", "rax, rax"))
         check(tag.mnemonic == "movabs" and tag.op_str.endswith(", 0x8000000000000000"))
         check(branch.mnemonic == "je" and branch.operands[0].imm > spill.address)
-        check(spill.mnemonic == "mov" and spill.op_str.startswith("qword ptr [rsp + ")
-              and spill.op_str.endswith("], rax"), "writer error not saved")
+        check(
+            spill.mnemonic == "mov"
+            and spill.op_str.startswith("qword ptr [rsp + ")
+            and spill.op_str.endswith("], rax"),
+            "writer error not saved",
+        )
     if finish_name in {gz + "finish", zio + "finish"}:
         flush, inner = body(finish), called(finish, run_name)
         [j] = [j for j, i in enumerate(flush) if target(i) == inner]
         check(
-            flush[j].mnemonic == "call" and [(i.mnemonic, i.op_str) for i in flush[j - 3:j]]
+            flush[j].mnemonic == "call"
+            and [(i.mnemonic, i.op_str) for i in flush[j - 3 : j]]
             == [("xor", "edx, edx"), ("mov", "rcx, rbx"), ("mov", "r8d, 4")],
             "expected empty input and FlushCompress::Finish",
         )
@@ -152,7 +160,7 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     elif writer == write_all:
         [index] = indices
         check(
-            [(i.mnemonic, i.op_str) for i in loop[index - 3:index]]
+            [(i.mnemonic, i.op_str) for i in loop[index - 3 : index]]
             == [("mov", "rdx, r13"), ("mov", "rcx, rbx"), ("xor", "r8d, r8d")],
             "expected Write::write_all input and FlushCompress::None",
         )
@@ -169,7 +177,9 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
     failures = set()
     for j in indices:
         attempt, compare, branch = loop[j : j + 3]
-        check(attempt.mnemonic == "call" and compare.mnemonic == "cmp" and compare.op_str == "eax, 2")
+        check(
+            attempt.mnemonic == "call" and compare.mnemonic == "cmp" and compare.op_str == "eax, 2"
+        )
         check(branch.mnemonic == "jne" and branch.operands[0].type == X86_OP_IMM)
         failures.add(branch.operands[0].imm)
     [failure] = failures
@@ -265,7 +275,7 @@ def legacy_196_sites(vm, path, body, target, targets, called, encoder_init):
         rtti=file_check,
         ref_rtti=ref_check,
         unref=called(save, unref_name),
-        panic=called(line, "core::result::unwrap_failed"),
+        panic=called(unwrap, "core::result::unwrap_failed"),
         default=called(pack, elem + "ffi_default"),
         resize=called(pack, elem + "op_resize"),
         index=called(pack, elem + "ffi_index_mut"),
@@ -307,9 +317,7 @@ def register_parser(vm, code, parse_line):
     reg = loaded.operands[0].reg
     check(
         not any(
-            reg in i.regs_access()[1]
-            for i in code
-            if loaded.address < i.address < invoked.address
+            reg in i.regs_access()[1] for i in code if loaded.address < i.address < invoked.address
         ),
         "parser register overwritten",
     )

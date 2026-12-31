@@ -441,6 +441,11 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
     if saved_root is not None or direct_clock is not None:
         names["r13"] = ("r13", "r13d", "r13w", "r13b")
     direct_root = direct_clock is not None and saved_root is None
+    saved_reg = loads[saved_root[0]] if saved_root else None
+    split = saved_reg == "rbp" and direct_clock is not None
+    if split:
+        names.update(rbp=("rbp", "ebp", "bp", "bpl"), rax=("rax", "eax", "ax", "al", "ah"),
+                     r14=("r14", "r14d", "r14w", "r14b"), r15=("r15", "r15d", "r15w", "r15b"))
     proven = set()
 
     def prove(j, reg, visiting, offset=0):
@@ -456,13 +461,19 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
             if loads.get(p) == reg:
                 require(not offset, "target comparison lacks field offset")
                 continue
+            if split and offset and reg in ("r14", "r15") and body[p] == f"lea {reg},[rax+{offset:#x}]":
+                prove(p, "rax", visiting | {key})
+                continue
+            if split and not offset and reg in ("rax", "rbx") and body[p] == f"mov {reg},rbp":
+                prove(p, "rbp", visiting | {key})
+                continue
             if direct_root and offset and body[p] == f"lea r13,[rbx+{offset:#x}]":
                 prove(p, "rbx", visiting | {key})
                 continue
             if offset and body[p] == f"add {reg},{offset:#x}":
                 prove(p, reg, visiting | {key})
                 continue
-            if (saved_root and reg == "r13" and (p, reg, 0) in visiting
+            if (saved_root and reg == saved_reg and (p, reg, 0) in visiting
                     and saved_root[0] < j < p < saved_root[1] and op == "jb"):
                 # This is the signal loop before the spill. Its body has
                 # already been checked backwards. Require the fallthrough
@@ -475,12 +486,12 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
             if m := re.fullmatch(rf"mov {reg},(rbx|rdx|r13)", body[p]):
                 prove(p, m[1], visiting | {key}, offset)
                 continue
-            if reg == "r13" and re.fullmatch(r"xchg QWORD PTR \[rip\+0x[0-9a-f]+\],rbx # .+", body[p]):
+            if reg in ("r13", saved_reg) and re.fullmatch(r"xchg QWORD PTR \[rip\+0x[0-9a-f]+\],rbx # .+", body[p]):
                 # The pending-signal exchange changes RBX and memory, not the root.
                 prove(p, reg, visiting | {key}, offset)
                 continue
             require(
-                (reg in ("rbx", "r13") or op != "call")
+                (reg in ("rbx", "r13", "rbp", "r14", "r15") or op != "call")
                 and op not in ("mul", "div", "idiv", "cdq", "cqo", "leave", "xchg", "push", "pop")
                 and not re.match(r"(?:add|sub|mov|lea) rsp,", body[p])
                 and (op in ("test", "cmp") or not re.match(
@@ -573,7 +584,7 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
                         depth[target] = d
                         todo.append(target)
         require(used == set(depth), "untraced root slot")
-        prove(save, "r13", set())
+        prove(save, saved_reg, set())
 
     def field(pattern):
         pairs = [(j, m[1]) for j, ins in enumerate(body) if (m := re.fullmatch(pattern, ins))]
@@ -590,22 +601,33 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
     if inline_target is not None:
         # Summary and clip each compare the current tick via a borrowed
         # end-tick pointer. Trace both pointers back to the root receiver.
-        owner = "rbx" if direct_root else "r13"
+        owner = "rbx" if direct_root else saved_reg
         checks = [j for j, op in enumerate(body) if op == f"cmp QWORD PTR [{owner}+{writer:#x}],{absent}"]
-        clocks = [j for j, op in enumerate(body) if op == "cmp eax,DWORD PTR [r13+0x0]"]
+        # Another build spills the root from RBP and leaves the two
+        # end-tick pointers in different callee-saved registers.
+        ticks = ("r15", "r14") if split else ("r13", "r13")
+        shape = {"cmp eax,DWORD PTR [r15]", "cmp eax,DWORD PTR [r14]"} if split else {
+            "cmp eax,DWORD PTR [r13+0x0]"
+        }
+        clocks = [j for j, op in enumerate(body) if op in shape]
         require(len(checks) == len(clocks) == 2 and checks[0] < clocks[0] < checks[1] < clocks[1],
                 "expected two recording arms in process")
-        for check, clock in zip(checks, clocks):
+        for check, clock, tick in zip(checks, clocks, ticks):
+            if split:
+                require(body[clock] == f"cmp eax,DWORD PTR [{tick}]", "wrong end-tick arm")
             require(body[check + 1].startswith("je ") and body[clock - 1].startswith("call ")
                     and clock + 1 < len(body) and body[clock + 1].startswith("jae "),
                     "unexpected recording guard")
             if direct_clock is not None:
                 pointer = (f"lea r13,[rbx+{inline_target:#x}]" if direct_root
                            else f"add r13,{inline_target:#x}")
+                if split:
+                    pointer = f"lea {tick},[rax+{inline_target:#x}]"
                 target = only((j for j in range(check, clock) if body[j] == pointer), "end-tick pointer")
                 call = re.fullmatch(rf"call QWORD PTR \[rip\+(0x[0-9a-f]+)\] # {direct_clock:x}(?: .*)?",
                                     body[clock - 1])
-                require((state, empty, replay) == (owner,) * 3 and parents[check + 1] == [check]
+                receivers = ("rbx", "rbp", "rax") if split else (owner,) * 3
+                require((state, empty, replay) == receivers and parents[check + 1] == [check]
                         and any(j > clock + 1 for j in children[check + 1]),
                         "recording guard does not bypass capture")
                 require(call and frame[clock][0] + int(call[1], 16) == direct_clock
@@ -613,7 +635,7 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
                         and parents[clock] == [clock - 1] and parents[clock + 1] == [clock],
                         "unproven recording clock")
             prove(check, owner, set())
-            prove(clock, "r13", set(), inline_target)
+            prove(clock, tick, set(), inline_target)
         return state, empty, replay, owner
     load = rf"mov (r\w+),QWORD PTR \[(r\w+)\+{writer:#x}\]"
     j, owner = only(
@@ -640,12 +662,16 @@ def process_receivers(frame, mode, library=None, writer=None, absent=None, inlin
                     and "push r13" in body[:i], "unsaved recording receiver")
             return late_receivers(frame, {i + 1: reg}, switch_edges(frame, library), mode, writer, absent,
                                   inline_target=inline_target, direct_clock=current_tick_slot(library))
-        require(inline_target is None or (reg == "r13" and library is not None),
+        split = reg == "rbp" and inline_target is not None and library is not None
+        if split:
+            require(all(f"push {r}" in body[:i] for r in ("rbp", "r14", "r15", "rbx")),
+                    "unsaved recording receiver")
+        require(inline_target is None or split or (reg == "r13" and library is not None),
                 "unknown inline recording receiver")
-        if reg != "r13" or library is None:
+        if not split and (reg != "r13" or library is None):
             return (reg,) * 4
-        require(size and int(size[1], 16) >= 16 and body[i + 1] == "mov r13,rdi",
-                "expected root in r13")
+        require(size and int(size[1], 16) >= 16 and body[i + 1] == f"mov {reg},rdi",
+                "expected root in saved register")
         # A borrowed VideoFrame extends the lifetime of the root spill
         # past several temporary slots. In some inlined builds R13 itself
         # reloads the root after each borrow and keeps it for state reads.
@@ -656,13 +682,13 @@ def process_receivers(frame, mode, library=None, writer=None, absent=None, inlin
         require(reader == "rbx" or reused, "unknown spilled state receiver")
         offset = only(
             (int(m[1], 16) for ins in body
-             if (m := re.fullmatch(r"mov QWORD PTR \[rsp\+(0x[0-9a-f]+)\],r13", ins))
+             if (m := re.fullmatch(rf"mov QWORD PTR \[rsp\+(0x[0-9a-f]+)\],{reg}", ins))
              and f"mov {reader},QWORD PTR [rsp+{m[1]}]" in body),
             "root spill shared with state reader",
         )
         require(offset % 8 == 0 and offset + 8 <= int(size[1], 16), "invalid root spill")
         slot = f"[rsp+{offset:#x}]"
-        save = only((j for j, op in enumerate(body) if op == f"mov QWORD PTR {slot},r13"),
+        save = only((j for j, op in enumerate(body) if op == f"mov QWORD PTR {slot},{reg}"),
                     "root spill from r13")
         loads = {i + 1: reg}
         for j, ins in enumerate(body):
@@ -674,7 +700,7 @@ def process_receivers(frame, mode, library=None, writer=None, absent=None, inlin
         require(not reused or set(loads.values()) == {reader}, "mixed state reloads")
         return late_receivers(frame, loads, switch_edges(frame, library), mode, writer, absent,
                               saved_root=(i + 1, save, offset), inline_target=inline_target,
-                              direct_clock=current_tick_slot(library) if reused else None)
+                              direct_clock=current_tick_slot(library) if reused or split else None)
 
     require(inline_target is None, "unknown inline root spill")
     offset = int(saved[1], 16)

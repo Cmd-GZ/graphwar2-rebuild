@@ -13,13 +13,14 @@ import struct
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NamedTuple
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
-from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
-from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
-
-from linux_oracle import REF_DIR, _require as check
+from capstone.x86 import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP, X86_REG_RSP
+from linux_oracle import REF_DIR
+from linux_oracle import _require as check
 from player_machine import AX, CX, DI, DX, IP, SI, SP, Machine, rustc_196
+from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
 REF = REF_DIR / "game/libgraphwarrust.so"
 TAG = 1 << 63
@@ -93,8 +94,13 @@ def godot_method(symbols, targets, owner, method, *, legacy_dependency):
     return hits.pop()
 
 
-def player_sites(vm, path=None):
-    """Resolve each build independently, including duplicated drop and RTTI symbols."""
+class LocalText(NamedTuple):
+    initialized: int
+    rsp_offset: int
+
+
+def site_decoder(vm):
+    """Resolve direct and GOT call sites within the current ELF."""
     cs = Cs(CS_ARCH_X86, CS_MODE_64)
     cs.detail = True
 
@@ -111,6 +117,13 @@ def player_sites(vm, path=None):
             if arg.type == X86_OP_MEM and arg.mem.base == X86_REG_RIP:
                 return vm.relative_slots.get(ins.address + ins.size + arg.mem.disp)
         return None
+
+    return body, target
+
+
+def player_sites(vm, path=None):
+    """Resolve each build independently, including duplicated drop and RTTI symbols."""
+    body, target = site_decoder(vm)
 
     @lru_cache(None)
     def targets(pc):
@@ -146,7 +159,8 @@ def player_sites(vm, path=None):
             crc = method("flate2::crc::Crc", "new")
             check(header < compressor < crc)
             gate = next(
-                i for i in body(encoder)
+                i
+                for i in body(encoder)
                 if i.address > crc and i.mnemonic.startswith(("j", "call", "ret"))
             )
             check(gate.mnemonic == "je" and gate.operands[0].type == X86_OP_IMM)
@@ -155,13 +169,75 @@ def player_sites(vm, path=None):
         check(created < invoke)
         return create, created
 
+    def serialization(save, recorder, *, legacy=False):
+        # Follow one real edge, not the presence of a same-named helper.
+        helper = recorder + "save_game_text"
+        event = "gw2_rebuild::graphwar_game_recorder::EventInfo"
+        vector = "serde_json::ser::to_vec" + ("" if legacy else f"::<{event}>")
+        edges = {n for p, n in vm.symbols if n in (helper, vector) and p in targets(save)}
+        check(len(edges) == 1, ("recorder text route", edges))
+        if helper in edges:
+            text = called(save, helper)
+            line = called(text, (event if legacy else f"<{event}>") + "::to_json_line")
+            return text, line, line
+
+        # String::new now lives in the save frame, after open and before to_vec.
+        code = body(save)
+        line = called(save, vector)
+        [end] = [k for k, i in enumerate(code) if target(i) == line and i.mnemonic == "call"]
+        file = "godot_core::gen::classes::file_access::re_export::FileAccess"
+        name = file + "::open" if legacy else f"<{file}>::open::<&alloc::string::String>"
+        start = call_site(save, name)
+        slots = []
+        for j, op in enumerate(code[: end - 2]):
+            if op.address <= start or op.mnemonic != "mov":
+                continue
+            dst, value = op.operands
+            if dst.type != X86_OP_MEM or dst.mem.base != X86_REG_RSP:
+                continue
+            offset = dst.mem.disp
+            if all(
+                i.mnemonic == "mov" and i.op_str == f"qword ptr [rsp + {offset + k * 8:#x}], {v}"
+                for k, (i, v) in enumerate(zip(code[j : j + 3], (0, 1, 0)))
+            ):
+                slots.append(LocalText(code[j + 3].address, offset))
+        check(len(slots) == 1, ("recorder String initialization", slots))
+        return slots[0], line, save
+
+    def serde_site(serialize, line, unwrap):
+        code = body(line)
+        [j] = [k for k, i in enumerate(code) if target(i) == serialize]
+        call, test, branch = code[j : j + 3]
+        check(call.mnemonic == "call" and (test.mnemonic, test.op_str) == ("test", "rax, rax"))
+        if line == unwrap:
+            check(
+                vm.rd(test.address, 5) == bytes.fromhex("4885c00f85"),
+                "expected test rax, rax / jne",
+            )
+        else:
+            # A separate to_vec must return the same Err to save_game's unwrap.
+            check(branch.mnemonic in ("jne", "je") and branch.operands[0].type == X86_OP_IMM)
+            on_error = (
+                branch.operands[0].imm if branch.mnemonic == "jne" else branch.address + branch.size
+            )
+            [store] = [op for op in code if op.address == on_error]
+            check(
+                (store.mnemonic, store.op_str) == ("mov", "qword ptr [rbx + 8], rax"),
+                "to_vec error",
+            )
+        return test.address
+
     owner = "<gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder>::"
-    if any(name == "gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder::new"
-           for _, name in vm.symbols):
+    if any(
+        name == "gw2_rebuild::graphwar_game_recorder::GraphwarGameRecorder::new"
+        for _, name in vm.symbols
+    ):
         check(path is not None, "require a player path for legacy compiler verification")
         from replay_legacy_sites import legacy_196_sites
 
-        return legacy_196_sites(vm, path, body, target, targets, called, encoder_init)
+        return legacy_196_sites(
+            vm, path, body, target, targets, called, encoder_init, serialization, serde_site
+        )
     backends = (
         "::<gw2_rebuild::graphwar_game_recorder::GameFiles>",
         "::<gw2_rebuild::_scaffold::replay_store::GameFiles>",
@@ -180,9 +256,7 @@ def player_sites(vm, path=None):
     routes = {owner + "record": owner + "save_game"}
     for backend in backends:
         routes[owner + "record_with_storage" + backend] = owner + "save_game" + backend
-    edges = [
-        (p, routes[name]) for p, name in vm.symbols if name in routes and p in targets(event)
-    ]
+    edges = [(p, routes[name]) for p, name in vm.symbols if name in routes and p in targets(event)]
     if edges:
         [(record, save_name)] = edges
     else:
@@ -190,16 +264,18 @@ def player_sites(vm, path=None):
         # edges before accepting the absence of the by-value record call.
         record, save_name = None, owner + "save_game"
         called(event, f"<{event_type} as core::clone::Clone>::clone")
-        called(event, "<alloc::raw_vec::RawVec<gw2_rebuild::graphwar_game_recorder::EventInfo>>::grow_one")
+        called(
+            event,
+            "<alloc::raw_vec::RawVec<gw2_rebuild::graphwar_game_recorder::EventInfo>>::grow_one",
+        )
     save = called(record or event, save_name)
     # Symbol mangling and the codegen version are independent.
     old = rustc_196(vm.binary_file)
     drop_name = "drop_in_place" if old else "drop_glue"
     drop_pc = recorder_drop_site(vm.symbols, targets(record or event), targets(save), drop_name)
 
-    text = called(save, owner + "save_game_text")
-    line = called(text, "<gw2_rebuild::graphwar_game_recorder::EventInfo>::to_json_line")
-    # Depending on inlining, the error reaches to_json_line either through
+    text, line, unwrap = serialization(save, owner)
+    # Depending on inlining, the error reaches the unwrap either through
     # GraphwarEvent::serialize or through the encompassing map entry.
     # The traits lived in serde before the serde_core split.
     event_serializers = {
@@ -213,8 +289,7 @@ def player_sites(vm, path=None):
         )
     }
     [serialize] = {p for p, name in vm.symbols if name in event_serializers and p in targets(line)}
-    [serde_return] = [i.address + i.size for i in body(line) if target(i) == serialize]
-    check(vm.rd(serde_return, 5) == bytes.fromhex("4885c00f85"), "expected test rax, rax / jne")
+    serde_return = serde_site(serialize, line, unwrap)
 
     # The earlier player kept gzip and store_and_close out of line and borrowed
     # a slice. Detect the call graph from the image, independently of CLI role.
@@ -272,10 +347,14 @@ def player_sites(vm, path=None):
     else:
         # Depending on codegen, write_all and write_with_status may each
         # disappear. Require the actual path from save_game to run_vec.
-        status = "<flate2::zio::Writer<alloc::vec::Vec<u8>, flate2::mem::Compress>>::write_with_status"
-        writer = (called(encoder, status) if any(
-            p in targets(encoder) and n == status for p, n in vm.symbols
-        ) else encoder)
+        status = (
+            "<flate2::zio::Writer<alloc::vec::Vec<u8>, flate2::mem::Compress>>::write_with_status"
+        )
+        writer = (
+            called(encoder, status)
+            if any(p in targets(encoder) and n == status for p, n in vm.symbols)
+            else encoder
+        )
         compress_vec = called(writer, "<flate2::mem::Compress as flate2::zio::Ops>::run_vec")
         io_crate = "std" if old else "core"
         error = called(writer, f"<{io_crate}::io::error::Error>::new::<&str>")
@@ -297,6 +376,7 @@ def player_sites(vm, path=None):
         invoke = call_site(encoder, status) if writer != encoder else write
         create, created = encoder_init(encoder, invoke, finish)
         inline = (text, create, created, cmp_.address)
+
     def io_method(owner, method):
         return godot_method(vm.symbols, targets(io), owner, method, legacy_dependency=old)
 
@@ -328,7 +408,7 @@ def player_sites(vm, path=None):
             else None
         ),
         unref=io_method(ref_counted, "unreference"),
-        panic=called(line, "core::result::unwrap_failed"),
+        panic=called(unwrap, "core::result::unwrap_failed"),
         pack=pack,
         inline_pack=inline_pack,
         owned=owned,
@@ -457,19 +537,35 @@ class Recorder(Machine):
             text, create, created, _ = self.inline
 
             def output(u, *_):
-                self.text = u.reg_read(DI)
+                if isinstance(text, LocalText):
+                    self.text = u.reg_read(SP) + text.rsp_offset
+                    check(self.rd(self.text, 24) == words(0, 1, 0), "fresh recorder String")
+                else:
+                    self.text = u.reg_read(DI)
 
             def encoder(u, *_):
                 self.encoder = u.reg_read(DI)
 
             def track(u, *_):
-                self.track_text(self.rq(self.text + 8), self.rq(self.text + 16))
+                addr, length = self.rq(self.text + 8), self.rq(self.text + 16)
+                if isinstance(text, LocalText):
+                    cap = self.rq(self.text)
+                    if length:
+                        check(
+                            0 < length <= cap and self.blocks.get(addr) == (cap, 1),
+                            "live recorder String",
+                        )
+                    else:
+                        check((cap, addr) == (0, 1), "empty recorder String")
+                self.track_text(addr, length)
+                if isinstance(text, LocalText):
+                    check(self.plain.count(b"\n") == self.rq(self.body + 16), "record count")
                 if create is not None:
                     self.track_encoder(self.encoder)
                 else:
                     self.encoder = None
 
-            code(text, output)
+            code(text.initialized if isinstance(text, LocalText) else text, output)
             if create is not None:
                 code(create, encoder)
             code(created, track)
