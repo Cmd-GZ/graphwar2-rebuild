@@ -31,16 +31,30 @@ fn take(queue: &Queue) -> Vec<GraphwarEvent> {
 /// Linux 0x3c1b40 对两队分别累加，人数相同返回 Team1。
 #[test]
 fn pick_team_is_the_fewer_side() {
+    let (manager, _handler, queue) = bound();
+    let table = manager.borrow();
+    let data = table.get_data();
     for team1 in 0u8..12 {
         for team2 in 0u8..12 {
             let mut bytes = Vec::new();
             bytes.extend(std::iter::repeat(0u8).take(team1 as usize));
             bytes.extend(std::iter::repeat(1u8).take(team2 as usize));
+            {
+                let mut rows = data.lock().unwrap();
+                rows.teams.clear();
+                for (index, &side) in bytes.iter().enumerate() {
+                    rows.teams.insert(10 + index as u32, GraphwarTeam::from_byte(side).unwrap());
+                }
+            }
             let want = if team2 < team1 {
                 GraphwarTeam::Team2
             } else {
                 GraphwarTeam::Team1
             };
+            assert_eq!(table.get_most_empty_team(), want, "Team1={team1} Team2={team2}");
+            assert_eq!(counts(&table), (usize::from(team1), usize::from(team2)));
+            assert!(data.try_lock().is_ok());
+            assert!(take(&queue).is_empty());
             assert_eq!(
                 GraphwarTeamManager::pick_team_from(bytes),
                 want,
@@ -48,6 +62,20 @@ fn pick_team_is_the_fewer_side() {
             );
         }
     }
+}
+
+#[test]
+fn poisoned_team_data_stops_before_selection() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    let (manager, _handler, queue) = bound();
+    let data = manager.borrow().get_data();
+    assert!(catch_unwind(|| {
+        let _guard = data.lock().unwrap();
+        panic!("poison the team table");
+    }).is_err());
+    assert!(data.is_poisoned());
+    assert!(catch_unwind(AssertUnwindSafe(|| manager.borrow().get_most_empty_team())).is_err());
+    assert!(take(&queue).is_empty());
 }
 
 #[test]

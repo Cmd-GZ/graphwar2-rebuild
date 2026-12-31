@@ -24164,3 +24164,63 @@ for p in arm96 arm99 linux96 win96; do
 done
 "$P" -B re/tools/hashmap_server_tail.py --check --player "$D/linux96/candidate.so"
 ```
+
+## 939. 自动分队的计数和队伍表重发
+
+### 939.1 玩家申请读取了哪些桶
+
+〔观测〕[逐片记录](../fixtures/team_balance.tsv)从 §928 的 `request_new_player` 进入。Linux 2.0.60 在 `0x473ae0` 调 `0x3c1b40`，持锁在 `0x3c1bd6` 读一字节队伍。释放锁后，`0x473b0c` 调 `0x3c17d0` 写入新玩家。Windows 2.0.60 的选择入口为 `0x1800cdbf0`。41 个切片中 38 个走独立选择入口。Windows 2.0.53 第一包、Mac 2.0.56 ARM 和 Android 2.0.60 在申请体内完成选择。表内这三行的 `call`、`selector` 用零表示无独立调用。
+
+〔观测〕[申请探针](../tools/team_balance_history.py)向 32 桶的队伍表分别放入 0 至 11 个 Team1 和 0 至 11 个 Team2 条目，初始玩家表为空。沿用 §928 的模块查询、固定配色抽取与临时存储。条目总数的奇偶决定走暂存还是主队列。每次选择按桶序读取所有有效队伍值，各一次。空表不读控制字节。选择期间只取一次数据锁，归还后才写新条目。各片另将锁置为中毒，均在读表长之前到达 `107:37` 的失败调用。
+
+〔逐位〕每片 144 次申请，合计 5,904 次，读 64,944 个队伍字节。给定同一初态，两队输入计数、入队前的选择字节与读过的桶号组成的记录逐片同摘要。两队相等时新玩家总进 Team1，只有 Team2 的条目少才进 Team2。真实房间中玩家、士兵各占一项，满员检查另查玩家表，见 §667、§672。这里最多 22 个**实体条目**，不能据此提高房间人数上限。
+
+### 939.2 从比较指令能确定到哪一步
+
+〔观测〕Android `0x4a9a34` 取队伍字节，原值和异或 1 的值分别累加到 `w11` 与 `w10`。`0x4a9ab4` 比较，`0x4a9ab8` 以有符号 `gt` 写结果，`0x4a9b18` 调 `0x498f8c`。玩家源码在锁内按枚举值计数。旧的裸字节累加器 `pick_team_from` 只保留在研究构建，供既有测试直接输入字节。
+
+〔逐位，限指令投影〕[桌面对照](../tools/team_balance_layout.py)只清除指向函数外的 RIP 相对访存位移或直接调用位移。Linux 和 Windows 各遮去 12 处，保留局部分支、寄存器和比较条件。Rust 1.96.0 下，Linux 新实现的 426 字节与原件相同。旧实现同长，偏移 155、162、224 不同。Windows 新实现的 412 字节同原件，旧实现长 414 字节。此投影未证明被遮去的目标相同。
+
+〔观测〕Linux 将计数器改成 `u32` 后仅偏移 224 不同，改成 `usize` 后长 420 字节。取键值对再忽略键与直接取值、`if/else` 与 `match` 均可产生相同的 426 字节投影。〔推断〕选择带符号的 32 位计数器直接解释两平台的比较。〔未知〕原写法、局部变量名及是否显式标类型不能据此唯一确定。
+
+〔观测〕Android 上用 Rust 1.96.0 配 r27-beta2，交叉改变产物种类（`cdylib` 单独或搭配 `rlib`）、代码生成单元数（默认或 7）、内联阈值（默认或 200）。八组中只有单独 `cdylib` 且 7 单元的两组把选择逻辑并入申请体。两组均复得队伍模块十个错误位置。没有据此改动玩家默认构建参数。〔逐位，限指令投影〕两组申请体各 339 条指令，原始指令各有 267 条相同。复核 32 处 `bl` 的 20 组目标和 17 对 `adrp/add` 地址后，仅清除其中的地址位。按 §928 的游戏状态管理器行号差 400 核对位置，另验玩家模块 `66:26`、`74:39` 和队伍模块 `107:37`。索引 308 的中毒析构与原件共用生命、队伍、回合三种实例名，复原库同址还多位置表和工作线程两种实例。此处只比较共同三项并单验新增别名。
+
+〔观测〕同配置的旧实现用 7 单元、阈值 200，有 262 条原始指令相同，清除地址后仍有 11 处差异。改动后两组都消除了零基索引 99、106–108、137 的差异。仍不同的 119、120 是满员路径的加载与返回值置零次序，195、197–199 是释放引用时使用的寄存器。整段未达逐位一致。
+
+### 939.3 事件相同，读序可以不同
+
+〔观测〕[队伍表重发检查](../tools/team_resend_history.py)直入 `send_all_info_events`。每片分别在主队列和暂存队列试 0、1、8 条，主队列从末槽起写。41 片均在持有队伍锁时，逐条检查队列借用、标为独占、读实体编号、读队伍、写入并归还队列。表中地址为模拟器捕获的各操作指令位置。
+
+| 2.0.60 | 检查 | 标独占 | 编号 | 队伍 | 归还 |
+|---|---|---|---|---|---|
+| Linux | `0x3c1dbc` | `0x3c1dd5` | `0x3c1ddd` | `0x3c1de0` | `0x3c1e07` |
+| Windows | `0x1800cde5a` | `0x1800cde74` | `0x1800cde7d` | `0x1800cde80` | `0x1800cdea0` |
+| Mac Intel | `0x380bb` | `0x380d4` | `0x380dc` | `0x380df` | `0x3810f` |
+| Mac ARM | `0x14e358` | `0x14e370` | `0x14e374` | `0x14e378` | `0x14e3a4` |
+| Android | `0x4993e4` | `0x4993f0` | `0x499400` | `0x499404` | `0x499434` |
+
+〔逐位〕按 41 片汇总，246 次成功重发的 738 项均按桶序写入，核对 `TeamInfo` 标签、四字节实体编号及一字节队伍。另有 246 次失败截点。共享或独占借用未归还均止于 `129:30`，未读实体和队伍。锁中毒时先在 `127:37` 失败。未执行错误处理及栈展开。Mac 的互斥服务和队列复制使用模拟器提供的实现。
+
+〔观测〕把条目的解引用移到循环模式 `(&entity_id, &team)`，四份 `early` 产物仍发出相同事件，却均在检查借用后、写独占标记前读取两个字段。Linux 还先读队伍再读编号。基线和保留引用至事件构造处的实现均通过读序检查。已有的 Linux 双库检查（§301）也能区分这个反例。这里没有发现可见的分队或重连结果改变。
+
+复跑时从仓库根执行，`PLAYER` 和 `VIDEO` 为 Linux 1.99.1 两种玩家库路径。[构建脚本](../tools/team_balance_build.sh)取 `c2c67b7e` 的无 `re/` 导出，只替换队伍模块。后续版本可设 `TEAM_BALANCE_REVISION` 为本节提交的完整哈希。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/team_balance_history.py --check
+"$P" -B re/tools/team_resend_history.py --check
+D=$(mktemp -d "$PWD/.reference/team-balance.XXXXXXXX")
+for p in arm96 arm99 linux96 win96; do
+    bash re/tools/team_balance_build.sh "$p" "$D/$p"
+    "$P" -B re/tools/team_balance_history.py --players "$p" "$D/$p"
+    "$P" -B re/tools/team_resend_history.py --players "$p" "$D/$p"
+done
+"$P" -B re/tools/team_balance_layout.py --players "$D"
+for f in "$PLAYER" "$VIDEO"; do
+    "$P" -B re/tools/team_balance_history.py --player linux99 "$f"
+    "$P" -B re/tools/team_resend_history.py --player linux99 "$f"
+    "$P" -B re/tools/team_queue_pair.py --check --player "$f"
+done
+"$P" -B re/tools/team_choice.py --check --player "$PLAYER" --player "$VIDEO"
+"$P" -B re/tools/team_swap_choice.py --check --player "$PLAYER" --player "$VIDEO"
+```

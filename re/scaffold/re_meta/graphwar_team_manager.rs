@@ -56,6 +56,22 @@ pub const SUBSCRIBED_EVENTS: [(&str, usize); 2] = [
 ];
 
 impl GraphwarTeamManager {
+    /// Raw discriminant calculation for comparison with the typed team counts.
+    pub fn pick_team_from<I: IntoIterator<Item = u8>>(bytes: I) -> GraphwarTeam {
+        let mut sum: i32 = 0;
+        let mut flipped: i32 = 0;
+        for byte in bytes {
+            let v = i32::from(byte);
+            sum = sum.wrapping_add(v);
+            flipped = flipped.wrapping_add(v ^ 1);
+        }
+        if sum < flipped {
+            GraphwarTeam::Team2
+        } else {
+            GraphwarTeam::Team1
+        }
+    }
+
     /// Drains outbound wire tags from a standalone test instance not attached to a shared event pump.
     pub fn take_outbox(&mut self) -> Vec<u16> {
         assert_eq!(self.self_weak.strong_count(), 0);

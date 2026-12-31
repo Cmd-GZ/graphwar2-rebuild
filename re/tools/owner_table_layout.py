@@ -20,17 +20,17 @@ LOCATIONS = [(36, 24), (66, 26), (74, 39), (91, 30), (120, 42), (124, 18)]
 OLD = [(45, 17), (77, 14), (88, 18), (99, 13), (107, 18), (124, 39)]
 
 
-def locations(elf, u):
+def locations(elf, u, source=SRC):
     section = elf.sec(".data.rel.ro")
     raw = u.mem_read(section["addr"], section["size"])
     result = []
     for pos in range(0, len(raw) - 23, 8):
-        if raw[pos + 8 : pos + 16] != pack("<Q", len(SRC)):
+        if raw[pos + 8 : pos + 16] != pack("<Q", len(source)):
             continue
         a, _, line, col = unpack("<QQII", raw[pos : pos + 24])
         if (
-            any(lo <= a <= hi - len(SRC) + 1 for lo, hi, _ in u.mem_regions())
-            and bytes(u.mem_read(a, len(SRC))) == SRC
+            any(lo <= a <= hi - len(source) + 1 for lo, hi, _ in u.mem_regions())
+            and bytes(u.mem_read(a, len(source))) == source
         ):
             result.append((line, col))
     return sorted(result)
