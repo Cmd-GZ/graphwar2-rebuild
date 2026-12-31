@@ -19,7 +19,7 @@ from campaign_join import (
     values,
     words,
 )
-from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_REG_RIP
+from capstone.x86_const import X86_OP_IMM, X86_OP_MEM, X86_OP_REG, X86_REG_RIP
 from unicorn.x86_const import UC_X86_REG_RAX
 
 
@@ -52,20 +52,56 @@ def callsite(m, caller, callee):
     return sites[0]
 
 
-def empty_level(m):
-    """Read Option<String>::None from the actual player, not the original's niche."""
-    finish = m.pick("::CommandBusHost>::on_finish_play")
-    empty = {
-        ins.operands[1].imm & ((1 << 64) - 1)
-        for ins in function_insns(m, finish)
-        if ins.mnemonic in ("mov", "movabs")
+def empty_store(m, method, disp, base, value):
+    """Recognize two observed x86-64 Option clears, including partial writes."""
+    code = list(function_insns(m, m.pick(method)))
+    stores = [
+        i
+        for i, ins in enumerate(code)
+        if ins.mnemonic == "mov"
         and ins.operands[0].type == X86_OP_MEM
-        and ins.operands[0].size == 8
-        and ins.operands[0].mem.disp == 0xB0
-        and ins.operands[1].type == X86_OP_IMM
+        and ins.operands[0].mem.disp == disp
+    ]
+    check(len(stores) == 1, (method, hex(disp), stores))
+    [i] = stores
+    store = code[i]
+    dst, src = store.operands
+    check(dst.size == 8 and not dst.mem.index and store.reg_name(dst.mem.base) == base)
+    aliases = {
+        "rbx": {"rbx", "ebx", "bx", "bh", "bl"},
+        "r15": {"r15", "r15d", "r15w", "r15b"},
     }
-    check(len(empty) == 1, ("clear selected level", empty))
-    return empty.pop()
+
+    def writes(reg):
+        return [
+            ins
+            for ins in code[:i]
+            if any(ins.reg_name(r) in aliases[reg] for r in ins.regs_access()[1])
+        ]
+
+    roots = writes(base)
+    check(
+        len(roots) == 1
+        and roots[0].mnemonic == "mov"
+        and roots[0].op_str == f"{base}, rdi"
+    )
+    if src.type == X86_OP_REG:
+        check(store.reg_name(src.reg) == value)
+        # rax is loaded immediately before the store. r15 survives the drop.
+        if value == "rax":
+            load = code[i - 1]
+        else:
+            loads = writes(value)
+            check(len(loads) == 1 and roots[0].address < loads[0].address)
+            [load] = loads
+        check(load.mnemonic == "movabs" and load.operands[0].reg == src.reg)
+        src = load.operands[1]
+    check(src.type == X86_OP_IMM, (method, store.op_str))
+    return src.imm & ((1 << 64) - 1)
+
+
+def empty_level(m):
+    return empty_store(m, "::CommandBusHost>::on_finish_play", 0xB0, "rbx", "r15")
 
 
 class Dispatch(Popup):
@@ -75,7 +111,10 @@ class Dispatch(Popup):
         self.table = m.rd(self.screen, 48)
         self.levels = m.rd(self.manager, 48)
         self.put(
-            self.screen, self.hasher[0], self.s("JoinLevelPopUx") + words(765, 654), string_key=True
+            self.screen,
+            self.hasher[0],
+            self.s("JoinLevelPopUx") + words(765, 654),
+            string_key=True,
         )
         self.decoy = m.rd(self.screen, 48)
         self.cmd = m.alloc(120)
@@ -90,7 +129,10 @@ class Dispatch(Popup):
         self.observe(0x3B0DFD, self.probe)
         self.observe(0x3B34ED, self.probe)
         self.observe(0x4A51C0, self.level)
-        self.observe(0x3B0ECB, lambda u: self.event("level-found", bool(u.reg_read(UC_X86_REG_RAX))))
+        self.observe(
+            0x3B0ECB,
+            lambda u: self.event("level-found", bool(u.reg_read(UC_X86_REG_RAX))),
+        )
 
     def bind_dispatch(self):
         m = self.vm
@@ -145,7 +187,11 @@ class Dispatch(Popup):
 
     def level(self, u):
         table, p, n = values(u, DI, SI, DX)
-        check(table == self.manager and n == len(self.key) and self.vm.rd(p, n) == self.key)
+        check(
+            table == self.manager
+            and n == len(self.key)
+            and self.vm.rd(p, n) == self.key
+        )
         check(p == self.cmd)
         self.selected()
         self.event("level")
@@ -210,7 +256,9 @@ def check_dispatch(vm, key, screen, levels, swap=None):
                     if i == 0:
                         expected.append(("text", i, r["title"]))
                     if i == 1:
-                        expected.append(("text", i, (r["description_len"], r["description_crc32"])))
+                        expected.append(
+                            ("text", i, (r["description_len"], r["description_crc32"]))
+                        )
                     if i == 5 and r["turn_limit"] is not None:
                         value = str(r["turn_limit"])
                         expected.extend(
@@ -264,7 +312,9 @@ def verify(vm, trace):
             extra.update(e[0] for e in events)
             cases[key, before, after] = events
             if trace:
-                print("replace", key, before, after, "visible", ("visible", 1) in events)
+                print(
+                    "replace", key, before, after, "visible", ("visible", 1) in events
+                )
     check(extra["return"] == 6 and extra["visible"] == 2 and extra["lookup"] == 12)
     print("synthetic swaps between population and show", dict(extra))
     return cases

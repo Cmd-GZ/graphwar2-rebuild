@@ -11,9 +11,9 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
-from campaign_dispatch import empty_level
+from campaign_dispatch import empty_level, empty_store
 from campaign_join import function_insns
-from capstone.x86_const import X86_OP_IMM, X86_OP_MEM
+from capstone.x86_const import X86_OP_MEM
 from linux_oracle import ROOT, SHA256
 from player_machine import DI, DX, IP, SI, SP
 from screen_lifetime import (
@@ -39,17 +39,20 @@ def empty_lan(vm):
     """Read the broadcaster's None value before the inlined is_none guard."""
     if isinstance(vm, Original):
         return (1 << 63) + 1  # 0x514eaa
-    ctor = vm.pick("::GraphwarBackend>::new")
-    values = set()
-    for ins in function_insns(vm, ctor):
-        if ins.mnemonic != "mov":
-            continue
-        dst, src = ins.operands
-        if dst.type == X86_OP_MEM and dst.size == 8 and dst.mem.disp == 0x110:
-            if src.type == X86_OP_IMM:
-                values.add(src.imm & MASK)
-    check(len(values) == 1, ("empty LAN broadcaster", values))
-    return values.pop()
+    return empty_store(vm, "::GraphwarBackend>::new", 0x110, "r15", "rax")
+
+
+class PopupPlayer(Player):
+    """Supply time only inside the inlined LAN setup, before its start stub."""
+
+    creating = None
+
+    def host(self, u, name):
+        if name == "clock_gettime" and self.creating is not None:
+            eq(u.reg_read(DI), 1)
+            self.wr(u.reg_read(SI), q(100, 0))
+            return 0
+        return super().host(u, name)
 
 
 class Commands(Registration):
@@ -72,18 +75,25 @@ class Commands(Registration):
         self.previous = previous
         self.replace_holder = False
         self.orig = isinstance(vm, Original)
-        self.entry = 0x3B0830 if self.orig else vm.pick("::GraphwarRootNode>::process_button_pressed")
+        self.entry = (
+            0x3B0830
+            if self.orig
+            else vm.pick("::GraphwarRootNode>::process_button_pressed")
+        )
         self.mode = self.table_ptr + 0xCC
         self.selected = vm.root + 0xB0
         self.none = 1 << 63 if self.orig else empty_level(vm)
         self.be = vm.alloc(0x300)
         vm.wr(self.be, q(3, 1, 0))
-        vm.wq(self.be + 24 + 0x110, empty_lan(vm))
+        self.lan_none = empty_lan(vm)
+        vm.wq(self.be + 24 + 0x110, self.lan_none)
         vm.wq(self.table_ptr + 48, self.be)
         self.client = self.be + 0x1F8
         self.active = False
         self.sites = set()
-        vm.uc.hook_add(UC_HOOK_MEM_WRITE, self.borrow, begin=self.be + 16, end=self.be + 16)
+        vm.uc.hook_add(
+            UC_HOOK_MEM_WRITE, self.borrow, begin=self.be + 16, end=self.be + 16
+        )
         if self.orig:
             # The original calls show_pop_up even on an empty map. In a player
             # it can be inlined, so compare the actual hash / visibility calls.
@@ -104,8 +114,26 @@ class Commands(Registration):
         ]:
             vm.hook(pc if self.orig else name, fn)
         if not self.orig:
-            # The adapter may be inlined into the command. Never enter a network service.
-            vm.hook("::GraphwarBackend>::start_lan_broadcaster", self.lan)
+            # The host hook above is mandatory. Some older callers also enter
+            # a separate backend method when the host wrapper is inlined.
+            method = "::GraphwarBackend>::start_lan_broadcaster"
+            if any(name.endswith(method) for _, name in vm.symbols):
+                # The unit-returning player takes self in rdi. Older Result
+                # builds receive the result slot first and self in rsi.
+                self.unit_lan = any(
+                    ins.mnemonic == "cmp"
+                    and op.type == X86_OP_MEM
+                    and op.size == 8
+                    and not op.mem.index
+                    and ins.reg_name(op.mem.base) == "rdi"
+                    and op.mem.disp == 0x110
+                    for ins in function_insns(vm, vm.pick(method))
+                    for op in ins.operands
+                )
+                vm.hook(method, self.lan)
+            else:
+                vm.watch(vm.pick("::GraphwarLanBroadcasterV6>::new"), self.constructing)
+                vm.hook("::GraphwarLanBroadcasterV6>::start", self.starting)
 
         hashes = (
             [0x47DAA0]
@@ -126,9 +154,24 @@ class Commands(Registration):
             eq(self.e.rq(self.be + 16), self.initial + 1)
         self.opened.append(name)
 
-    def lan(self, u):
-        eq((u.reg_read(SI), self.e.rq(self.be + 16)), (self.be + 24, MASK))
+    def constructing(self, u, *_):
+        eq(
+            (self.cmd, self.e.creating, self.e.rq(self.be + 16)),
+            ("cancel_join_ip", None, MASK),
+        )
+        self.e.creating = u.reg_read(DI)
+
+    def starting(self, u):
+        eq((u.reg_read(DI), self.e.rq(self.be + 16)), (self.e.creating, MASK))
+        self.e.creating = None
         self.e.log.append(("lan",))
+
+    def lan(self, u):
+        owner = u.reg_read(DI if self.unit_lan else SI)
+        eq((owner, self.e.rq(self.be + 16)), (self.be + 24, MASK))
+        self.e.log.append(("lan",))
+        if self.unit_lan:
+            return
         dst = u.reg_read(DI)
         self.e.wr(dst, bytes(32))
         return dst
@@ -163,7 +206,10 @@ class Commands(Registration):
         eq((self.cmd, self.answer), ("add_bot", 1))
         actual = self.e.rq(self.be + 16)
         expected = self.initial + int(not self.previous)
-        check(actual == expected, (POPUP, "backend borrow", actual, "expected", expected, self.e.log))
+        check(
+            actual == expected,
+            (POPUP, "backend borrow", actual, "expected", expected, self.e.log),
+        )
 
     def read(self):
         eq(self.e.rq(self.selected), self.none)
@@ -182,6 +228,10 @@ class Commands(Registration):
             self.visible.discard(name)
 
     def layout(self, seed, items):
+        if not self.orig:
+            eq(self.e.creating, None)
+        # Each layout uses a fresh backend without a broadcaster.
+        self.e.wq(self.be + 24 + 0x110, self.lan_none)
         self.zero_capacity(seed)
         _, self.order = self.collect(items)
         self.keys = dict(self.order)
@@ -333,7 +383,15 @@ def verify(vm, previous=False, trace=False):
     eq(
         counts,
         Counter(
-            borrow=336, leader=56, hash=66, rtti=894, set=792, get=102, lan=8, broker=8, request=48
+            borrow=336,
+            leader=56,
+            hash=66,
+            rtti=894,
+            set=792,
+            get=102,
+            lan=8,
+            broker=8,
+            request=48,
         ),
     )
     print("entry", hex(host.entry), "add_bot sites", sorted(host.sites))
@@ -344,7 +402,9 @@ def verify(vm, previous=False, trace=False):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--check", action="store_true", required=True)
-    ap.add_argument("--previous", type=Path, help="expect early release before AddBotPopUp")
+    ap.add_argument(
+        "--previous", type=Path, help="expect early release before AddBotPopUp"
+    )
     ap.add_argument("--player", type=Path, help="require the reference event order")
     ap.add_argument("--trace", action="store_true")
     args = ap.parse_args()
@@ -353,7 +413,7 @@ def main():
     print("Linux reference", SHA256)
     ref = verify(Original(), trace=args.trace)
     if args.previous:
-        old = verify(Player(args.previous), previous=True, trace=args.trace)
+        old = verify(PopupPlayer(args.previous), previous=True, trace=args.trace)
         eq(ref.keys(), old.keys())
         diff = Counter()
         for k, (log, visible) in ref.items():
@@ -367,7 +427,7 @@ def main():
         eq(diff, Counter(hit=20, miss=10))
         print("previous early release", dict(diff), "same final visibility")
     if args.player:
-        now = verify(Player(args.player), trace=args.trace)
+        now = verify(PopupPlayer(args.player), trace=args.trace)
         eq(ref.keys(), now.keys())
         for k, v in ref.items():
             check(v == now[k], (k, v, now[k]))

@@ -261,5 +261,5 @@ python3 tools/coverage_matrix.py           # 重新生成 TSV 与本页
 |---|---|
 | `libgraphwarrust.so` | `9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187` |
 | `analysis/funcstarts_ghidra_va.pkl` | `b9bba35bbca95ce1040109b0a711cf77d0ff2d678b7e0b5f7220db588df74c3a` |
-| `src/` 树（83 个文件、1617 条 `fn`） | `e016b8d3cdda78c7d22c08d16da084bd3c4b974de78b3da2ae12adfc63255a08` |
+| `src/` 树（83 个文件、1617 条 `fn`） | `c67b7ae1c2feddf7776336683346e8e443e235c3bd7dcfa00a1639dbc92324a8` |
 

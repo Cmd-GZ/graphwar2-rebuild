@@ -190,18 +190,16 @@ impl SoldierBotData {
         (std::mem::take(&mut self.population), self.through_obstacles)
     }
 
-    /// Updates soldier memory with a newly evolved population and adjusts `through_obstacles`.
+    /// Compares the already selected winner with the previous one before replacing it.
     /// Enables obstacle carving if the formatted winning expression repeats, and clears it only
     /// when a distinct winner achieves positive net hits with zero obstacle collisions.
-    pub(crate) fn update(&mut self, population: Vec<FunctionResult>) {
-        let winner = &population[0];
+    pub(crate) fn update_winner(&mut self, winner: &FunctionResult) {
         if self.winner.function.to_string() == winner.function.to_string() {
             self.through_obstacles = true;
         } else if (winner.hits as i32) > 0 && winner.esi == 0 {
             self.through_obstacles = false;
         }
         self.winner = winner.clone();
-        self.population = population;
     }
 }
 
@@ -434,7 +432,8 @@ impl GraphwarComputerPlayerManager {
                 let winner = population.first().unwrap();
                 let function = winner.function.to_string();
                 if let Some(slot) = bot.soldiers.get_mut(&thread.soldier_id) {
-                    slot.update(population);
+                    slot.update_winner(winner);
+                    slot.population = population;
                 } else {
                     bot.soldiers.insert(thread.soldier_id, SoldierBotData::first(winner.clone()));
                 }

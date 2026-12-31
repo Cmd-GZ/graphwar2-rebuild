@@ -1165,7 +1165,9 @@ impl OfflineMatch {
         };
         if let Some(winner) = out.survivors.first() {
             if let Some(memory) = self.ai_pops.get_mut(&key) {
-                memory.update(out.survivors.clone());
+                let population = out.survivors.clone();
+                memory.update_winner(winner);
+                memory.population = population;
             } else {
                 self.ai_pops.insert(key, SoldierBotData::first(winner.clone()));
             }

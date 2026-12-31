@@ -25160,3 +25160,62 @@ for client in "$PLAYER" "$VIDEO_PLAYER"; do
   "$P" -B re/tools/audio_frame_scene.py --check --ui-only --client "$client"
 done
 ```
+
+## 972. 六档机器人请求在哪些地方分开
+
+〔观测〕[按钮探针](../tools/root_bot_sites.py)执行桌面 31 份发行库的 40 个架构映像和 Android 2.0.60。分别传入 `add_bot_0` 到 `add_bot_5`，后端借用计数初值取 0、1、−1。空闲时取客户端并置独占标记，按档传 3、10、25、100、250、1000。另两种初值均保留原计数，走该档的同一失败点。每个映像都有六个请求指令位置和六个借用失败指令位置，各自指向一个共同入口。只运行到调用前，未触发异常或联网。各版 `graphwar_root_node.rs` 的六条失败位置每档递增四行。
+
+| 版本 | 映像 | 第一档行列 | 根对象指向后端所有者的偏移 | 从所有者到客户端的偏移，Windows 另加 8 |
+|---|---:|---|---|---:|
+| 45 至 50 | 16 | 255:30 | `0x15e8` | 456 |
+| 53 两包与 54 | 12 | 286:30 | `0x1638` | 504 |
+| 56 与 57 | 8 | 310:30 | `0x1668` | 504 |
+| 60 | 5 | 321:30 | `0x1668` | 504 |
+
+〔观测〕Linux 2.0.60 从 `0x3b0830` 进入，依次在 `0x3b31bb`、`0x3b3679`、`0x3b397a`、`0x3b3eb9`、`0x3b40d9`、`0x3b41f1` 请求 `0x516970`，失败目标 `0x9252f0`。Android 为 `0x3a6d48 → 0x408e7c`。请求内容另由 [64 行对照](../tools/add_bot_oracle.py) 核对。`host_buttons.py` 的 `add_bot_6` 归后端处理。复原端另测了七个非标准写法，未给其余六个补记原件观测。
+
+〔观测〕六种玩家构建的旧库均只剩一个报错位置 `1726:22`、一个请求点和一个失败点。分开命令并传递调用者位置后，中间库都保留六个报错位置，从 `632:18` 起，两个调用点仍各只有一个。仅再对根对象具体适配方法指定强制内联，六库才均分成六处请求和六处失败。合计 354 档、1,062 条轨迹，五种篡改检查均被拒绝。〔推断〕分别写出六档可解释这些位置。〔未知〕原版采用的匹配语法、有没有宏和内联属性。复原端的属性只约束适配层，不能据此认定原件也使用了这个属性。
+
+## 973. 保存上一轮结果时还会不会再取种群首项
+
+〔观测〕[Tick 探针](../tools/bot_winner_source.py)为一个机器人安排一个活跃接收端，并预置同一名士兵的记忆。Linux 2.0.60 `0x4785f0` 在 `0x4786c2` 轮询。返回空种群时，在任何格式化之前到达 `0x478e8b → 0x925410`，对应 `graphwar_computer_player_manager.rs:221:72`。非空时 `0x478727` 格式化本次首项，`0x478756` 查表取哈希，`0x4789b3`、`0x4789dc` 依次格式化旧胜者、本次同一个首项。探针代答轮询、哈希和前两次格式化，停在第三次格式化入口或失败调用前。
+
+〔观测〕在第一次格式化或哈希调用时，只改模拟器中轮询结果的长度或数据指针，合成四个干预组。连同原样及初始空种群，每个映像六组。41 个发行映像共 246 组，在首轮格式化开始到上述停止点之间均未再读轮询输出头。本次胜者仍来自第一次选中的对象。205 个相反路径断言均被拒绝。至 56 为止的 32 个映像在本文件多一条 `369:35` 位置，不能把它当作第二次取首项。未模拟线程并发改写，亦不能从这个区间推断后续搬移不读种群。
+
+〔观测〕六个旧玩家库首次空值位置 `434:49`。已有记忆时又读长度和指针。中途清空会落到 `197:33` 的越界检查，替换指针会改变第三次格式化的对象。修订后把首次选中的引用交给记忆更新，再移动种群，首次位置 `432:49`，两种干预都与原件同判。六库各侧实跑 36 组并各拒绝 30 个反向断言。Linux 的正常结果另跑 [九组记忆对照](../tools/bot_result_memory.py)。〔推断〕`update_winner` 是给比较与克隆这段操作起的名字。〔未知〕原版是否有独立辅助方法及其签名。
+
+## 974. 弹窗命令对照如何适应两种编译结果
+
+〔观测〕Linux 的 1.96.0 v0 玩家库用寄存器写回空关卡、空局域网广播器。1.99.1 用符号扩展的立即数。工具从实际库的 `on_finish_play` 和后端构造读取，限定所有者来源、目标字段、写宽和唯一写入。前者的两个空值分别为 `0x8000000000000000` 和 `0x8000000000000001`。后者分别为 `−1` 和 `−2` 的 64 位表示。
+
+〔观测〕本批 1.96.0 v0 候选在 `0x3eab04` 比较 `[rdi+0x110]`。当前玩家版的广播启动返回单元，首参为后端。工具原先只按带返回槽的构建校验第二个寄存器。1.99.1 已内联后端启动，工具在构造期间代答单调时钟，核对构造与启动对象相同及后端独占后，截停真正的服务启动。每套场景布局以空广播器开始。这些是[命令对照器](../tools/root_popup_commands.py)的适配，未调整游戏的服务行为。
+
+〔观测〕两种 Linux 配置各三份库和完整仓库的普通、录像玩家库，各对照原件 272 条弹窗序列与 174 条关卡命令。每份弹窗序列有 336 次借用标记写入、56 次房主查询、48 次加机器人请求和 8 对服务启动。合成指令另验四个正例并拒绝 28 个反例。〔未知〕本节不验证真实网络、Godot 回调重入或旧返回槽构建。
+
+## 975. 复跑机器人调用与弹窗检查
+
+源基线为 `e112217d`。后续复跑请将 `BOT_CALL_REVISION` 设为本节修订的完整提交号。每个构建目录须为新路径。`--previous` 可另传旧版六配置的 `candidate` 目录矩阵，不能代替新矩阵。另两份整库见下方的 `PLAYER`、`VIDEO_PLAYER`。
+
+```bash
+set -eu
+P=.reference/venv/bin/python
+OUT=$(mktemp -d "$PWD/.reference/bot-calls.XXXXXXXX")
+for p in linux99 linux96 linux96v0 arm96 arm99 win96; do
+  bash re/tools/bot_call_build.sh "$p" "$OUT/$p"
+done
+"$P" -B re/tools/root_bot_sites.py --check --players "$OUT"
+"$P" -B re/tools/bot_winner_source.py --check --negative --players "$OUT"
+"$P" -B re/tools/add_bot_oracle.py --check --history
+"$P" -B re/tools/host_buttons.py --check
+"$P" -B re/tools/bot_profile_sites.py --check
+for role in baseline shared candidate; do
+  "$P" -B re/tools/bot_result_memory.py --check \
+    --player "$OUT/linux99/$role.so" --player "$OUT/linux96v0/$role.so"
+done
+for t in root_popup_commands campaign_dispatch; do
+  for so in "$OUT"/{linux99,linux96v0}/{baseline,shared,candidate}.so "$PLAYER" "$VIDEO_PLAYER"; do
+    "$P" -B "re/tools/$t.py" --check --player "$so"
+  done
+done
+PYTHONPATH=re/tools "$P" -B -m unittest test_popup_inputs
+```

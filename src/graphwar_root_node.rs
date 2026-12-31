@@ -508,6 +508,7 @@ pub trait CommandBusHost {
     fn on_stop_lan_broadcaster(&mut self) {}
     fn on_start_server_broker_handler(&mut self) {}
     fn on_stop_server_broker_handler(&mut self) {}
+    #[track_caller]
     fn on_request_add_bot(&mut self, _strength: u32) {}
     fn on_join_address(&mut self) -> Option<std::net::SocketAddr> {
         None
@@ -627,9 +628,28 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             }
             host.on_finish_play(true);
         }
-        ButtonCommand::AddBotTier(tier) => {
-            let strength = ADD_BOT_STRENGTHS[tier as usize];
-            host.on_request_add_bot(strength);
+        ButtonCommand::AddBotTier(0) => {
+            host.on_request_add_bot(ADD_BOT_STRENGTHS[0]);
+            host.on_show_screen(Screen::GameSetup);
+        }
+        ButtonCommand::AddBotTier(1) => {
+            host.on_request_add_bot(ADD_BOT_STRENGTHS[1]);
+            host.on_show_screen(Screen::GameSetup);
+        }
+        ButtonCommand::AddBotTier(2) => {
+            host.on_request_add_bot(ADD_BOT_STRENGTHS[2]);
+            host.on_show_screen(Screen::GameSetup);
+        }
+        ButtonCommand::AddBotTier(3) => {
+            host.on_request_add_bot(ADD_BOT_STRENGTHS[3]);
+            host.on_show_screen(Screen::GameSetup);
+        }
+        ButtonCommand::AddBotTier(4) => {
+            host.on_request_add_bot(ADD_BOT_STRENGTHS[4]);
+            host.on_show_screen(Screen::GameSetup);
+        }
+        ButtonCommand::AddBotTier(5) => {
+            host.on_request_add_bot(ADD_BOT_STRENGTHS[5]);
             host.on_show_screen(Screen::GameSetup);
         }
         ButtonCommand::SaveClip => {
@@ -764,7 +784,8 @@ pub fn process_button_pressed<'a, H: CommandBusHost + ?Sized>(
             host.on_toggle_view_functions();
             host.on_plane_update_entities();
         }
-        ButtonCommand::BackendStartGame
+        ButtonCommand::AddBotTier(_)
+        | ButtonCommand::BackendStartGame
         | ButtonCommand::BackendFire
         | ButtonCommand::Unhandled(_) => {
             host.on_backend_button_pressed(cmd);
@@ -1722,6 +1743,7 @@ impl CommandBusHost for GraphwarRootNode {
         self.backend.borrow_mut().stop_server_broker_handler();
     }
 
+    #[inline(always)]
     fn on_request_add_bot(&mut self, strength: u32) {
         self.backend.borrow_mut().request_add_bot(strength);
         #[cfg(not(feature = "player-build"))]

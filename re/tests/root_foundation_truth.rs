@@ -725,6 +725,12 @@ fn command_bus_executes_key_branches_and_edge_cases() {
         assert_eq!(rec.ops, vec![format!("add_bot:{strength}"), "screen:GameSetup".into()]);
     }
 
+    for key in ["add_bot_6", "add_bot_255", "add_bot_256", "add_bot_", "add_bot_00", "ADD_BOT_0", "add_bot_-1"] {
+        rec.ops.clear();
+        assert_eq!(process_button_pressed(&mut st, &mut rec, key), ButtonCommand::Unhandled(key));
+        assert_eq!(rec.ops, [format!("backend:{key}")]);
+    }
+
     // 4) join_join_ip 合法 SocketAddr 连接；非法地址静默无操作
     rec.ops.clear();
     rec.join_ip = "not-an-addr".into();
