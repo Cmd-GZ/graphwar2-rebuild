@@ -4,6 +4,7 @@
 The two original ELF files are mandatory. --player checks equal machine write
 order. --inlined checks the alternate three inlined ARM64 write sequences.
 --inline-lock-first requires an inlined ARM64 dispatch that stores the lock first.
+--inline-queue requires separate ARM64 setters with queue insertion inlined.
 All clients are constructed in memory. No hook replaces a called method.
 """
 
@@ -45,9 +46,12 @@ class BorrowConflict(Exception):
     """Stop when the guest reaches core::cell::panic_already_borrowed."""
 
 
-def check_image(arm, path=None, inline=False, lock_first=False, *, observe=None):
+def check_image(
+    arm, path=None, inline=False, lock_first=False, *, observe=None, inline_queue=False
+):
     assert arm or not inline, "only ARM64 allows alternate order"
     assert not lock_first or inline
+    assert not inline_queue or (path and arm and not inline)
     field_first = inline and not lock_first
     g = (ArmRoom if arm else LinuxRoom)(path)
     r0, r1, pc = (
@@ -76,7 +80,9 @@ def check_image(arm, path=None, inline=False, lock_first=False, *, observe=None)
         hex(add),
         "dispatch",
         hex(g.remote),
-        "inlined lock first"
+        "queue inlined"
+        if inline_queue
+        else "inlined lock first"
         if lock_first
         else "inlined order"
         if inline
@@ -109,12 +115,29 @@ def check_image(arm, path=None, inline=False, lock_first=False, *, observe=None)
         return unpack("<QQq", g.rd(rc, 24))
 
     def watch(u, op, p, n, v, _):
+        nonlocal before_count
         sites.append(hex(u.reg_read(pc)))
         if op == UC_MEM_READ:
             assert n == 1
             trace.append(("read", p - (m + 24)))
         elif p == q + 16:
             assert n == 8
+            if inline_queue and before_count is not None and v == 0:
+                # No add_event entry. Inspect the new payload just before the
+                # queue borrow is returned, before running any subscriber.
+                assert g.rq(q + 16) == 2 * HIGH - 1 and refs() == (
+                    2,
+                    4 if replaying else 3,
+                    -1,
+                )
+                packets = queued()
+                assert len(packets) == before_count + 1
+                tag, byte = packets[-1]
+                assert state()[FIELDS[tag][0]] == byte
+                trace.append(("inserted", tag, byte))
+                before_count += 1
+                if changing and tag == 45:
+                    g.wr(m + 24, b"\x02\x01\x00")
             trace.append(("queue", v))
         elif p >= m + 24:
             assert n == 1
@@ -126,6 +149,7 @@ def check_image(arm, path=None, inline=False, lock_first=False, *, observe=None)
     def publish(u, *_):
         if not active:
             return
+        assert not inline_queue or before_count is None, "unexpected direct queue call"
         p = u.reg_read(r1)
         tag, byte = event(p)
         assert u.reg_read(r0) == q + 24 and g.rq(q + 16) == 2 * HIGH - 1
@@ -197,7 +221,8 @@ def check_image(arm, path=None, inline=False, lock_first=False, *, observe=None)
     end = ("queue", 0)
 
     def dispatch(tag, value):
-        nonlocal replaying
+        nonlocal replaying, before_count
+        before_count = len(queued()) if inline_queue else None
         replaying = tag == 5
         buf = g.alloc(72)
         g.wr(buf, pack("<QI60x", HIGH + tag, value))
@@ -214,11 +239,15 @@ def check_image(arm, path=None, inline=False, lock_first=False, *, observe=None)
         return [up] + ([wr, lock] if field_first else [lock, wr])
 
     def drain(expected):
+        nonlocal before_count
+        before_count = None
         assert refs() == (1, 3, 0) and queued() == expected and not g.rq(q + 16)
         g.invoke(g.pump, g.handler)
         assert refs() == (1, 3, 0) and queued() == [] and not g.rq(q + 16)
 
     changing = replaying = False
+    before_count = None
+    marker = "inserted" if inline_queue else "add"
     for tag, (index, count) in FIELDS.items():
         for value in range(count):
             expected = list(state())
@@ -227,7 +256,7 @@ def check_image(arm, path=None, inline=False, lock_first=False, *, observe=None)
                 dispatch(tag, value)
                 assert state() == tuple(expected)
                 actual = (
-                    prefix(tag, value) + [begin, ("add", tag, value), end] + release
+                    prefix(tag, value) + [begin, (marker, tag, value), end] + release
                 )
                 assert trace == actual, ("downstream order", tag, trace, actual, sites)
                 if arm:
@@ -261,7 +290,7 @@ def check_image(arm, path=None, inline=False, lock_first=False, *, observe=None)
         for tag, byte in events:
             read = ("read", FIELDS[tag][0])
             expected += ([read, begin] if arm else [begin, read]) + [
-                ("add", tag, byte),
+                (marker, tag, byte),
                 end,
             ]
         expected += release + [("rc", 8, 3)]
@@ -311,18 +340,22 @@ def main():
     p.add_argument("--player", action="append", default=[], type=Path)
     p.add_argument("--inlined", action="append", default=[], type=Path)
     p.add_argument("--inline-lock-first", action="append", default=[], type=Path)
+    p.add_argument("--inline-queue", action="append", default=[], type=Path)
     args = p.parse_args()
     if not __debug__:
         p.error("run without -O")
-    targets = player_elf_machines(args.player, args.inlined, args.inline_lock_first)
+    targets = player_elf_machines(
+        args.player, args.inlined, args.inline_lock_first, args.inline_queue
+    )
     for arm in (False, True):
         check_image(arm)
-    for path in args.player + args.inlined + args.inline_lock_first:
+    for path in args.player + args.inlined + args.inline_lock_first + args.inline_queue:
         check_image(
             targets[path] == 183,
             path,
-            path not in args.player,
+            path in args.inlined or path in args.inline_lock_first,
             path in args.inline_lock_first,
+            inline_queue=path in args.inline_queue,
         )
 
 

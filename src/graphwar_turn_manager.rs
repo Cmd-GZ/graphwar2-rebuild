@@ -221,11 +221,14 @@ impl GraphwarTurnManager {
     pub fn set_turn_mode(&mut self, mode: TurnMode) {
         let mut data = self.data.lock().unwrap();
         data.mode = mode;
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent {
-                turn_mode: data.mode,
-            }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::TurnModeInfo(ge::TurnModeInfoEvent { turn_mode: data.mode }));
+    }
+
+    pub(crate) const fn get_next_turn_mode(mode: TurnMode) -> TurnMode {
+        match mode {
+            TurnMode::SequentialTurns => TurnMode::SimultaneousTurns,
+            TurnMode::SimultaneousTurns => TurnMode::SequentialTurns,
+        }
     }
 
     pub fn get_turn_mode(&self) -> TurnMode {

@@ -32,6 +32,7 @@ def captures(path, methods):
 
 
 def project(image, expected):
+    expected = [(GS.decode(), *loc) if len(loc) == 2 else loc for loc in expected]
     img, pc, ops, names = image
     words = [int.from_bytes(w.bytes, "little") for w in ops]
     calls = []
@@ -53,15 +54,14 @@ def project(image, expected):
             )
             addr = w.operands[1].imm + nxt.operands[2].imm
             source, line, col = field(img.vm, addr)
-            require(source == GS.decode(), "wrong file")
-            locs.append((i, line, col))
+            locs.append((i, (source, line, col)))
             words[i] &= 0x9F00001F
             words[i + 1] &= ~(0xFFF << 10)
     require(
-        Counter((a, b) for _, a, b in locs) == Counter(expected),
+        Counter(item for _, item in locs) == Counter(expected),
         ("locations", locs, expected),
     )
-    return words, calls, [(i, expected.index((a, b))) for i, a, b in locs]
+    return words, calls, [(i, expected.index(item)) for i, item in locs]
 
 
 def compare(before, after):

@@ -20,7 +20,7 @@ use crate::graphwar_soldier_manager::GraphwarSoldierManager;
 use crate::graphwar_target_manager::GraphwarTargetManager;
 use crate::graphwar_team_manager::{GraphwarTeam, GraphwarTeamManager};
 use crate::graphwar_tick_handler::GraphwarTickHandler;
-use crate::graphwar_turn_manager::{GraphwarTurnManager, TurnMode};
+use crate::graphwar_turn_manager::GraphwarTurnManager;
 use crate::weak_caller::WeakCaller;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -453,22 +453,20 @@ impl GraphwarGameStateManager {
     }
 }
 
-/// Cyclic transition table for `request_axis_mode_change` (`NoAxis -> EveryUnit -> EveryFive -> OnlyMain -> NoAxis`).
 pub const AXIS_MODE_CHANGE: [AxisMode; 4] = [
-    AxisMode::EveryUnit,
-    AxisMode::NoAxis,
-    AxisMode::OnlyMain,
-    AxisMode::EveryFive,
+    GraphwarModeManager::get_next_axis_mode(AxisMode::NoAxis),
+    GraphwarModeManager::get_next_axis_mode(AxisMode::OnlyMain),
+    GraphwarModeManager::get_next_axis_mode(AxisMode::EveryFive),
+    GraphwarModeManager::get_next_axis_mode(AxisMode::EveryUnit),
 ];
 
-/// Cyclic transition table for `request_time_mode_change` (`Timer30s -> Timer1m -> Timer2m -> Timer3m -> Timer5m -> TimerInf -> Timer30s`).
 pub const TIME_MODE_CHANGE: [TimeMode; 6] = [
-    TimeMode::Timer1m,
-    TimeMode::Timer2m,
-    TimeMode::Timer3m,
-    TimeMode::Timer5m,
-    TimeMode::TimerInf,
-    TimeMode::Timer30s,
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer30s),
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer1m),
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer2m),
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer3m),
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer5m),
+    GraphwarModeManager::get_next_time_mode(TimeMode::TimerInf),
 ];
 
 impl GraphwarGameStateManager {
@@ -877,29 +875,55 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Cycles the axis display mode during `Setup`.
+    // Mode changes are available only during setup.
     pub fn request_axis_mode_change(&mut self) {
-        if self.state != GameState::Setup {
-            return;
+        match self.state {
+            GameState::Setup => {
+                let mode_manager = GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
+                let next_axis_mode = GraphwarModeManager::get_next_axis_mode(mode_manager.borrow().get_axis_mode());
+                mode_manager.borrow_mut().set_axis_mode(next_axis_mode);
+            }
+            _ => {}
         }
-        let modes =
-            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
-        let next = AXIS_MODE_CHANGE[modes.borrow().get_axis_mode() as usize];
-        modes.borrow_mut().set_axis_mode(next);
     }
 
-    /// Toggles between normal and differential-equation function modes during `Setup`.
     pub fn request_function_mode_change(&mut self) {
-        if self.state != GameState::Setup {
-            return;
+        match self.state {
+            GameState::Setup => {
+                let mode_manager = GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
+                let next_function_mode = GraphwarModeManager::get_next_function_mode(mode_manager.borrow().get_function_mode());
+                mode_manager.borrow_mut().set_function_mode(next_function_mode);
+            }
+            _ => {}
         }
-        let modes =
-            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
-        let next = match modes.borrow().get_function_mode() {
-            FunctionMode::NormalFunction => FunctionMode::DiffEqFunction,
-            FunctionMode::DiffEqFunction => FunctionMode::NormalFunction,
-        };
-        modes.borrow_mut().set_function_mode(next);
+    }
+
+    pub fn request_turn_mode_change(&mut self) {
+        match self.state {
+            GameState::Setup => {
+                let turn_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
+                let next_turn_mode = GraphwarTurnManager::get_next_turn_mode(turn_manager.borrow().get_turn_mode());
+                turn_manager.borrow_mut().set_turn_mode(next_turn_mode);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn request_time_mode_change(&mut self) {
+        match self.state {
+            GameState::Setup => {
+                let mode_manager = GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
+                let next_time_mode = GraphwarModeManager::get_next_time_mode(mode_manager.borrow().get_time_mode());
+                mode_manager.borrow_mut().set_time_mode(next_time_mode);
+            }
+            _ => {}
+        }
+    }
+
+    /// Updates the room lock flag and emits `LockInfo` unconditionally.
+    pub fn set_lock(&mut self, lock: bool) {
+        self.lock = lock;
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
     }
 
     /// Returns `true` if both teams have at least one soldier or target and `removed_entities` is empty.
@@ -924,38 +948,6 @@ impl GraphwarGameStateManager {
         }
         drop((targets, soldiers, teams));
         present[0] && present[1] && self.removed_entities.is_empty()
-    }
-
-    /// Toggles between sequential and simultaneous turns during `Setup`.
-    pub fn request_turn_mode_change(&mut self) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let turns = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
-        let next = match turns.borrow().get_turn_mode() {
-            TurnMode::SequentialTurns => TurnMode::SimultaneousTurns,
-            TurnMode::SimultaneousTurns => TurnMode::SequentialTurns,
-        };
-        turns.borrow_mut().set_turn_mode(next);
-    }
-
-    /// Cycles the turn timer mode during `Setup`.
-    pub fn request_time_mode_change(&mut self) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let modes =
-            GraphwarModuleContainer::get_module_wk::<GraphwarModeManager>(&self.modules).unwrap();
-        let next = TIME_MODE_CHANGE[modes.borrow().get_time_mode() as usize];
-        modes.borrow_mut().set_time_mode(next);
-    }
-
-    /// Updates the room lock flag and emits `LockInfo` unconditionally.
-    pub fn set_lock(&mut self, lock: bool) {
-        self.lock = lock;
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::LockInfo(ge::LockInfoEvent { lock }));
     }
 
     /// Generates a new random level and starts the match if both teams are populated and no removals are pending.

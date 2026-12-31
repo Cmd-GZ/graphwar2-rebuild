@@ -809,6 +809,48 @@ fn setup_requests_keep_the_owners_id_and_defer_removal() {
     }
 }
 
+/// Serialized Android room events, including seven repeated lock values.
+#[test]
+fn setup_modes_publish_once_per_authorized_request() {
+    use gw2_rebuild::_scaffold::remote::ModuleContainerClientRemoteHost;
+
+    let (modules, mut host) = ModuleContainerClientRemoteHost::with_live_server_modules();
+    let players = modules.borrow().get_module::<GraphwarPlayerManager>().unwrap();
+    players.borrow_mut().add_player(102, 22);
+    players.borrow_mut().add_player(101, 11);
+    let manager = host.game_state_manager();
+    manager.borrow_mut().state = GameState::Setup;
+    host.event_queue().borrow_mut().clear();
+    let mut expected = include_str!("../fixtures/setup_modes_room.jsonl").lines();
+    for i in 0..12 {
+        let lock = (i / 2) % 2 != 0;
+        for id in [22, 11] {
+            let before = manager.borrow().lock;
+            for event in [
+                GraphwarEvent::AxisModeChangeRequest(ge::AxisModeChangeRequestEvent {}),
+                GraphwarEvent::FunctionModeChangeRequest(ge::FunctionModeChangeRequestEvent {}),
+                GraphwarEvent::TurnModeChangeRequest(ge::TurnModeChangeRequestEvent {}),
+                GraphwarEvent::TimeModeChangeRequest(ge::TimeModeChangeRequestEvent {}),
+                GraphwarEvent::LockRequest(ge::LockRequestEvent { lock }),
+            ] {
+                host.dispatch_graphwar_event(id, event);
+            }
+            let events = host.event_queue().borrow_mut().drain_entries();
+            if id == 22 {
+                assert!(events.is_empty());
+                assert_eq!(manager.borrow().lock, before);
+            } else {
+                assert_eq!(events.len(), 5);
+                assert_eq!(manager.borrow().lock, lock);
+                for event in events {
+                    assert_eq!(event.serialize().unwrap(), expected.next().unwrap().as_bytes());
+                }
+            }
+        }
+    }
+    assert!(expected.next().is_none());
+}
+
 /// Linux 0x4764b0, 0x477410, 0x476730, 0x4765f0. See tools/mode_requests.py.
 #[test]
 fn mode_requests_read_live_state_and_forward_only_in_setup() {

@@ -118,48 +118,58 @@ impl GraphwarModeManager {
         }));
     }
 
-    /// Updates `axis_mode` and enqueues an `AxisModeInfo` event.
     pub fn set_axis_mode(&mut self, axis_mode: AxisMode) {
         self.axis_mode = axis_mode;
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent {
-                axis_mode,
-            }));
-    }
-
-    /// Updates `function_mode` and enqueues a `FunctionModeInfo` event.
-    pub fn set_function_mode(&mut self, function_mode: FunctionMode) {
-        self.function_mode = function_mode;
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent {
-                function_mode,
-            }));
-    }
-
-    /// Updates `time_mode` and enqueues a `TimeModeInfo` event.
-    pub fn set_time_mode(&mut self, time_mode: TimeMode) {
-        self.time_mode = time_mode;
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent {
-                time_mode,
-            }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::AxisModeInfo(ge::AxisModeInfoEvent { axis_mode }));
     }
 
     pub const fn get_axis_mode(&self) -> AxisMode {
         self.axis_mode
     }
 
-    /// Returns the active function evaluation mode.
+    pub(crate) const fn get_next_axis_mode(mode: AxisMode) -> AxisMode {
+        match mode {
+            AxisMode::NoAxis => AxisMode::EveryUnit,
+            AxisMode::OnlyMain => AxisMode::NoAxis,
+            AxisMode::EveryFive => AxisMode::OnlyMain,
+            AxisMode::EveryUnit => AxisMode::EveryFive,
+        }
+    }
+
+    pub fn set_function_mode(&mut self, function_mode: FunctionMode) {
+        self.function_mode = function_mode;
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::FunctionModeInfo(ge::FunctionModeInfoEvent { function_mode }));
+    }
+
     pub const fn get_function_mode(&self) -> FunctionMode {
         self.function_mode
     }
 
-    /// Returns the active turn timer mode.
+    pub(crate) const fn get_next_function_mode(mode: FunctionMode) -> FunctionMode {
+        match mode {
+            FunctionMode::NormalFunction => FunctionMode::DiffEqFunction,
+            FunctionMode::DiffEqFunction => FunctionMode::NormalFunction,
+        }
+    }
+
+    pub fn set_time_mode(&mut self, time_mode: TimeMode) {
+        self.time_mode = time_mode;
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent { time_mode }));
+    }
+
     pub const fn get_time_mode(&self) -> TimeMode {
         self.time_mode
+    }
+
+    pub(crate) const fn get_next_time_mode(mode: TimeMode) -> TimeMode {
+        match mode {
+            TimeMode::Timer30s => TimeMode::Timer1m,
+            TimeMode::Timer1m => TimeMode::Timer2m,
+            TimeMode::Timer2m => TimeMode::Timer3m,
+            TimeMode::Timer3m => TimeMode::Timer5m,
+            TimeMode::Timer5m => TimeMode::TimerInf,
+            TimeMode::TimerInf => TimeMode::Timer30s,
+        }
     }
 
     /// Broadcasts `AxisModeInfo`, `FunctionModeInfo`, and `TimeModeInfo` in order.
