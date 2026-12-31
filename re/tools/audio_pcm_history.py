@@ -459,16 +459,59 @@ def check(img, rev):
     return rev, frac
 
 
+def matrix(root, role, rev):
+    digests = set()
+    for name in PROFILES:
+        path = root / name / (role + (".dll" if name == "win96" else ".so"))
+        data = path.read_bytes()
+        check_producer(name, data)
+        img = local_image(path, owners=[OWNER])
+        check_platform(img, name, path)
+        img.tag = name
+        digests.add(sha256(data).hexdigest())
+        fraction = check(img, rev)[1]
+        del img
+        gc.collect()
+        yield name, fraction
+    require(len(digests) == len(PROFILES), "distinct player images")
+
+
+def check_order(name, role, count):
+    # Only the external call gives the probe a boundary for counting loads.
+    if name.startswith("arm"):
+        expected = None
+    elif name == "linux99" or role in ("baseline", "direct"):
+        expected = 0
+    else:
+        expected = 1
+    require(count == expected, (name, role, "reads before fraction", count, expected))
+
+
 def main():
     args = ArgumentParser(description=__doc__, allow_abbrev=False)
     args.add_argument("--check", required=True, action="store_true")
     args.add_argument("--negative", action="store_true")
     args.add_argument("--players", type=Path)
     args.add_argument("--previous", type=Path)
+    args.add_argument(
+        "--ordering", type=Path, help="five source variants of the post-wrap player"
+    )
     opts = args.parse_args()
     require(__debug__, "no -O")
     if opts.negative:
         controls()
+        for name, role, wrong in (
+            ("linux96", "candidate", 0),
+            ("linux96v0", "direct", 1),
+            ("linux99", "candidate", 1),
+            ("win96", "swapped", None),
+            ("arm96", "candidate", 0),
+        ):
+            try:
+                check_order(name, role, wrong)
+            except ValueError:
+                continue
+            raise ValueError(("accepted wrong load order", name, role))
     seen = set()
     summary = Counter()
     for img in chain(images(), [local_image(AND, True, owners=[OWNER])]):
@@ -497,7 +540,15 @@ def main():
         len(WAVES) * len(PHASES),
         "index and scalar cases, plus empty-wave stop",
     )
-    if not opts.players and not opts.previous:
+    if opts.ordering:
+        for role in ("baseline", "swapped", "split", "direct", "candidate"):
+            # Even the baseline of this later experiment has wrap and +0.
+            results = dict(matrix(opts.ordering, role, "candidate"))
+            require(tuple(results) == PROFILES, "PCM comparison matrix")
+            for name, count in results.items():
+                check_order(name, role, count)
+            print(role, "reads before fraction, None for inline", results)
+    if not opts.players and not opts.previous and not opts.ordering:
         print("Player probes NOT RUN")
     for rev, role, root in (
         ("baseline", "candidate", opts.previous),
@@ -506,20 +557,7 @@ def main():
     ):
         if not root:
             continue
-        digests = set()
-        fractions = Counter()
-        for name in PROFILES:
-            path = root / name / (role + (".dll" if name == "win96" else ".so"))
-            data = path.read_bytes()
-            check_producer(name, data)
-            img = local_image(path, owners=[OWNER])
-            check_platform(img, name, path)
-            img.tag = name
-            digests.add(sha256(data).hexdigest())
-            fractions[check(img, rev)[1]] += 1
-            del img
-            gc.collect()
-        require(len(digests) == len(PROFILES), "distinct player images")
+        fractions = Counter(x for _, x in matrix(root, role, rev))
         if rev == "baseline":
             require(fractions == Counter({None: 2, 0: 4}), ("baseline", fractions))
         print(rev, "player read counts before fraction, None for inline", fractions)

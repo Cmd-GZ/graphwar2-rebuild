@@ -176,9 +176,9 @@ pub fn humm_phase_step(prev: Vector2D<f64>, cur: Vector2D<f64>) -> f32 {
 pub fn sample_humm_pcm_i16(samples: &[i16], phase: f32) -> f32 {
     let len = samples.len();
     let idx = (phase as usize) % len;
-    let s0 = normalize_pcm(samples[idx]);
     let frac = phase % 1.0;
     let next = (idx + 1) % len;
+    let s0 = normalize_pcm(samples[idx]);
     let s1 = normalize_pcm(samples[next]);
     (1.0_f32 - frac) * s0 + frac * s1 + 0.0
 }

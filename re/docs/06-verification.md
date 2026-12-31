@@ -25219,3 +25219,70 @@ for t in root_popup_commands campaign_dispatch; do
 done
 PYTHONPATH=re/tools "$P" -B -m unittest test_popup_inputs
 ```
+
+## 976. 取小数相位前已经读了几项
+
+〔观测〕在 [§968](#968-嗡鸣插值的折回和末次加法) 的取样段，41 个发行映像有 28 个可在外部取余入口数出一次采样读取，其余 13 个在内部取小数。为区分采样表达式与编译器调度，[构建脚本](../tools/pcm_order_build.sh)以同一份干净源码分别编译五种写法。各列计进入外部取小数调用之前的波形读取数。两种 Android arm64 配置均在内部计算，没有相应调用点可计数。
+
+| 取样写法 | Linux 1.96 | Linux 1.96 v0 | Windows GNU 1.96 | Linux 1.99.1 |
+|---|---:|---:|---:|---:|
+| 基线，先归一化首项再算小数 | 0 | 0 | 0 | 0 |
+| 只交换首项归一化与小数 | 1 | 1 | 1 | 0 |
+| 先取原始首项，稍后一并归一化 | 1 | 1 | 1 | 0 |
+| 先后取两个原始值，在加权时归一化 | 0 | 0 | 0 | 0 |
+| 本次，先算位置和小数，再依次归一化 | 1 | 1 | 1 | 0 |
+
+〔逐位，限样本〕[采样对照](../tools/audio_pcm_history.py)在 41 个发行映像与 30 个玩家构建各核对 72 组下标和输出位型。另核空波形停止点和人工负零输入，保留末项折回与正零加法。开发库的两组安装延迟 0、550 毫秒下，平线各有 4,351、3,583 个可比立体声帧，斜线各有 10,879 个，所比帧均相同。普通玩家和录像玩家只核本轮播放器与音效序列。〔推断〕把位置计算放在一起可在三个 1.96 配置下解释观测到的读取顺序，其他写法也能得到同样的指令顺序。〔未知〕不能反推出原作者的语句顺序。1.99.1 的分歧仍在，没有测量声卡输出。
+
+## 977. 窄屏选项栏的宽度分界
+
+〔观测〕在 [§806](#806-播放页在同一帧内改变几次尺寸) 的缩小场景中，两次进入回放列表后再播放合成录像。Godot 4.7.2 无头窗口为 64×64，播放页平面容器高 72，左上按钮组高 40。原版 [ExtraOptionsHBox](../recovered-src/ExtraOptionsHBox.gd) 把可见条件写为 `高度 − 宽度 / 1.66667 ≥ 40`。未强制显示时，宽 53 满足，宽 54 不满足。
+
+〔观测〕四个子按钮各自的组合最小宽度都是 11，默认间隔 4，整栏所需宽度 `4 × 11 + 3 × 4 = 56`。隐藏后外层组合最小宽度回到 5，实际分配宽度可以比这个值大。默认先以宽 5 触发显示，随后宽 56 隐藏、宽 23 显示，如此重复。加入观测前后，尺寸、信号、强制标志和其余控件状态相同。下表仅在临时场景改变间隔或外层下限，保留第 14 个信号后调用 `set_show_extra_buttons(true)` 的干预。
+
+| 按钮间隔 | 外层下限覆盖 | 本帧信号总数 | 是否触发干预 | 随后 8 帧的宽度与显隐 |
+|---|---|---:|---|---|
+| 默认 4 | 无 | 15 | 是 | 56，显示 |
+| 3 | 无 | 3 | 否 | 53，显示 |
+| 5 | 无 | 15 | 是 | 59，显示 |
+| 默认 4 | 53 | 9 | 否 | 56，隐藏 |
+| 默认 4 | 54 | 2 | 否 | 54，隐藏 |
+| 3 | 53 | 3 | 否 | 53，显示 |
+| 3 | 54 | 2 | 否 | 54，隐藏 |
+
+〔观测〕默认间隔且下限 53 时，从初始高度 0 到高度 72，信号中的宽度序列先是 53，随后两次增到 56，最后隐藏时外层组合最小宽度 53，已分配宽度仍为 56。可见条件能解释各次切换，单凭最小宽度无法预测分配是否再改变。没有把第 14 个信号后的强制调用当作用户能点到按钮的证据。
+
+〔观测〕[对照器](../tools/replay_narrow_minima.py)对普通玩家、开发和录像玩家库分别跑七组，查询与不查询组合最小尺寸各一次，每组两端各开独立进程。共 84 次执行。每轮七份带测量的原件输出各自拒绝六种篡改，含按钮最小宽度和恢复帧号。〔未知〕初测异常退出与等待超时的直接原因、常规桌面窗口能否触发相同情形仍未裁决。C-26 保持开放，游戏视图不变。
+
+## 978. 复跑采样顺序和窄屏分界
+
+基线为 `6f14a868`。后续复跑请将 `PCM_ORDER_REVISION` 设为本节修订的完整提交号。`DEV`、`PLAYER`、`VIDEO_PLAYER` 分别指向已导入且含对应库的独立工程。先确认各自的 Godot 导入日志无错，扩展清单与库都在。一次从导入前启动的布局探针未能加载玩家节点，同批音频探针没有进入就绪信号。三份导入完成后完整重跑。两个提前启动的进程组均未计为通过。
+
+```bash
+set -eu
+P=.reference/venv/bin/python
+OUT=$(mktemp -d "$PWD/.reference/pcm-order.XXXXXXXX")
+for p in linux99 linux96 linux96v0 arm96 arm99 win96; do
+  bash re/tools/pcm_order_build.sh "$p" "$OUT/$p"
+done
+"$P" -B re/tools/audio_pcm_history.py --check --negative --ordering "$OUT"
+"$P" -B re/tools/audio_control_oracle.py --check
+"$P" -B re/tools/audio_drop_sites.py --check --negative \
+  --player "$PLAYER/libgw2_rebuild.so" --player "$VIDEO_PLAYER/libgw2_rebuild.so"
+for t in audio_humm audio_humm_inputs; do
+  "$P" -B "re/tools/$t.py" --check --player "$PLAYER/libgw2_rebuild.so"
+done
+for dir in "$DEV" "$PLAYER" "$VIDEO_PLAYER"; do
+  test -s "$dir/libgw2_rebuild.so"
+  grep -Fx res://gw2rebuild.gdextension "$dir/.godot/extension_list.cfg"
+  opt=()
+  if [[ $dir == "$DEV" ]]; then opt+=(--dev); fi
+  "$P" -B re/tools/replay_narrow_minima.py --check --negative --client "$dir" "${opt[@]}"
+done
+for ms in 0 550; do
+  "$P" -B re/tools/audio_frame_scene.py --check --negative --client "$DEV" --install-delay-ms "$ms"
+done
+for dir in "$PLAYER" "$VIDEO_PLAYER"; do
+  "$P" -B re/tools/audio_frame_scene.py --check --ui-only --client "$dir" --install-delay-ms 0
+done
+```
