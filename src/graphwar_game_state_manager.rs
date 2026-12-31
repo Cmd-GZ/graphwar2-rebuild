@@ -303,97 +303,22 @@ impl GraphwarGameStateManager {
         subscribe!("chat_message_event", handle_chat_message);
     }
 
-    /// Updates `turn_limit` and emits `TurnLimitInfo`.
+    /// Set the limit and notify the room, even when the value is unchanged.
     pub fn set_turn_limit(&mut self, limit: Option<u32>) {
         self.turn_limit = limit;
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent {
-                turn_limit: limit,
-            }));
+
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::TurnLimitInfo(ge::TurnLimitInfoEvent {
+            turn_limit: limit,
+        }));
     }
 
-    /// Schedules the end-of-turn callback at `trigger_tick` to increment turn count, evaluate win/limit
-    /// conditions, optionally revive surviving target sets, or advance to the next turn.
-    pub fn queue_end_turn_trigger(&mut self, trigger_tick: u32) {
-        self.pending_tick_triggers
-            .entry(trigger_tick)
-            .or_default()
-            .push(Box::new(|gsm| {
-                gsm.set_turn_count(gsm.turn_count.wrapping_add(1));
-                let at_limit = gsm.turn_limit.is_some_and(|limit| gsm.turn_count >= limit);
-                let (first, second) = gsm.get_alive_teams();
-                if at_limit || !first || !second {
-                    gsm.set_state(GameState::EndingGame);
-                    let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(
-                        &gsm.modules,
-                    )
-                    .unwrap();
-                    let now = clock.borrow().current_tick;
-                    gsm.return_to_setup_tick = Some(now.wrapping_add(ENDING_TO_SETUP_DELAY_TICKS));
-                    return;
-                }
-                if gsm.reset_targets_on_partial_hit {
-                    let targets = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(
-                        &gsm.modules,
-                    )
-                    .unwrap();
-                    let life = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&gsm.modules)
-                        .unwrap();
-                    let mut any_alive = false;
-                    for id in targets.borrow().get_all_targets() {
-                        if life.borrow().get_alive(*id) == Some(true) {
-                            any_alive = true;
-                            break;
-                        }
-                    }
-                    if any_alive {
-                        for id in targets.borrow().get_all_targets() {
-                            life.borrow_mut().set_alive(*id, true, None);
-                        }
-                    }
-                }
-                let turns =
-                    GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&gsm.modules).unwrap();
-                turns.borrow_mut().next_turn();
-                gsm.set_state(GameState::WaitingForFunctions);
-            }));
-    }
+    /// Set the current turn and notify the room.
+    pub fn set_turn_count(&mut self, count: u32) {
+        self.turn_count = count;
 
-    /// Handles a lobby start request when currently in `Setup`.
-    pub fn request_start_game(&mut self) {
-        if self.state == GameState::Setup {
-            self.setup_and_start_game();
-        }
-    }
-
-    /// Resets entity life states, clears functions, initializes player and soldier turn queues, and enters `WaitingForFunctions`.
-    pub fn start_game(&mut self) {
-        let sync_connection_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
-                connection_id: sync_connection_id,
-            }));
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::ConnectionRemoved(
-                ge::ConnectionRemovedEvent {
-                    connection_id: sync_connection_id,
-                    reason: None,
-                },
-            ));
-
-        self.skip_votes.clear();
-        self.winner = None;
-        self.set_all_alive();
-        self.clear_functions();
-        self.set_turn_count(0);
-        self.send_game_name_info();
-
-        let turn_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
-        turn_manager.borrow_mut().initialize_turns();
-        self.set_state(GameState::WaitingForFunctions);
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent {
+            turn_count: count,
+        }));
     }
 
     /// Updates the room name and emits `GameNameInfo`.
@@ -470,6 +395,10 @@ pub const TIME_MODE_CHANGE: [TimeMode; 6] = [
 ];
 
 impl GraphwarGameStateManager {
+    pub fn turn_count_u32(&self) -> u32 {
+        self.turn_count
+    }
+
     pub fn game_state(&self) -> GraphwarGameState {
         self.state
     }
@@ -715,20 +644,6 @@ impl GraphwarGameStateManager {
             }
         }
         self.set_state(GameState::ExecutingResults);
-    }
-
-    /// Updates `turn_count` and emits `TurnCountInfo`.
-    pub fn set_turn_count(&mut self, count: u32) {
-        self.turn_count = count;
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::TurnCountInfo(ge::TurnCountInfoEvent {
-                turn_count: count,
-            }));
-    }
-
-    pub fn turn_count_u32(&self) -> u32 {
-        self.turn_count
     }
 
     /// Fires callbacks scheduled for `current_tick`, triggers server auto-fire on turn timeout,
@@ -1048,6 +963,35 @@ impl GraphwarGameStateManager {
         self.event_queue.borrow_mut().add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: soldier_id }));
     }
 
+    /// Only a lobby in setup can start the game.
+    pub fn request_start_game(&mut self) {
+        if self.state == GameState::Setup {
+            self.setup_and_start_game();
+        }
+    }
+
+    /// Synchronize the room, reset the board and start the first turn.
+    pub fn start_game(&mut self) {
+        let sync_connection_id = crate::graphwar_id_maker::GraphwarIdMaker::get_unique_id();
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: sync_connection_id }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
+            connection_id: sync_connection_id,
+            reason: None,
+        }));
+
+        self.skip_votes.clear();
+        self.winner = None;
+
+        self.set_all_alive();
+        self.clear_functions();
+        self.set_turn_count(0);
+        self.send_game_name_info();
+
+        let turn_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&self.modules).unwrap();
+        turn_manager.borrow_mut().initialize_turns();
+        self.set_state(GameState::WaitingForFunctions);
+    }
+
     /// Creates a target entity on `team` with the `"target"` skin and `Spark` hit effect.
     pub fn add_target(&mut self, team: GraphwarTeam) {
         let target_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(&self.modules).unwrap();
@@ -1137,6 +1081,53 @@ impl GraphwarGameStateManager {
         self.event_queue.borrow_mut().add_event(GraphwarEvent::FunctionFire(
             ge::FunctionFireEvent { soldier_id },
         ));
+    }
+
+    /// Schedules the end-of-turn callback at `trigger_tick` to increment turn count, evaluate win/limit
+    /// conditions, optionally revive surviving target sets, or advance to the next turn.
+    pub fn queue_end_turn_trigger(&mut self, trigger_tick: u32) {
+        self.pending_tick_triggers
+            .entry(trigger_tick)
+            .or_default()
+            .push(Box::new(|gsm| {
+                gsm.set_turn_count(gsm.turn_count.wrapping_add(1));
+                let at_limit = gsm.turn_limit.is_some_and(|limit| gsm.turn_count >= limit);
+                let (first, second) = gsm.get_alive_teams();
+                if at_limit || !first || !second {
+                    gsm.set_state(GameState::EndingGame);
+                    let clock = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(
+                        &gsm.modules,
+                    )
+                    .unwrap();
+                    let now = clock.borrow().current_tick;
+                    gsm.return_to_setup_tick = Some(now.wrapping_add(ENDING_TO_SETUP_DELAY_TICKS));
+                    return;
+                }
+                if gsm.reset_targets_on_partial_hit {
+                    let targets = GraphwarModuleContainer::get_module_wk::<GraphwarTargetManager>(
+                        &gsm.modules,
+                    )
+                    .unwrap();
+                    let life = GraphwarModuleContainer::get_module_wk::<GraphwarLifeManager>(&gsm.modules)
+                        .unwrap();
+                    let mut any_alive = false;
+                    for id in targets.borrow().get_all_targets() {
+                        if life.borrow().get_alive(*id) == Some(true) {
+                            any_alive = true;
+                            break;
+                        }
+                    }
+                    if any_alive {
+                        for id in targets.borrow().get_all_targets() {
+                            life.borrow_mut().set_alive(*id, true, None);
+                        }
+                    }
+                }
+                let turns =
+                    GraphwarModuleContainer::get_module_wk::<GraphwarTurnManager>(&gsm.modules).unwrap();
+                turns.borrow_mut().next_turn();
+                gsm.set_state(GameState::WaitingForFunctions);
+            }));
     }
 
     /// Checks `GraphwarLifeManager` and `GraphwarTeamManager` to determine whether `(Team1, Team2)` each have at least one living entity.

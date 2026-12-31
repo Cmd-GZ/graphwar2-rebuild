@@ -242,6 +242,28 @@ class FileScopeTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, platform):
                     check_slots({"windows": Counter(), platform: slots}, {}, {})
 
+    def test_end_turn_pair_binds_only_the_expected_closure(self):
+        from method_boundaries import END_TURN, Entry, overlapping_lines, select
+
+        module = "graphwar_game_state_manager"
+        owner = "GraphwarGameStateManager"
+        method = "queue_end_turn_trigger"
+        entry = Entry(module, f"{owner}::{method}", END_TURN, frozenset({191, 256, 906}), 1088, "W")
+        ty = f"graphwarrust::{module}::{owner}"
+        outer = f"{ty}::{method}"
+        rust = outer + "::{{closure}}"
+        apple = f"<{ty}>::{method}" + "::{closure#0}"
+        other = apple.replace("#0", "#1")
+        for hit in (rust, apple):
+            self.assertEqual(select([outer, other, hit], entry), hit)
+        for bad in ([outer], [other], [apple, rust]):
+            with self.assertRaises(AssertionError):
+                select(bad, entry)
+        for va in (0x4780C0, 0x470EB0, 0x472470, 0x470840):
+            self.assertEqual(overlapping_lines(END_TURN, va), {256})
+            self.assertFalse(overlapping_lines(va, END_TURN))
+        self.assertFalse(overlapping_lines(END_TURN, 0x473520))
+
     def test_full_projection_and_pinned_reader(self):
         from method_boundaries import full_order_rows
         full = self.sample(control(19, 20))

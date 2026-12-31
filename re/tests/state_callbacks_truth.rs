@@ -753,6 +753,36 @@ fn mode_and_turn_announcements_are_independent_for_every_combination() {
 }
 
 #[test]
+fn opening_uses_one_id_before_the_first_queue_loan() {
+    use gw2_rebuild::_scaffold::id_probe::IdProbe;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    for seed in [70, 0, u32::MAX] {
+        let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+        client.process_events();
+        let manager = client.modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
+        let mut gsm = manager.borrow_mut();
+        client.event_queue.borrow_mut().clear();
+        gsm.skip_votes.push(47);
+        {
+            let ids = IdProbe::install(seed);
+            let queued = client.event_queue.borrow();
+            assert!(catch_unwind(AssertUnwindSafe(|| gsm.start_game())).is_err());
+            assert_eq!(ids.cursor(), seed.wrapping_add(1));
+            assert!(queued.is_empty());
+            assert_eq!(gsm.skip_votes, [47]);
+        }
+        let ids = IdProbe::install(seed);
+        gsm.start_game();
+        let events = client.event_queue.borrow_mut().drain_entries();
+        assert_eq!(ids.cursor(), seed.wrapping_add(1));
+        assert_eq!(serialized(&events[0]), json!({"NewConnection":{"connection_id":seed}}));
+        assert_eq!(serialized(&events[1]), json!({"ConnectionRemoved":{"connection_id":seed,"reason":null}}));
+        assert!(gsm.skip_votes.is_empty());
+    }
+}
+
+#[test]
 fn setup_requests_check_state_before_accessing_any_other_manager() {
     // No registry or server RNG. All setup request gates must precede the lookups.
     for phase in GameState::VARIANTS {

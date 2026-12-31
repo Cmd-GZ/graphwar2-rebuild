@@ -2,8 +2,8 @@
 """Cross-check overlapping Linux panic-line ranges against named sibling functions.
 
 Linux bodies use .eh_frame and Location references. Sibling boundaries use
-Android symbol sizes, Windows .pdata and macOS LC_FUNCTION_STARTS. Only immediate
-transfers are listed. Check Linux RIP-relative slots and require that the
+Android symbol sizes, Windows .pdata and macOS LC_FUNCTION_STARTS. List direct and resolved
+RIP-relative transfers. Check Linux slots and require that the
 Windows and Intel Mac samples still have none. A dash is inconclusive
 for inlining or indirect calls and no row determines declaration order.
 """
@@ -35,6 +35,7 @@ LINUX = REPO_ROOT / '.reference/game/libgraphwarrust.so'
 DROID = REPO_ROOT / '.reference/steam/android-2.0.60/libgraphwarrust.so'
 FIX = ROOT / 'fixtures'
 OUT = FIX / 'method_boundaries.tsv'
+END_TURN = 0x4759f0
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,7 @@ def project_lines(locations, path):
 
 def overlapping_lines(left, right):
     """The state-notification Location is the only shared line in these pairs."""
-    if left == 0x477140 and right in (0x4780c0, 0x470eb0, 0x472470, 0x470840):
+    if left in (0x477140, END_TURN) and right in (0x4780c0, 0x470eb0, 0x472470, 0x470840):
         return {256}
     return set()
 
@@ -141,21 +142,22 @@ def pairs(ix):
     assert ties == {0x4bb6b0, 0x4bb0a0, 0x4b9e70}, ties
     print(f'S/W entries by number of project files: {dict(sorted(files.items()))}, {len(ties)} ties')
     assert stats == expected, stats
-    assert len(out) == 60 and sum(adj for _, _, adj in out) == 8
-    # Both connection callbacks include earlier helpers. Check the exact
-    # 21 and 8 new overlaps independently of the original 31 pairs.
+    assert len(out) == 80 and sum(adj for _, _, adj in out) == 8
+    # Check the three callbacks separately from the original 31 pairs.
     common = (0x474a10, 0x476830, 0x46f310, 0x470b70, 0x475f50, 0x4754c0, 0x473520)
+    admission = (
+        0x4780c0, 0x470eb0, 0x472470, 0x470840, 0x4739c0, 0x473e50, 0x475590,
+        0x476320, 0x4764b0, 0x477410, 0x476730, 0x4765f0, 0x474490, 0x4737a0,
+        *common,
+    )
     callbacks = {
-        0x477140: (
-            0x4780c0, 0x470eb0, 0x472470, 0x470840, 0x4739c0, 0x473e50, 0x475590,
-            0x476320, 0x4764b0, 0x477410, 0x476730, 0x4765f0, 0x474490, 0x4737a0,
-            *common,
-        ),
+        END_TURN: admission[:-1],
+        0x477140: admission,
         0x477540: (*common, 0x476a20),
     }
     assert [(a.va, b.va, adj) for a, b, adj in out
             if a.module == 'graphwar_game_state_manager'] == [
-        (caller, va, i == 0) for caller, others in callbacks.items()
+        (caller, va, i == 0 and caller != END_TURN) for caller, others in callbacks.items()
         for i, va in enumerate(others)
     ]
     return out
@@ -193,6 +195,9 @@ def select(table, entry):
     owner, method = entry.method.split('::')
     kind = r'(?: as godot_core::gen::classes::\w+::re_export::I(?:Node|Control))?'
     name = rf'<?graphwarrust::{entry.module}::{owner}{kind}>?::{method}'
+    if entry.va == END_TURN:
+        assert entry.method == 'GraphwarGameStateManager::queue_end_turn_trigger'
+        name += r'::(?:\{\{closure\}\}|\{closure#0\})'
     matches = [k for k in table if re.fullmatch(name, k)]
     assert len(matches) == 1, (entry, matches)
     return matches[0]
@@ -239,7 +244,7 @@ def check_slots(slots, rel, starts):
     targets = set(starts['linux'].values())
     assert {slot: rel[slot] for slot in internal if rel[slot] in targets} == {0x9bb0b8: 0x4780c0}
     resolved = sum(counts[slot] for slot in internal)
-    assert (len(counts), sum(counts.values()), resolved) == (158, 1916, 1894)
+    assert (len(counts), sum(counts.values()), resolved) == (158, 1941, 1919)
     print(f'Linux RIP-relative sites: {resolved} relative, {sum(counts.values()) - resolved} imported')
 
 
@@ -279,7 +284,7 @@ def bodies(entries, ctx, arm, win, apple):
     tables = {arch: mac_tables(m) for arch, m in apple.items()}
     for entry in entries:
         va = entry.va
-        assert entry.tier == ('W' if va == closure else 'S')
+        assert entry.tier == ('W' if va in (closure, END_TURN) else 'S')
         start, end = ctx.fde_extent(va)
         assert start == va
         yield 'linux', entry, va, ctx.read(va, end - va)
@@ -295,7 +300,11 @@ def bodies(entries, ctx, arm, win, apple):
             yield machine, entry, pc, image.rd(pc, size)
         for arch, m in apple.items():
             mac = select(m.names, entry)
-            assert re.sub(r'^<([^<>]+)>', r'\1', mac) == re.sub(r'^<([^<>]+)>', r'\1', name)
+            spelling = re.sub(r'^<([^<>]+)>', r'\1', mac)
+            if va == END_TURN:
+                assert spelling.endswith('::{closure#0}')
+                spelling = spelling.removesuffix('::{closure#0}') + '::{{closure}}'
+            assert spelling == re.sub(r'^<([^<>]+)>', r'\1', name)
             if va == closure:
                 mac += '::{closure#2}'
                 assert m.one(mac) == int(command['mac_' + arch + '_body'], 16)
@@ -385,10 +394,12 @@ def render(rows):
         rel = ctx.rel if machine == 'linux' else {}
         calls[machine][va] = list(transfers(a64, code, rel, slots=slots[machine]))
     check_slots(slots, ctx.rel, starts)
-    # An edge between two right endpoints is not an edge in an inverted pair.
-    assert [(src, edge) for src, found in calls['linux'].items() for edge in found
-            if edge[3] is not None and edge[2] in starts['linux']] == [
-        (0x470eb0, (0x471c7e, 'call', 0x4780c0, 0x9bb0b8))
+    # The fire path and end-turn callback share a state setter slot.
+    # Only the latter call contributes to an inverted pair.
+    assert sorted((src, edge) for src, found in calls['linux'].items() for edge in found
+                  if edge[3] is not None and edge[2] in starts['linux']) == [
+        (0x470eb0, (0x471c7e, 'call', 0x4780c0, 0x9bb0b8)),
+        (END_TURN, (0x475dc6, 'call', 0x4780c0, 0x9bb0b8)),
     ]
 
     assert starts.keys() == PARTIAL.keys()
@@ -396,7 +407,7 @@ def render(rows):
     result = ['module\tleft\tright\trole\tadjacent\timage\tleft_va\tright_va\tleft_calls_right']
     baseline = None
     for machine, by_va in starts.items():
-        assert len(set(by_va.values())) == len(entries) == 56
+        assert len(set(by_va.values())) == len(entries) == 57
         if machine == 'linux':
             read, pointer = ctx.read, ctx.rel.__getitem__
         elif machine in ('android', 'windows'):
@@ -412,25 +423,32 @@ def render(rows):
                 return unpack_from('<Q', data, p)[0]
 
         callbacks(machine, read, pointer, refs[machine], by_va, PARTIAL[machine])
+        # Both survival scans point outside the 20 new pairs.
+        assert [dest for _, _, dest, _ in calls[machine][by_va[END_TURN]]
+                if dest in by_va.values()] == [by_va[0x473520], by_va[0x473520], by_va[0x4780c0]]
         counts = []
         for a, b, adj in rows:
             x, y = by_va[a.va], by_va[b.va]
             hits = [(p, op, slot) for p, op, dest, slot in calls[machine][x] if dest == y]
-            assert all(op in ('call', 'bl') and slot is None for _, op, slot in hits)
+            turn_setter = a.va == END_TURN and b.va == 0x4780c0
+            expected_slot = 0x9bb0b8 if turn_setter and machine == 'linux' else None
+            assert all(op in ('call', 'bl') and slot == expected_slot for _, op, slot in hits)
+            if a.module == 'graphwar_game_state_manager':
+                assert len(hits) == int(turn_setter), (machine, a, b, hits)
             assert not any(dest == x for _, _, dest, _ in calls[machine][y])
             counts.append(len(hits))
             role = 'command_sender' if b.va == 0x3a5660 else 'method'
+            if a.va == END_TURN:
+                role = 'turn_closure'
             sites = ','.join(hex(pc) for pc, _, _ in hits) or '-'
             result.append('\t'.join((a.module, a.method, b.method, role, str(int(adj)),
                                      machine, hex(x), hex(y), sites)))
-        assert not any(count for (a, _, _), count in zip(rows, counts, strict=True)
-                       if a.module == 'graphwar_game_state_manager')
         if baseline is None:
-            assert (sum(counts), counts.count(0)) == (31, 48)
+            assert (sum(counts), counts.count(0)) == (32, 67)
             baseline = counts
         else:
             assert counts == baseline, (machine, counts, baseline)
-        print(f'{machine}: {len(entries)} entries, {len(counts)} pairs, {sum(counts)} direct calls')
+        print(f'{machine}: {len(entries)} entries, {len(counts)} pairs, {sum(counts)} resolved calls')
     return '\n'.join(result) + '\n'
 
 
