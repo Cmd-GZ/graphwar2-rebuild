@@ -809,6 +809,94 @@ fn setup_requests_keep_the_owners_id_and_defer_removal() {
     }
 }
 
+/// Verify the Android room's soldier events and the owner's separate effect updates.
+#[test]
+fn soldier_creation_inherits_graphics_and_keeps_existing_skins() {
+    use gw2_rebuild::_scaffold::id_probe::IdProbe;
+    use gw2_rebuild::graphwar_effect_manager::EffectType::{Ash, Death};
+    use gw2_rebuild::graphwar_entity_effect_manager::GraphwarEntityEffectManager;
+    use gw2_rebuild::graphwar_graphics_manager::GraphwarGraphicsManager;
+    use gw2_rebuild::graphwar_remote_event_handler::GraphwarRemoteEventHandler;
+
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    let modules = Rc::downgrade(&client.modules);
+    let gsm = client.get_module::<GraphwarGameStateManager>();
+    let graphics = client.get_module::<GraphwarGraphicsManager>();
+    let effects = client.get_module::<GraphwarEntityEffectManager>();
+    client.inject_event(GraphwarEvent::GameStateInfo(ge::GameStateInfoEvent {
+        game_state: GameState::Setup,
+    }));
+    client.process_events();
+    gsm.borrow_mut().is_server = true;
+    let ids = IdProbe::install(70);
+    for (conn, player) in [(11, 70), (22, 71)] {
+        assert_eq!(gsm.borrow_mut().request_new_player(conn), Some(player));
+        client.process_events();
+    }
+
+    let skins = [None, Some("bot_gold"), Some("bot"), Some(""), Some("bot_"), Some("some")];
+    let mut expected = include_str!("../fixtures/soldier_spawn_room.jsonl").lines();
+    for (i, skin) in skins.into_iter().enumerate() {
+        if let Some(skin) = skin {
+            for info in [
+                GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
+                    entity_id: 70, graphics_str: skin.into(),
+                }),
+                GraphwarEvent::FaceGraphicsInfo(ge::FaceGraphicsInfoEvent {
+                    entity_id: 70, graphics_str: "face".into(),
+                }),
+                GraphwarEvent::HatGraphicsInfo(ge::HatGraphicsInfoEvent {
+                    entity_id: 70, graphics_str: "hat".into(),
+                }),
+            ] {
+                client.inject_event(info);
+                client.process_events();
+            }
+        }
+        let check = |count: usize| {
+            let gfx = graphics.borrow();
+            assert_eq!(ids.cursor(), 72 + count as u32);
+            for (idx, &original) in skins.iter().take(count).enumerate() {
+                let id = 72 + idx as u32;
+                assert_eq!(gfx.get_skin_graphics(id).map(String::as_str), original);
+                assert_eq!(gfx.get_face_graphics(id).map(String::as_str), original.map(|_| "face"));
+                assert_eq!(gfx.get_hat_graphics(id).map(String::as_str), original.map(|_| "hat"));
+                // The two bot_ updates apply to all existing soldiers. Others do not reset them.
+                let ash = match i {
+                    0 => false,
+                    1..=3 => idx < 2,
+                    _ => true,
+                };
+                assert_eq!(effects.borrow().get_entity_effect(id), Some(if ash { Ash } else { Death }));
+            }
+        };
+        for (conn, player_id) in [(22, 71), (11, 70)] {
+            GraphwarRemoteEventHandler::handle_client_remote_event(
+                conn,
+                GraphwarEvent::AddSoldierRequest(ge::AddSoldierRequestEvent { player_id }),
+                &mut std::io::sink(),
+                &client.event_queue,
+                &modules,
+            );
+            let events = client.event_queue.borrow_mut().drain_entries();
+            if conn == 22 || i == 5 {
+                assert!(events.is_empty());
+                check(i);
+            } else {
+                assert_eq!(events.len(), if i == 0 { 3 } else { 6 });
+                for event in events {
+                    assert_eq!(event.serialize().unwrap(), expected.next().unwrap().as_bytes());
+                    client.event_queue.borrow_mut().add_event(event);
+                }
+                check(i + 1);
+                client.process_events();
+                check(i + 1);
+            }
+        }
+    }
+    assert_eq!(expected.next(), None);
+}
+
 /// Serialized Android room events, including seven repeated lock values.
 #[test]
 fn setup_modes_publish_once_per_authorized_request() {

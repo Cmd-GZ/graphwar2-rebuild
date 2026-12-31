@@ -987,54 +987,48 @@ impl GraphwarGameStateManager {
             self.remove_player(player_id);
         }
     }
-}
 
-impl GraphwarGameStateManager {
-    /// Spawns a soldier for `player_id` (up to `MAX_SOLDIERS_PER_PLAYER`), inheriting the owner's
-    /// team, skin, face, hat, and corresponding death effect (`Ash` for bots, `Death` for humans).
     pub fn add_soldier_to_player(&mut self, player_id: u32) {
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
-        let teams = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
-        let graphics =
-            GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(&self.modules)
-                .unwrap();
-        let effects =
-            GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.modules)
-                .unwrap();
-        if soldiers.borrow().get_soldiers_from_owner(player_id).len() >= MAX_SOLDIERS_PER_PLAYER {
-            return;
+        let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+        let team_manager = GraphwarModuleContainer::get_module_wk::<GraphwarTeamManager>(&self.modules).unwrap();
+        let graphics_manager = GraphwarModuleContainer::get_module_wk::<GraphwarGraphicsManager>(&self.modules).unwrap();
+        let entity_effect_manager = GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.modules).unwrap();
+
+        if soldier_manager.borrow().get_soldiers_from_owner(player_id).len() < MAX_SOLDIERS_PER_PLAYER {
+            let new_soldier_id = soldier_manager.borrow_mut().add_new_soldier(player_id);
+
+            let player_team = team_manager.borrow_mut().get_team(player_id);
+            if let Some(team) = player_team {
+                team_manager.borrow_mut().add_to_team(new_soldier_id, team);
+            }
+
+            let skin_graphics_opt = graphics_manager.borrow().get_skin_graphics(player_id).cloned();
+            if let Some(skin) = skin_graphics_opt.clone() {
+                graphics_manager.borrow_mut().set_skin_graphics(new_soldier_id, skin);
+            }
+
+            let face_graphic = graphics_manager.borrow().get_face_graphics(player_id).cloned();
+            if let Some(face) = face_graphic {
+                graphics_manager.borrow_mut().set_face_graphics(new_soldier_id, face);
+            }
+
+            let head_graphic = graphics_manager.borrow().get_hat_graphics(player_id).cloned();
+            if let Some(hat) = head_graphic {
+                graphics_manager.borrow_mut().set_hat_graphics(new_soldier_id, hat);
+            }
+
+            if let Some(skin) = skin_graphics_opt {
+                if skin.starts_with(BOT_SKIN_PREFIX) {
+                    entity_effect_manager.borrow_mut().set_entity_effect(new_soldier_id, EffectType::Ash);
+                } else {
+                    entity_effect_manager.borrow_mut().set_entity_effect(new_soldier_id, EffectType::Death);
+                }
+            } else {
+                entity_effect_manager.borrow_mut().set_entity_effect(new_soldier_id, EffectType::Death);
+            }
         }
-        let id = soldiers.borrow_mut().add_new_soldier(player_id);
-        let team = teams.borrow_mut().get_team(player_id);
-        if let Some(team) = team {
-            teams.borrow_mut().add_to_team(id, team);
-        }
-        let skin = graphics.borrow().get_skin_graphics(player_id).cloned();
-        if let Some(value) = &skin {
-            let value = value.clone();
-            graphics.borrow_mut().set_skin_graphics(id, value);
-        }
-        let face = graphics.borrow().get_face_graphics(player_id).cloned();
-        if let Some(value) = face {
-            graphics.borrow_mut().set_face_graphics(id, value);
-        }
-        let hat = graphics.borrow().get_hat_graphics(player_id).cloned();
-        if let Some(value) = hat {
-            graphics.borrow_mut().set_hat_graphics(id, value);
-        }
-        let effect = if skin
-            .as_deref()
-            .is_some_and(|s| s.starts_with(BOT_SKIN_PREFIX))
-        {
-            EffectType::Ash
-        } else {
-            EffectType::Death
-        };
-        effects.borrow_mut().set_entity_effect(id, effect);
     }
 
-    /// Remove the last soldier in the order returned by the ownership table.
     pub fn remove_soldier_from_player(&mut self, player_id: u32) {
         let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
         let soldiers = soldier_manager.borrow().get_soldiers_from_owner(player_id);

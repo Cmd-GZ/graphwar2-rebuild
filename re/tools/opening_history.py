@@ -156,7 +156,7 @@ def anchor(img, ptr):
         addr, n, line, column = unpack("<QQII", img.vm.mem_read(ptr, 24))
         if n not in {len(k) for k in FNAME}:
             return
-        if img.tag.startswith("m") and img.early:
+        if isinstance(img, Image) and img.tag.startswith("m") and img.early:
             addr &= (1 << 36) - 1
         key = FNAME.get(bytes(img.vm.mem_read(addr, n)))
         if key:
