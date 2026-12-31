@@ -135,8 +135,40 @@ def mac_stubs(img, wanted):
     }
 
 
-def source_groups(tag, file, groups, *, sizes=None):
-    """Find Linux function owners by complete sets of panic locations."""
+def source_locations(img, names):
+    """Collect complete Location records for exact filenames in the mapped image."""
+    require(names and len(set(names.values())) == len(names), "duplicate owner")
+    size_pattern = re.compile(
+        b"|".join(
+            re.escape(pack("<Q", n)) for n in sorted({len(name) for name in names})
+        )
+    )
+    found = {k: {} for k in names.values()}
+    blocks = [(lo, hi + 1) for lo, hi, _ in img.vm.mem_regions()]
+    step = 1 << 20
+    for lo, hi in blocks:
+        for a in range(lo, hi, step):
+            start = max(a - 8, lo)
+            raw = bytes(img.vm.mem_read(start, min(hi, a + step + 15) - start))
+            for m in size_pattern.finditer(raw):
+                i = m.start()
+                if i < 8 or i + 16 > len(raw) or start + i >= a + step:
+                    continue
+                ptr, n, r, c = unpack_from("<QQII", raw, i - 8)
+                if img.tag.startswith("m") and ptr >> 48 == 0x30:
+                    ptr -= 0x30000000000000
+                if not any(x <= ptr and ptr + n <= y for x, y in blocks):
+                    continue
+                key = bytes(img.vm.mem_read(ptr, n))
+                if key in names:
+                    result = found[names[key]]
+                    require((r, c) not in result, ("duplicate", img.tag, r, c))
+                    result[r, c] = start + i - 8
+    return found
+
+
+def source_references(tag, file):
+    """Linux owners grouped by function, keeping repeated references."""
     ctx = Ctx(release_path(releases()[tag], RUST))
     text = ctx.elf.sec(".text")
     base = text["addr"]
@@ -153,8 +185,13 @@ def source_groups(tag, file, groups, *, sizes=None):
         dst = pc + 7 + unpack_from("<i", raw, match.end())[0]
         if dst in loc:
             hits.setdefault(ctx.owner(pc), []).append(loc[dst])
+    return hits, dict(ctx.fde_ranges)
+
+
+def source_groups(tag, file, groups, *, sizes=None):
+    """Find Linux function owners by complete sets of panic locations."""
+    hits, lengths = source_references(tag, file)
     out = {}
-    lengths = dict(ctx.fde_ranges)
     if sizes is not None:
         require(sizes.keys() <= groups.keys(), "unknown size constraint")
     for name, keys in groups.items():

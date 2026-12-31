@@ -4,9 +4,8 @@ from argparse import ArgumentParser
 from collections import Counter
 from itertools import chain, product
 from pathlib import Path
-from struct import pack, unpack_from
+from struct import pack
 import gc
-import re
 
 from desktop_effect_history import (
     BASE,
@@ -23,7 +22,7 @@ from desktop_effect_history import (
     q,
     signature,
 )
-from desktop_history_vm import HANDLER, Image, images, local_image
+from desktop_history_vm import HANDLER, Image, images, local_image, source_locations
 from itch_reference import require
 from opening_history import AND
 from pending_state_history import check_platform, check_producer
@@ -74,33 +73,7 @@ def machine(path, profile=""):
 def locations(img):
     """Read only complete Location records pointing to one of the three filenames."""
     names = {f"src/{NAMES[k][0]}.rs".encode("ascii"): k for k in TAGS}
-    size_pattern = re.compile(
-        b"|".join(
-            re.escape(pack("<Q", n)) for n in sorted({len(name) for name in names})
-        )
-    )
-    found = {k: {} for k in TAGS}
-    blocks = [(lo, hi + 1) for lo, hi, _ in img.vm.mem_regions()]
-    step = 1 << 20
-    for lo, hi in blocks:
-        for a in range(lo, hi, step):
-            start = max(a - 8, lo)
-            raw = bytes(img.vm.mem_read(start, min(hi, a + step + 15) - start))
-            for m in size_pattern.finditer(raw):
-                i = m.start()
-                if i < 8 or i + 16 > len(raw) or start + i >= a + step:
-                    continue
-                ptr, n, r, c = unpack_from("<QQII", raw, i - 8)
-                if img.tag.startswith("m") and ptr >> 48 == 0x30:
-                    ptr -= 0x30000000000000
-                if not any(x <= ptr and ptr + n <= y for x, y in blocks):
-                    continue
-                key = bytes(img.vm.mem_read(ptr, n))
-                if key in names:
-                    result = found[names[key]]
-                    require((r, c) not in result, ("duplicate", img.tag, r, c))
-                    result[r, c] = start + i - 8
-    return found
+    return source_locations(img, names)
 
 
 def check_sites(found, expected):
