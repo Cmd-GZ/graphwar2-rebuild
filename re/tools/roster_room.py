@@ -47,6 +47,29 @@ def encode_derived(m, address):
         yield bytes(m.rd(out, n))
 
 
+def serialize_queue(m, syms, derived):
+    packets = ()
+    if m.rq(m.queue + 48):
+        if "Event::serialize" in syms:
+            packets = tuple(m.packets(syms["Event::serialize"].start))
+        if derived is not None:
+            direct = tuple(encode_derived(m, derived))
+            if packets:
+                require(direct == packets, "wrapper and derived bytes")
+            packets = direct
+    require(len(packets) == m.rq(m.queue + 48), "packet count")
+    return packets
+
+
+def serializer(syms, symbol_table, mode):
+    require(("Event::serialize" in syms) == (mode != "only"), "event wrapper")
+    derived = None
+    if mode in ("only", "grouped"):
+        sig = "gw2_rebuild::graphwar_event::_::<impl serde::ser::Serialize for gw2_rebuild::graphwar_event::GraphwarEvent>::serialize"
+        [derived] = [pc for pc, names in symbol_table.items() if sig in names]
+    return derived
+
+
 def run_case(path, row, syms, thread, counter, derived):
     m = Room(path)
     m.open_client()
@@ -94,15 +117,7 @@ def run_case(path, row, syms, thread, counter, derived):
         removed = [m.u32(m.rq(g + 152) + 4 * j) for j in range(m.rq(g + 160))]
         require(removed == step["removed"], "removals")
         used = cursor(m, rng, core) if m.rq(core + 32) else 0
-        packets = ()
-        if m.rq(m.queue + 48):
-            if "Event::serialize" in syms:
-                packets = tuple(m.packets(syms["Event::serialize"].start))
-            if derived is not None:
-                direct = tuple(encode_derived(m, derived))
-                if packets:
-                    require(direct == packets, "wrapper and derived bytes")
-                packets = direct
+        packets = serialize_queue(m, syms, derived)
         want = step["events"]
         if op == "change" and len(want) > 2:
             order = [
@@ -137,11 +152,7 @@ def trial(path=None, mode="original"):
         for p, names in symbol_table.items()
         if "rand::rngs::thread::thread_rng" in names
     ]
-    require(("Event::serialize" in syms) == (mode != "only"), "event wrapper")
-    derived = None
-    if mode in ("only", "grouped"):
-        sig = "gw2_rebuild::graphwar_event::_::<impl serde::ser::Serialize for gw2_rebuild::graphwar_event::GraphwarEvent>::serialize"
-        [derived] = [pc for pc, names in symbol_table.items() if sig in names]
+    derived = serializer(syms, symbol_table, mode)
     return [
         x
         for line in FILE.read_text().splitlines()

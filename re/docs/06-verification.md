@@ -23701,3 +23701,48 @@ done
 "$P" -B re/tools/player_removal_scope.py --check --player "$PLAYER"
 "$P" -B re/tools/remote_server_lifetime.py --check --player "$PLAYER"
 ```
+
+## 929. 设置兵力时先数几次，减兵何时生效
+
+〔观测〕[原件表](../fixtures/soldier_count_history.tsv)覆盖 40 个桌面切片与 Android 2.0.60。[执行探针](../tools/soldier_count_history.py)给出模块引用、空队伍和外观表、临时向量存储及无竞争锁，运行客体的查询、增减方法、实体表和两种队列，停在分派前。每片 196 次正常返回。另有两次极值截断和两次停在失败调用前，分开计数。早期 16 片的模块缺失与借用冲突分别落在 `362:119` 和 `363:60`，其余为 `370:119` 和 `371:60`。
+
+〔观测〕只有 Setup 读取士兵表。外层算一次人数就释放临时向量和共享借用，保留模块句柄直到所有请求返回。每次增兵另查四个模块、重数一次，已有五名仍会进入处理函数。从零设为七实际只取五个编号。已有五名时把目标设为 `u32::MAX`，只执行八次增兵并在第九次调用前截断。该实验不能说明完整极值请求的耗时。
+
+〔观测〕逐次减兵都取所属士兵中最后一个桶。临时向量活到移除入队后，表内记录留给订阅者删除。[§127](#127-士兵与靶子从创建到开局) 的 11 片每片另复跑 94 步、280 条事件。不要将一次设置兵力和分多帧点击减号混用，另见 [§672](#672-满员时替换机器人和连续减兵)。
+
+〔逐位〕[Android 实验](../tools/soldier_count_room.py)用原版客户端注册 22 个模块，写入服务端标志，初始化相同的随机流。九轮共 13 次设定，在每轮末调用实际订阅者。48 条分派前的序列化事件与两版编译器的 Android 候选逐条字节一致。以下编号只对应这次桶序。
+
+| 分派前人数 | 同轮依次设为 | 分派前的结果 | 分派后人数 |
+|---|---|---|---|
+| 5 | 2、2、5 | 六次登记移除 75，最后一次设定不补兵 | 4 |
+| 4 | 2、5 | 两次登记移除 74，当场加入 76 | 4 |
+| 4 | 0、0 | 八次登记同一个编号 | 3 |
+
+### 929.1 两个独立判断的依据
+
+〔观测〕Linux `0x476320` 在 `0x4763fb` 比较，足够时跳到 `0x476421`。否则减出差值，循环调 `0x474a10`，结束后也到 `0x476421`。第二次做反向减法，正差循环调 `0x476830`。十份 Windows 原库均有独立的单兵增减请求。2.0.60 在 VA `0x180059210`、`0x18005b140`，各 14 字节，比较 `+288` 是否为 1，匹配时尾跳各自的处理函数，其余返回。探针按各自目标重新编码相对位移并核对全部字节，复原 DLL 同样通过。
+
+〔逐位〕在 `b46cd03c` 的无 `re/` 玩家导出中替换[状态管理器](../../src/graphwar_game_state_manager.rs)。Android rustc 1.96.0 下，原版 `0x4ac520` 与候选各 115 条指令，100 条原字节相同。逐一核对 11 个直接调用的 10 个目的地和两对地址指令所取文件、行列后，115 个规范化指令字相同。候选位置为 `861:119`、`862:60`。改七个编译单元、仅产动态库、再组合七个单元和内联阈值 200，三项也复现。此结论限该方法和这些编译条件。
+
+〔观测〕四种构建的前后版本都符合 196 条正常轨迹、两条截断前缀及两个失败位置各自的检查。基线、区间循环、`else if`、将长度收窄为 `u32` 在 Android 1.96.0 各为 114 条。提前丢弃外层句柄使嵌套入口引用数从 2 降为 1。预先把请求截到五则跳过多余尝试。这两种改写仍能复现上述 48 条事件。〔推断〕采用两次独立比较和 `usize` 差值，单兵请求放在批量设置前。原变量名和两个短请求的源码先后仍未知。其他平台仅就所测行为比较，例如同版 Windows 原件与候选入口分别长 339、406 字节。
+
+〔观测〕两份 Linux 对照库因 `.bss` 跨页在模拟器访问未映射内存。[加载器](../tools/parser_boundaries.py)现把 `SHT_NOBITS` 算入映射长度，保留零填充，不从文件取该段内容。两份库均能重跑上面的检查。该差异来自验证工具。
+
+复跑时先建空目录 `D`。后续提交复跑历史构建时把 `COUNT_REVISION` 设为本节提交的完整哈希。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -B re/tools/entity_setup_platforms.py
+"$P" -B re/tools/state_callbacks_oracle.py --check
+"$P" -B re/tools/parser_boundaries.py --check
+"$P" -B re/tools/soldier_count_history.py --check
+"$P" -B re/tools/soldier_count_room.py --check
+cargo test --offline --test state_callbacks_truth count_requests
+for p in arm96 arm99 linux96 win96; do
+    bash re/tools/soldier_count_build.sh "$p" "$D/$p"
+    "$P" -B re/tools/soldier_count_history.py --players "$p" "$D/$p"
+done
+for p in arm96 arm99; do
+    "$P" -B re/tools/soldier_count_room.py --players "$p" "$D/$p"
+done
+```

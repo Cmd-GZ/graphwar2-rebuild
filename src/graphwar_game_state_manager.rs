@@ -840,20 +840,40 @@ impl GraphwarGameStateManager {
         }
     }
 
-    /// Adjusts `player_id`'s soldier count to `want` during `Setup` by adding or removing soldiers.
-    pub fn set_player_num_soldiers(&mut self, player_id: u32, want: u32) {
-        if self.state != GameState::Setup {
-            return;
-        }
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
-        let have = soldiers.borrow().get_soldiers_from_owner(player_id).len();
-        let want = want as usize;
-        for _ in have..want {
+    /// Adds a soldier to `player_id` when in `Setup`.
+    pub fn request_add_soldier(&mut self, player_id: u32) {
+        if self.state == GameState::Setup {
             self.add_soldier_to_player(player_id);
         }
-        for _ in want..have {
+    }
+
+    /// Removes one soldier from `player_id` when in `Setup`.
+    pub fn request_remove_soldier(&mut self, player_id: u32) {
+        if self.state == GameState::Setup {
             self.remove_soldier_from_player(player_id);
+        }
+    }
+
+    /// Adjust the soldier count using the roster at entry.
+    pub fn set_player_num_soldiers(&mut self, player_id: u32, num_soldiers: u32) {
+        match self.state {
+            GameState::Setup => {
+                let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+                let current_num_soldiers = soldier_manager.borrow().get_soldiers_from_owner(player_id).len();
+                let num_soldiers = num_soldiers as usize;
+
+                if current_num_soldiers < num_soldiers {
+                    for _ in 0..num_soldiers - current_num_soldiers {
+                        self.add_soldier_to_player(player_id);
+                    }
+                }
+                if current_num_soldiers > num_soldiers {
+                    for _ in 0..current_num_soldiers - num_soldiers {
+                        self.remove_soldier_from_player(player_id);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -972,13 +992,6 @@ impl GraphwarGameStateManager {
 }
 
 impl GraphwarGameStateManager {
-    /// Removes one soldier from `player_id` when in `Setup`.
-    pub fn request_remove_soldier(&mut self, player_id: u32) {
-        if self.state == GameState::Setup {
-            self.remove_soldier_from_player(player_id);
-        }
-    }
-
     /// Spawns a soldier for `player_id` (up to `MAX_SOLDIERS_PER_PLAYER`), inheriting the owner's
     /// team, skin, face, hat, and corresponding death effect (`Ash` for bots, `Death` for humans).
     pub fn add_soldier_to_player(&mut self, player_id: u32) {
@@ -1155,13 +1168,6 @@ impl GraphwarGameStateManager {
             }
         }
         (team1_alive, team2_alive)
-    }
-
-    /// Adds a soldier to `player_id` when in `Setup`.
-    pub fn request_add_soldier(&mut self, player_id: u32) {
-        if self.state == GameState::Setup {
-            self.add_soldier_to_player(player_id);
-        }
     }
 
     /// Reject locked or active rooms. A full lobby silently ignores a new connection.

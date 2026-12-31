@@ -203,11 +203,13 @@ def map_elf(image):
     """Map a Side and its relative relocations for an offline trace."""
     e = image.elf
     u = machine(e.em == 183)
-    regions = [s for s in e.secs if s["flags"] & 2 and s["type"] != 8 and s["size"] > 0]
+    regions = [s for s in e.secs if s["flags"] & 2 and s["size"] > 0]
     end = max(s["addr"] + s["size"] for s in regions)
     check(0 < end < 0x8000000)
     u.mem_map(0, (end + 4095) & -4096)
     for s in regions:
+        if s["type"] == 8:  # SHT_NOBITS extends the mapping without file bytes.
+            continue
         u.mem_write(s["addr"], e.data[s["offset"] : s["offset"] + s["size"]])
     for slot, (kind, addr) in image.rel.items():
         if kind == image.relk and slot + 8 <= end:

@@ -314,6 +314,54 @@ fn soldier_count_runs_the_original_add_and_deferred_remove_loops() {
     assert_eq!(count, 70);
 }
 
+#[test]
+fn count_requests_see_new_soldiers_but_not_queued_deletions() {
+    use gw2_rebuild::_scaffold::id_probe::IdProbe;
+
+    let mut c = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    let gsm = c.modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
+    let soldiers = c.modules.borrow().get_module::<SoldierTable>().unwrap();
+    gsm.borrow_mut().state = GameState::Setup;
+    gsm.borrow_mut().is_server = true;
+    c.event_handler.process_events();
+    let ids = IdProbe::install(70);
+    assert_eq!(gsm.borrow_mut().request_new_player(123), Some(70));
+    c.event_handler.process_events();
+
+    let owned = || soldiers.borrow().get_soldiers_from_owner(70);
+    let set = |n| gsm.borrow_mut().set_player_num_soldiers(70, n);
+    set(7);
+    assert_eq!(ids.cursor(), 76);
+    c.event_handler.process_events();
+    assert_eq!(owned().len(), 5);
+
+    // The next two requests both see five soldiers in the same bucket order.
+    let first = *owned().last().unwrap();
+    set(2);
+    set(2);
+    set(5);
+    assert_eq!(gsm.borrow().removed_entities, [first; 6]);
+    assert_eq!(ids.cursor(), 76);
+    assert_eq!(owned().len(), 5);
+    c.event_handler.process_events();
+    assert_eq!(owned().len(), 4);
+    assert!(!owned().contains(&first));
+    assert!(gsm.borrow().removed_entities.is_empty());
+
+    let second = *owned().last().unwrap();
+    set(2);
+    set(5);
+    assert_eq!(gsm.borrow().removed_entities, [second; 2]);
+    assert_eq!(ids.cursor(), 77);
+    assert_eq!(owned().len(), 5);
+    assert!(owned().contains(&76));
+    c.event_handler.process_events();
+    assert_eq!(owned().len(), 4);
+    assert!(owned().contains(&76));
+    assert!(!owned().contains(&second));
+    assert!(gsm.borrow().removed_entities.is_empty());
+}
+
 fn observe(c: &mut GraphwarGameClient) -> Rc<RefCell<Vec<Value>>> {
     let seen = Rc::new(RefCell::new(Vec::new()));
     for &(name, _) in DISPATCH_NAME_TAGS {

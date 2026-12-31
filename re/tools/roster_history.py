@@ -140,14 +140,37 @@ def draw_site(img, change):
     return pc, dst, after.mnemonic in ("cbz", "test")
 
 
-class Roster(SoldierTrace):
+class TeamTrace(SoldierTrace):
+    def __init__(self, img):
+        super().__init__(img)
+        self.mutex = mac_stubs(img, {"_pthread_mutex_lock", "_pthread_mutex_unlock"})
+        self.mac = bool(self.mutex)
+        self.team = DATA + (32 if self.mac else 24)
+
+    def step_mutex(self, u, p):
+        if p in self.mutex:
+            require(
+                u.reg_read(self.args[0]) == LOCK
+                and self.locked == (self.mutex[p] == "_pthread_mutex_unlock"),
+                "mutex",
+            )
+            self.locked = not self.locked
+            u.reg_write(self.ret, 0)
+            if self.img.arm:
+                u.reg_write(self.pc, u.reg_read(arm.UC_ARM64_REG_LR))
+            else:
+                sp = u.reg_read(self.sp)
+                u.reg_write(self.sp, sp + 8)
+                u.reg_write(self.pc, rq(u, sp))
+            return True
+        return False
+
+
+class Roster(TeamTrace):
     def __init__(self, img):
         super().__init__(img)
         self.entry = entries(img)
         self.rng, self.random, self.direct_draw = draw_site(img, self.entry["change"])
-        self.mutex = mac_stubs(img, {"_pthread_mutex_lock", "_pthread_mutex_unlock"})
-        self.mac = bool(self.mutex)
-        self.team = DATA + (32 if self.mac else 24)
         self.getters = {}
         self.loan = {"Q": 0}
         self.counter = None
@@ -214,20 +237,7 @@ class Roster(SoldierTrace):
             )
 
     def step(self, u, p, n, _):
-        if p in self.mutex:
-            require(
-                u.reg_read(self.args[0]) == LOCK
-                and self.locked == (self.mutex[p] == "_pthread_mutex_unlock"),
-                "mutex",
-            )
-            self.locked = not self.locked
-            u.reg_write(self.ret, 0)
-            if self.img.arm:
-                u.reg_write(self.pc, u.reg_read(arm.UC_ARM64_REG_LR))
-            else:
-                sp = u.reg_read(self.sp)
-                u.reg_write(self.sp, sp + 8)
-                u.reg_write(self.pc, rq(u, sp))
+        if self.step_mutex(u, p):
             return
         dst = self.called(p, n)
         if dst is None:
