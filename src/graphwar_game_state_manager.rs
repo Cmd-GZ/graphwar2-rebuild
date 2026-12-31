@@ -1005,18 +1005,6 @@ impl GraphwarGameStateManager {
             self.remove_player(id);
         }
     }
-
-    /// Register a vote and check whether everyone is ready to restart.
-    pub(crate) fn vote_to_skip(&mut self, entity_id: u32) -> bool {
-        if !self.skip_votes.iter().any(|&voter| voter == entity_id) {
-            self.skip_votes.push(entity_id);
-        }
-        self.players
-            .iter()
-            .all(|player| self.skip_votes.iter().any(|voter| voter == player))
-            && self.state == GameState::WaitingForFunctions
-            && !self.game_name.starts_with("Level")
-    }
 }
 
 impl GraphwarGameStateManager {
@@ -1279,54 +1267,61 @@ impl GraphwarGameStateManager {
     /// Removes `owner_id` from `pending_fire` when `FunctionPoints` arrives during result calculation
     /// or synchronization, emitting `FunctionsCalculated` once all expected trajectories are received.
     pub fn handle_function_points(&mut self, event: &GraphwarEvent) {
-        let &GraphwarEvent::FunctionPoints(ge::FunctionPointsEvent { owner_id, .. }) = event else {
-            panic!()
-        };
-        if matches!(
-            self.state,
-            GameState::CalculatingResults | GameState::SynchronizingResults
-        ) {
-            self.pending_fire.retain(|&id| id != owner_id);
-            if self.pending_fire.is_empty() {
-                self.event_queue
-                    .borrow_mut()
-                    .add_event(GraphwarEvent::FunctionsCalculated(
-                        ge::FunctionsCalculatedEvent {},
-                    ));
+        match event {
+            GraphwarEvent::FunctionPoints(event) => {
+                match self.state {
+                    GameState::CalculatingResults | GameState::SynchronizingResults => {
+                        self.pending_fire.retain(|&id| id != event.owner_id);
+                        if self.pending_fire.is_empty() {
+                            self.event_queue.borrow_mut().add_event(GraphwarEvent::FunctionsCalculated(ge::FunctionsCalculatedEvent {}));
+                        }
+                    }
+                    _ => {}
+                }
             }
+            _ => panic!(),
         }
     }
 
     /// Assigns `EffectType::Ash` to all soldiers owned by `entity_id` when its skin has the bot prefix.
     pub fn handle_graphics_info(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::SkinGraphicsInfo(ge::SkinGraphicsInfoEvent {
-            entity_id,
-            graphics_str,
-        }) = event
-        else {
-            panic!()
-        };
-        if !graphics_str.starts_with(BOT_SKIN_PREFIX) {
-            return;
+        match event {
+            GraphwarEvent::SkinGraphicsInfo(event) => {
+                if event.graphics_str.starts_with(BOT_SKIN_PREFIX) {
+                    let soldier_manager = GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
+                    let entity_effect_manager = GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.modules).unwrap();
+                    for soldier_id in soldier_manager.borrow().get_soldiers_from_owner(event.entity_id) {
+                        entity_effect_manager.borrow_mut().set_entity_effect(soldier_id, EffectType::Ash);
+                    }
+                }
+            }
+            _ => panic!(),
         }
-        let soldiers =
-            GraphwarModuleContainer::get_module_wk::<GraphwarSoldierManager>(&self.modules).unwrap();
-        let effects =
-            GraphwarModuleContainer::get_module_wk::<GraphwarEntityEffectManager>(&self.modules)
-                .unwrap();
-        let soldiers = soldiers.borrow();
-        for sid in soldiers.get_soldiers_from_owner(*entity_id) {
-            effects.borrow_mut().set_entity_effect(sid, EffectType::Ash);
+    }
+
+    /// Register a vote and check whether everyone is ready to restart.
+    pub(crate) fn vote_to_skip(&mut self, entity_id: u32) -> bool {
+        if !self.skip_votes.iter().any(|&voter| voter == entity_id) {
+            self.skip_votes.push(entity_id);
         }
+        for &player in &self.players {
+            if !self.skip_votes.iter().any(|&voter| voter == player) {
+                return false;
+            }
+        }
+        self.state == GameState::WaitingForFunctions
+            && !self.game_name.starts_with("Level")
     }
 
     /// Processes `-skip` chat votes on the server and regenerates/restarts the match once all players agree.
     pub fn handle_chat_message(&mut self, event: &GraphwarEvent) {
-        let GraphwarEvent::ChatMessage(ge::ChatMessageEvent { entity_id, message }) = event else {
-            panic!()
-        };
-        if message == "-skip" && self.is_server && self.vote_to_skip(*entity_id) {
-            self.setup_and_start_game();
+        match event {
+            GraphwarEvent::ChatMessage(event) => {
+                if event.message == "-skip" && self.is_server && self.vote_to_skip(event.entity_id) {
+                    self.setup_and_start_game();
+                }
+            }
+            _ => panic!(),
         }
     }
 }

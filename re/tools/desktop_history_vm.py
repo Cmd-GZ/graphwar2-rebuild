@@ -260,3 +260,27 @@ def target(vm, ins):
         op.type == cs.CS_OP_MEM and op.mem.base == cs.x86.X86_REG_RIP, hex(ins.address)
     )
     return unpack("<Q", vm.mem_read(ins.address + ins.size + ins.disp, 8))[0]
+
+
+def call_resolver(image, md):
+    """Cache decoding, reading indirect call registers each time."""
+    u = image.vm
+    cache = {}
+
+    def called(p, n):
+        if p not in cache:
+            op = next(md.disasm(u.mem_read(p, n), p))
+            if op.mnemonic not in ("bl", "blr", "call"):
+                cache[p] = (None, None)
+            elif op.operands[0].type == cs.CS_OP_REG:
+                key = op.reg_name(op.operands[0].reg).upper()
+                mod, prefix = (
+                    (arm, "UC_ARM64_REG_") if image.arm else (x, "UC_X86_REG_")
+                )
+                cache[p] = (None, getattr(mod, prefix + key))
+            else:
+                cache[p] = (target(u, op), None)
+        d, r = cache[p]
+        return u.reg_read(r) if r else d
+
+    return called

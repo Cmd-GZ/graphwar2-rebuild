@@ -11,9 +11,8 @@ from csv import DictReader
 from pathlib import Path
 from struct import pack, unpack
 
-import capstone as cs
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE, UC_HOOK_MEM_READ
-from unicorn import arm64_const as arm, x86_const as x
+from unicorn import arm64_const as arm
 from desktop_history_vm import (
     BASE,
     EVENT,
@@ -27,7 +26,7 @@ from desktop_history_vm import (
     mac_copies,
     registers,
     source_groups,
-    target,
+    call_resolver,
 )
 from itch_reference import require
 from opening_history import AND
@@ -88,12 +87,86 @@ def init_map(u, k, seq):
     u.mem_write(RC[k] + 48, q(ptr, 15, 14 - len(seq), len(seq), 0, 0))
 
 
-class Removed:
-    def __init__(self, img, old=None):
+class SoldierTrace:
+    """Track lifetime and publication while iterating soldiers. Use the guest buckets."""
+
+    def __init__(self, img):
         self.img = img
         u = self.u = img.vm
         rebase(img)
         self.copies = mac_copies(img)
+        self.pc, self.sp, self.ret, self.args = registers(img)
+        self.called = call_resolver(img, disassembler(img))
+        self.notes = {}
+        self.refs = {}
+        self.events = {}
+        u.mem_map(BASE, 0x20000)
+        u.mem_write(G + 224, q(WEAK))
+        u.mem_write(RC["E"] + 32, q(RC["Q"]))
+        for k, address in RC.items():
+            u.hook_add(UC_HOOK_MEM_WRITE, self.mod, k, begin=address, end=address + 23)
+
+    def mark(self, k):
+        self.trace.append(k)
+        self.events.setdefault(k, set()).add(self.u.reg_read(self.pc))
+
+    def mod(self, u, t, p, n, v, k):
+        prev = rq(u, p)
+        v &= MASK
+        require(n == 8 and p - RC[k] in (0, 16), "Rc write")
+        if p == RC[k]:
+            require(prev == 2 and v == 1, "drop")
+            self.mark("drop" + k)
+        else:
+            before = self.loan[k]
+            after = MASK if k in "EQ" else before + 1
+            require(
+                (prev, v) in ((before, after), (after, before)), ("loan", k, prev, v)
+            )
+            self.mark(("+" if prev == before else "-") + k)
+
+    def invoke(self, entry):
+        u = self.u
+        u.reg_write(self.sp, SP if self.img.arm else SP - 8)
+        if self.img.arm:
+            u.reg_write(arm.UC_ARM64_REG_LR, END)
+        else:
+            u.mem_write(SP - 8, q(END))
+        u.reg_write(self.args[0], G)
+        u.reg_write(self.args[1], EVENT)
+        u.emu_start(entry, END, count=50000)
+
+    def stop_at_panic(self, p, dst, file, *ptrs):
+        u = self.u
+        for ptr in ptrs:
+            if BASE <= ptr < BASE + 0x20000 or not any(
+                lo <= ptr <= hi - 23 for lo, hi, _ in u.mem_regions()
+            ):
+                continue
+            fname, size, line, col = unpack("<QQII", u.mem_read(ptr, 24))
+            if size == len(file) and bytes(u.mem_read(fname, size)) == file:
+                self.mark("fail")
+                self.notes[self.fault] = (p, dst, line, col)
+                u.emu_stop()
+                return
+
+    def move(self, p, dst, a, b, c):
+        u = self.u
+        require(
+            self.copies[dst] == "_memmove"
+            and c == 72
+            and MAIN <= a < STAGE + 576
+            and SP - 2048 <= b <= SP - 72,
+            ("copy", hex(p), a, b, c),
+        )
+        u.mem_write(a, bytes(u.mem_read(b, c)))
+        self.mark("move")
+
+
+class Removed(SoldierTrace):
+    def __init__(self, img, old=None):
+        super().__init__(img)
+        u = self.u
         self.remove = entry(img)
         if old:
             self.fire, self.enqueue = (
@@ -106,20 +179,9 @@ class Removed:
                 )
         else:
             self.fire, self.enqueue = (lookup(img, z) for z in (FIRE, ADD))
-        self.pc, self.sp, self.ret, self.args = registers(img)
-        self.md = disassembler(img)
-        self.cache = {}
-        self.notes = {}
-        self.refs = {}
-        self.events = {}
         self.counter = None
         self.touched = set()
-        u.mem_map(BASE, 0x20000)
-        u.mem_write(G + 224, q(WEAK))
         u.mem_write(RC["T"] + 88, ids([TICK]))
-        u.mem_write(RC["E"] + 32, q(RC["Q"]))
-        for k, address in RC.items():
-            u.hook_add(UC_HOOK_MEM_WRITE, self.mod, k, begin=address, end=address + 23)
         for k, address in (
             ("tLoan", RC["T"] + 16),
             ("eLoan", RC["E"] + 16),
@@ -139,29 +201,10 @@ class Removed:
         u.hook_add(UC_HOOK_MEM_WRITE, self.outside)
         u.hook_add(UC_HOOK_CODE, self.code)
 
-    def mark(self, k):
-        self.trace.append(k)
-        self.events.setdefault(k, set()).add(self.u.reg_read(self.pc))
-
     def watch(self, u, t, p, n, v, k):
         # Distinguish the precondition read from the counter update on release.
         if k != "eLoan" or rq(u, p) != MASK or self.fault == 9:
             self.mark(k)
-
-    def mod(self, u, t, p, n, v, k):
-        prev = rq(u, p)
-        v &= MASK
-        require(n == 8 and p - RC[k] in (0, 16), "Rc write")
-        if p == RC[k]:
-            require(prev == 2 and v == 1, "drop")
-            self.mark("drop" + k)
-        else:
-            before = self.loan[k]
-            after = MASK if k in "EQ" else before + 1
-            require(
-                (prev, v) in ((before, after), (after, before)), ("loan", k, prev, v)
-            )
-            self.mark(("+" if prev == before else "-") + k)
 
     def outside(self, u, t, p, n, v, _):
         if BASE <= p < BASE + 0x20000:
@@ -183,22 +226,6 @@ class Removed:
         cap, ptr, n = unpack("<QQQ", self.u.mem_read(G + off, 24))
         require(cap == 8 and ptr == addr and n <= 8, "unexpected vector")
         return unpack("<" + "I" * n, self.u.mem_read(ptr, n * 4))
-
-    def called(self, p, n):
-        if p not in self.cache:
-            op = next(self.md.disasm(self.u.mem_read(p, n), p))
-            if op.mnemonic not in ("bl", "blr", "call"):
-                self.cache[p] = (None, None)
-            elif op.operands[0].type == cs.CS_OP_REG:
-                key = op.reg_name(op.operands[0].reg).upper()
-                mod, prefix = (
-                    (arm, "UC_ARM64_REG_") if self.img.arm else (x, "UC_X86_REG_")
-                )
-                self.cache[p] = (None, getattr(mod, prefix + key))
-            else:
-                self.cache[p] = (target(self.u, op), None)
-        d, r = self.cache[p]
-        return self.u.reg_read(r) if r else d
 
     def code(self, u, p, n, _):
         dst = self.called(p, n)
@@ -276,29 +303,15 @@ class Removed:
             require(a == RC["Q"] + 24, "queue")
             self.mark("queue")
         elif dst in self.copies:
-            require(
-                self.copies[dst] == "_memmove"
-                and c == 72
-                and MAIN <= a < STAGE + 576
-                and SP - 2048 <= b <= SP - 72,
-                ("copy", hex(p), a, b, c),
-            )
-            u.mem_write(a, bytes(u.mem_read(b, c)))
-            self.mark("move")
+            self.move(p, dst, a, b, c)
             skip(a)
         elif self.fault is not None:
-            for ptr in (c, a) if self.fault == 10 else (a,):
-                if BASE <= ptr < BASE + 0x20000 or not any(
-                    lo <= ptr <= hi - 23 for lo, hi, _ in u.mem_regions()
-                ):
-                    continue
-                fname, size, line, col = unpack("<QQII", u.mem_read(ptr, 24))
-                file = FX if self.fault == 11 else GS
-                if size == len(file) and bytes(u.mem_read(fname, size)) == file:
-                    self.mark("fail")
-                    self.notes[self.fault] = (p, dst, line, col)
-                    u.emu_stop()
-                    return
+            self.stop_at_panic(
+                p,
+                dst,
+                FX if self.fault == 11 else GS,
+                *((c, a) if self.fault == 10 else (a,)),
+            )
 
     def check_getter(self, dst, key):
         require(
@@ -345,14 +358,7 @@ class Removed:
         init_map(u, "S", seq)
         init_map(u, "E", "")
         u.mem_write(RC["Q"] + 24, q(8, MAIN, 7, 0, 8, STAGE, 0, stage))
-        u.reg_write(self.sp, SP if self.img.arm else SP - 8)
-        if self.img.arm:
-            u.reg_write(arm.UC_ARM64_REG_LR, END)
-        else:
-            u.mem_write(SP - 8, q(END))
-        u.reg_write(self.args[0], G)
-        u.reg_write(self.args[1], EVENT)
-        u.emu_start(self.remove, END, count=50000)
+        self.invoke(self.remove)
         if fault is not None:
             require(self.trace[-1:] == ["fail"], "no panic")
         else:
@@ -524,7 +530,8 @@ def run_trials(p, mode=""):
 
 
 def check_locations(p, expected):
-    actual = [p.notes[i][2:] for i in range(12)]
+    require(set(p.notes) == set(range(len(expected))), "diagnostic set")
+    actual = [p.notes[i][2:] for i in range(len(expected))]
     require(actual == expected, (p.img.tag, "diagnostic", actual, expected))
 
 

@@ -70,12 +70,10 @@ impl GraphwarEntityEffectManager {
 
     /// Queues an `EntityEffectInfo` event and records `effect_type` for `entity_id`.
     pub fn set_entity_effect(&mut self, entity_id: u32, effect_type: EffectType) {
-        self.event_queue
-            .borrow_mut()
-            .add_event(GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
-                entity_id,
-                effect_type,
-            }));
+        self.event_queue.borrow_mut().add_event(GraphwarEvent::EntityEffectInfo(ge::EntityEffectInfoEvent {
+            entity_id,
+            effect_type,
+        }));
         self.effects.insert(entity_id, effect_type);
     }
 
