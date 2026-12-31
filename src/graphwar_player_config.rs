@@ -22,13 +22,6 @@ pub struct GraphwarPlayerConfig {
     pub muted: bool,
 }
 
-impl Default for GraphwarPlayerConfig {
-    #[inline(always)]
-    fn default() -> Self {
-        Self::before_load(cfg!(target_os = "android"))
-    }
-}
-
 impl GraphwarPlayerConfig {
     /// Returns platform defaults prior to loading `user://player.config` (unlocked on desktop,
     /// locked by default on Android).
@@ -228,6 +221,13 @@ impl GraphwarPlayerConfig {
         text.push_str(if self.muted { "true" } else { "false" });
         text.push('\n');
         file.finish_write(text);
+    }
+}
+
+impl Default for GraphwarPlayerConfig {
+    #[inline(always)]
+    fn default() -> Self {
+        Self::before_load(cfg!(target_os = "android"))
     }
 }
 

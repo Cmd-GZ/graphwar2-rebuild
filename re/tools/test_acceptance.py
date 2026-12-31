@@ -28,7 +28,9 @@ class InventoryTests(unittest.TestCase):
             doc.replace(line, ""),
             doc.replace(next(row for row in doc.splitlines() if "**C-42（" in row), ""),
             doc.replace(next(row for row in doc.splitlines() if "**C-43（" in row), ""),
-            doc + "\n**C-44（开放）** | example | A | B | C | D |",
+            doc.replace(next(row for row in doc.splitlines() if "**C-44（" in row), ""),
+            doc.replace(next(row for row in doc.splitlines() if "**C-45（" in row), ""),
+            doc + "\n**C-46（开放）** | example | A | B | C | D |",
             doc + "\n" + line,
             doc.replace("C-01（", "C-01（未知，"),
         ):

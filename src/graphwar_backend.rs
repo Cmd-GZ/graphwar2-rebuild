@@ -67,21 +67,6 @@ const _: () = {
     assert!(offset_of!(GraphwarBackend, broker) == 0x228 + extra);
 };
 
-impl std::fmt::Debug for GraphwarBackend {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GraphwarBackend")
-            .field("has_client", &self.client.is_some())
-            .field("has_replay", &self.replay.is_some())
-            .finish_non_exhaustive()
-    }
-}
-
-impl Default for GraphwarBackend {
-    fn default() -> Self {
-        Self::new(Rc::default())
-    }
-}
-
 impl GraphwarBackend {
     /// Creates an idle backend retaining a shared reference to `player_config`.
     pub fn new(player_config: Rc<RefCell<GraphwarPlayerConfig>>) -> Self {
@@ -653,6 +638,21 @@ impl GraphwarBackend {
             }
             _ => {}
         }
+    }
+}
+
+impl std::fmt::Debug for GraphwarBackend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GraphwarBackend")
+            .field("has_client", &self.client.is_some())
+            .field("has_replay", &self.replay.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for GraphwarBackend {
+    fn default() -> Self {
+        Self::new(Rc::default())
     }
 }
 

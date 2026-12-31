@@ -43,69 +43,6 @@ pub enum GraphwarGameState {
     Disconnected,
 }
 
-impl GraphwarGameState {
-    /// Returns the raw state discriminant (`0..=7`).
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
-
-    /// All eight states in declaration and wire-serialization order.
-    pub const VARIANTS: [Self; 8] = [
-        Self::Connecting,
-        Self::Setup,
-        Self::WaitingForFunctions,
-        Self::CalculatingResults,
-        Self::SynchronizingResults,
-        Self::ExecutingResults,
-        Self::EndingGame,
-        Self::Disconnected,
-    ];
-
-    /// Returns the zero-based state index (`0..=7`).
-    pub const fn index(self) -> u8 {
-        self.as_u8()
-    }
-
-    /// Converts a raw discriminant byte into a `GraphwarGameState`.
-    pub const fn from_u8(raw: u8) -> Option<Self> {
-        if (raw as usize) < Self::VARIANTS.len() {
-            Some(Self::VARIANTS[raw as usize])
-        } else {
-            None
-        }
-    }
-
-    /// Returns `true` when a match is actively in progress (`WaitingForFunctions..=ExecutingResults`).
-    pub const fn is_in_match(self) -> bool {
-        matches!(
-            self,
-            Self::WaitingForFunctions
-                | Self::CalculatingResults
-                | Self::SynchronizingResults
-                | Self::ExecutingResults
-        )
-    }
-
-    /// Returns the wire protocol name for this state.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Connecting => "Connecting",
-            Self::Setup => "Setup",
-            Self::WaitingForFunctions => "WaitingForFunctions",
-            Self::CalculatingResults => "CalculatingResults",
-            Self::SynchronizingResults => "SynchronizingResults",
-            Self::ExecutingResults => "ExecutingResults",
-            Self::EndingGame => "EndingGame",
-            Self::Disconnected => "Disconnected",
-        }
-    }
-
-    /// Parses a wire protocol state name into a `GraphwarGameState`.
-    pub fn from_str(s: &str) -> Option<Self> {
-        Self::VARIANTS.into_iter().find(|state| state.as_str() == s)
-    }
-}
-
 /// Match outcome resolved when entering `EndingGame`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -213,13 +150,6 @@ const _: () = {
     assert!(offset_of!(G, winner) == 287);
     assert!(offset_of!(G, state) == 288);
 };
-
-impl Default for GraphwarGameStateManager {
-    /// Creates an unwired standalone instance for unit probes.
-    fn default() -> Self {
-        Self::initial(Rc::default(), Weak::new(), Weak::new(), false)
-    }
-}
 
 impl GraphwarGameStateManager {
     fn initial(
@@ -376,25 +306,7 @@ impl GraphwarGameStateManager {
             ge::GameStateInfoEvent { game_state: self.state },
         ));
     }
-}
 
-pub const AXIS_MODE_CHANGE: [AxisMode; 4] = [
-    GraphwarModeManager::get_next_axis_mode(AxisMode::NoAxis),
-    GraphwarModeManager::get_next_axis_mode(AxisMode::OnlyMain),
-    GraphwarModeManager::get_next_axis_mode(AxisMode::EveryFive),
-    GraphwarModeManager::get_next_axis_mode(AxisMode::EveryUnit),
-];
-
-pub const TIME_MODE_CHANGE: [TimeMode; 6] = [
-    GraphwarModeManager::get_next_time_mode(TimeMode::Timer30s),
-    GraphwarModeManager::get_next_time_mode(TimeMode::Timer1m),
-    GraphwarModeManager::get_next_time_mode(TimeMode::Timer2m),
-    GraphwarModeManager::get_next_time_mode(TimeMode::Timer3m),
-    GraphwarModeManager::get_next_time_mode(TimeMode::Timer5m),
-    GraphwarModeManager::get_next_time_mode(TimeMode::TimerInf),
-];
-
-impl GraphwarGameStateManager {
     pub fn turn_count_u32(&self) -> u32 {
         self.turn_count
     }
@@ -1298,6 +1210,92 @@ impl GraphwarGameStateManager {
             }
             _ => panic!(),
         }
+    }
+}
+
+pub const AXIS_MODE_CHANGE: [AxisMode; 4] = [
+    GraphwarModeManager::get_next_axis_mode(AxisMode::NoAxis),
+    GraphwarModeManager::get_next_axis_mode(AxisMode::OnlyMain),
+    GraphwarModeManager::get_next_axis_mode(AxisMode::EveryFive),
+    GraphwarModeManager::get_next_axis_mode(AxisMode::EveryUnit),
+];
+
+pub const TIME_MODE_CHANGE: [TimeMode; 6] = [
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer30s),
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer1m),
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer2m),
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer3m),
+    GraphwarModeManager::get_next_time_mode(TimeMode::Timer5m),
+    GraphwarModeManager::get_next_time_mode(TimeMode::TimerInf),
+];
+
+impl GraphwarGameState {
+    /// Returns the raw state discriminant (`0..=7`).
+    pub const fn as_u8(self) -> u8 {
+        self as u8
+    }
+
+    /// All eight states in declaration and wire-serialization order.
+    pub const VARIANTS: [Self; 8] = [
+        Self::Connecting,
+        Self::Setup,
+        Self::WaitingForFunctions,
+        Self::CalculatingResults,
+        Self::SynchronizingResults,
+        Self::ExecutingResults,
+        Self::EndingGame,
+        Self::Disconnected,
+    ];
+
+    /// Returns the zero-based state index (`0..=7`).
+    pub const fn index(self) -> u8 {
+        self.as_u8()
+    }
+
+    /// Converts a raw discriminant byte into a `GraphwarGameState`.
+    pub const fn from_u8(raw: u8) -> Option<Self> {
+        if (raw as usize) < Self::VARIANTS.len() {
+            Some(Self::VARIANTS[raw as usize])
+        } else {
+            None
+        }
+    }
+
+    /// Returns `true` when a match is actively in progress (`WaitingForFunctions..=ExecutingResults`).
+    pub const fn is_in_match(self) -> bool {
+        matches!(
+            self,
+            Self::WaitingForFunctions
+                | Self::CalculatingResults
+                | Self::SynchronizingResults
+                | Self::ExecutingResults
+        )
+    }
+
+    /// Returns the wire protocol name for this state.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Connecting => "Connecting",
+            Self::Setup => "Setup",
+            Self::WaitingForFunctions => "WaitingForFunctions",
+            Self::CalculatingResults => "CalculatingResults",
+            Self::SynchronizingResults => "SynchronizingResults",
+            Self::ExecutingResults => "ExecutingResults",
+            Self::EndingGame => "EndingGame",
+            Self::Disconnected => "Disconnected",
+        }
+    }
+
+    /// Parses a wire protocol state name into a `GraphwarGameState`.
+    pub fn from_str(s: &str) -> Option<Self> {
+        Self::VARIANTS.into_iter().find(|state| state.as_str() == s)
+    }
+}
+
+impl Default for GraphwarGameStateManager {
+    /// Creates an unwired standalone instance for unit probes.
+    fn default() -> Self {
+        Self::initial(Rc::default(), Weak::new(), Weak::new(), false)
     }
 }
 

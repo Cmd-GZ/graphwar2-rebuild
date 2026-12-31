@@ -120,12 +120,6 @@ impl GraphwarObstacleData {
     }
 }
 
-impl Default for GraphwarObstacleData {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Manages the shared obstacle bitmap, emits obstacle events, and executes queued destructions.
 #[repr(C)]
 pub struct GraphwarObstacleManager {
@@ -283,6 +277,12 @@ impl GraphwarObstacleManager {
         self.pending_destroy
             .values()
             .any(|entries| entries.contains(&target))
+    }
+}
+
+impl Default for GraphwarObstacleData {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

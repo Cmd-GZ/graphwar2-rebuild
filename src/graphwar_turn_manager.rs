@@ -40,39 +40,6 @@ pub enum TurnMode {
     SimultaneousTurns = 1,
 }
 
-impl TurnMode {
-    /// Encode as a single byte (`0` for sequential, `1` for simultaneous).
-    pub const fn byte(self) -> u8 {
-        self as u8
-    }
-
-    /// Decode a raw byte where zero is sequential and any nonzero value is simultaneous.
-    pub const fn from_byte(b: u8) -> Self {
-        if b == 0 {
-            TurnMode::SequentialTurns
-        } else {
-            TurnMode::SimultaneousTurns
-        }
-    }
-
-    /// Wire variant string for [`TurnMode`].
-    pub fn as_str(self) -> &'static str {
-        match self {
-            TurnMode::SequentialTurns => "SequentialTurns",
-            TurnMode::SimultaneousTurns => "SimultaneousTurns",
-        }
-    }
-
-    /// Parse [`TurnMode`] from its wire variant string.
-    pub fn from_str(s: &str) -> Option<Self> {
-        Some(match s {
-            "SequentialTurns" => TurnMode::SequentialTurns,
-            "SimultaneousTurns" => TurnMode::SimultaneousTurns,
-            _ => return None,
-        })
-    }
-}
-
 /// A rotation over players or over one player's soldiers.
 #[repr(C)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -501,6 +468,39 @@ impl GraphwarTurnData {
             TimeMode::Timer5m => self.end_of_turn_tick.replace(now.wrapping_add(300 * 60)),
             TimeMode::TimerInf => self.end_of_turn_tick.take(),
         };
+    }
+}
+
+impl TurnMode {
+    /// Encode as a single byte (`0` for sequential, `1` for simultaneous).
+    pub const fn byte(self) -> u8 {
+        self as u8
+    }
+
+    /// Decode a raw byte where zero is sequential and any nonzero value is simultaneous.
+    pub const fn from_byte(b: u8) -> Self {
+        if b == 0 {
+            TurnMode::SequentialTurns
+        } else {
+            TurnMode::SimultaneousTurns
+        }
+    }
+
+    /// Wire variant string for [`TurnMode`].
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TurnMode::SequentialTurns => "SequentialTurns",
+            TurnMode::SimultaneousTurns => "SimultaneousTurns",
+        }
+    }
+
+    /// Parse [`TurnMode`] from its wire variant string.
+    pub fn from_str(s: &str) -> Option<Self> {
+        Some(match s {
+            "SequentialTurns" => TurnMode::SequentialTurns,
+            "SimultaneousTurns" => TurnMode::SimultaneousTurns,
+            _ => return None,
+        })
     }
 }
 

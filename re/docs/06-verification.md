@@ -25286,3 +25286,78 @@ for dir in "$PLAYER" "$VIDEO_PLAYER"; do
   "$P" -B re/tools/audio_frame_scene.py --check --ui-only --client "$dir" --install-delay-ms 0
 done
 ```
+
+## 979. 方法符号保留的实现块顺序
+
+〔观测〕Rust v0 符号在方法名前还保留了实现块的消歧信息。只看解名后的路径会漏掉它。例如 Mac 2.0.60 的 `GraphwarTurnManager::get_end_of_turn_tick`（x86_64 `0x193b10`、arm64 `0x97660`）为 `Ms_`，`GraphwarGameStateManager::execute_results`（`0x182d50`、`0x89448`）为 `M`。两者都不是特征方法。
+
+〔观测〕[原件表](../fixtures/impl_groups.tsv)逐列列出 .53 两份、.54、.56、.57、.60 各两种架构的地址。先验映像摘要和函数起点，再按模块、类型、方法名取唯一的同模块固有方法。排除泛型实例、重名、同址别名和不符指定原始符号结构者。GNU 与 LLVM 的解名必须一致。12 片并集 410 键，交集 342 键，旧片与同架构 .60 的 3,576 个共有项标记全部相同。缺列不补值。
+
+〔观测〕[最小编译实验](../tools/impl_group_controls.py)用 Rust 1.96.0、1.99.1 各跑优化 0 和 3，每次 36 种排列、81 个方法标记。在这些例子中，同模块的显式实现按 `M`、`Ms_`、`Ms0_`、`Ms1_` 递进。特征实现、空块、泛型块、仅内部方法被条件移除的块也占位。整个块被条件移除或放在子模块内不会推动下一项。受测派生和声明宏未改变后续显式块的编号。声明宏展开的第三个方法有自己的编号。不能把这些结果推广到所有过程宏。
+
+〔观测〕以 `787d2fca` 为基线，仅移动现有实现或合并同类型块，方法体及玩家端 `TurnMode` 四个转换入口均保留。Linux 1.96.0 v0 两库各有 366 个合格键，键集合相同。与 .60 双架构共有 321 个，原有 146 个相符，以下 72 个新相符，余下 103 个仍不同。另有 9 个变号方法未进入三方交集。
+
+| 类型 | 变更前 | 变更后与 Mac 两片 | 新吻合的共有键 |
+|---|---|---|---:|
+| `GraphwarBackend` | `Ms0_` | `M` | 13 |
+| `GraphwarGameStateManager` | `Ms0_` 和 `Ms1_` | `M` | 4 + 27 |
+| `GraphwarObstacleManager` | `Ms0_` | `Ms_` | 8 |
+| `GraphwarPlayerConfig` | `Ms_` | `M` | 8 |
+| `GraphwarTurnData` | `Ms_` | `M` | 2 |
+| `GraphwarTurnManager` | `Ms0_` | `Ms_` | 10 |
+
+〔推断〕游戏状态管理器两组方法同属首块的解释与受测标记吻合。其余四个文件主要是把辅助实现放到同文件的主实现之后。标记不能还原方法在块内的次序、没有独立符号的块数、具体源码行或可选字段类型。C-44 按 G02 逐项复核，以上计数不用作函数完成率。
+
+## 980. 同时轮转时读取几次公告队列
+
+〔观测〕[房主对照](../tools/turn_queue_reads.py)在 Linux 原件的三次开局 `0x470266` 和一次回合结束 `0x475db5` 进入 `next_turn`（`0x463da0`）。回合管理器保持独占，返回后在等待状态设置前释放。两次判活各自取放生命锁。持回合锁发两条 43，解锁后重新加锁发 49。管理器偏移 8 的队列指针在入口相对偏移 `+0xdd` 和 `+0x78a` 各读一次，无写入。队列内公告增加三条。
+
+〔逐位，限归一化指令流〕[§864](#864-三个平台的整段轮转对照) 的旧版检查要求玩家函数为 3,120 字节。本批重排前后均为 3,094 字节，去除外部相对引用后两者相同，原件为 3,126 字节。新形态另验 56 次调用、24 个目标、129 个跳转、25 处数据引用和 39 行异常区间。两库各拒绝八个篡改，原件和两库各跑六条路径，异常路径走指定清理点，未实跑系统展开器。旧形态保留原检查。
+
+〔观测〕按 §242 的 20 组名单，每份库跑 120 次。原件及 [§964](#964-复跑模块查询队伍概览和名单对照) 旧构建对的基线，在 60 次同时轮转中有 44 次会发 43，每次先取一次队列。旧构建对的另一份库和本次两库均按公告读取，`+0x251` 读 24 次，`+0x2a5` 读 90 次。各有 38 轮多读，合计各多 70 次。轮转、借用、锁、公告和计时的受测字段仍一致。旧构建对只改模块容器与绘制查询，轮转源码未变，已能观察到两种生成结果。
+
+〔观测〕[人工反例](../tools/turn_next_linux.py)在第一次 `get_alive` 人工换掉来宾队列指针，停在入队调用前。原件的 `+0x29c`、`+0x2f0` 仍传旧队列，本批两库的 `+0x28a`、`+0x2dd` 传新队列。两边公告字段同为 `(101, 0)` 或 `(101, 1010)`。
+
+〔推断〕判活只查表，入队只追加事件。修改队列内容不要求换掉管理器里的句柄。在已核调用链内尚未找到能在独占期间换掉句柄的正常操作。保留现有借用范围，C-45 另查源码是否显式提早取指针及其他构建中的读点。
+
+## 981. 复跑实现块与轮转读点
+
+`OUT` 为新目录绝对路径。后续源码变化时，`IMPL_ORDER_REVISION` 可指定本节实现块调整提交的完整哈希。构建器逐文件检查新旧源码摘要。分组对照只用 Linux 1.96.0 v0。其他配置的编译结果不算作 Mac 符号证据。
+
+```bash
+set -e
+P=.reference/venv/bin/python
+mkdir "$OUT"
+for p in linux99 linux96v0 linux96 win96 arm96 arm99; do
+  bash re/tools/impl_order_build.sh "$p" "$OUT/$p"
+done
+V="$OUT/linux96v0"
+"$P" -B re/tools/impl_groups.py --check --pair "$V"
+for p in linux96v0 linux99; do
+  tc=.reference/rust-1.96-comparison/rustup/toolchains/1.96.0-x86_64-unknown-linux-gnu
+  if [ "$p" = linux99 ]; then tc=.reference/rustup/toolchains/stable-x86_64-unknown-linux-gnu; fi
+  "$P" -B re/tools/impl_group_controls.py --check --rustc "$tc/bin/rustc" --deps "$OUT/$p/target/release/deps"
+done
+MODULE_REGISTRY_REVISION=2f33cbeaf68baf1cac77fc0e5912def91ad30f21 bash re/tools/module_registry_build.sh linux96v0 "$OUT/older"
+"$P" -B re/tools/turn_queue_reads.py --check --player "$V/baseline.so" --player "$V/candidate.so" \
+  --player "$OUT/older/baseline.so" --player "$OUT/older/candidate.so"
+"$P" -B re/tools/turn_next_linux.py --check --negative --queue-probe --player "$V/baseline.so" --player "$V/candidate.so"
+for f in "$V/baseline.so" "$V/candidate.so"; do
+  for t in turn_getter_image backend_client_history; do
+    "$P" -B "re/tools/$t.py" --check --negative --player "$f"
+  done
+  for t in player_config_drop player_config_lifetime; do
+    "$P" -B "re/tools/$t.py" --check --player "$f"
+  done
+  "$P" -B re/tools/turn_deadline_history.py --check --typed-player "$f"
+  "$P" -B re/tools/obstacle_ingress.py --check --previous "$f"
+done
+```
+
+〔观测〕两份玩家库都在清图消息处理后再读一次事件判别值。这里对 `obstacle_ingress` 的 `--previous` 仅确认旧差异，不能算原版行为匹配。
+
+## 982. 实现块重排后的独立绘制复测
+
+〔观测〕Linux 开发库 `44dafa11864a2113` 的首轮严格检查失败。24 份场景检查及 34 组 783 项自测跑完，退出码为 0，但在 `audio` 与 `level_rules` 两个组尾记录之间出现两条 `Invalid polygon data, triangulation failed.`，首条在输出第 33 行。仅由相邻行不能确定是哪个测试触发。
+
+〔观测〕同库两轮严格复跑均通过。按 §808 的 [独立诊断](../tools/selftest_polygons.py) 另跑一次普通模式和三次 `--watch`，各完成 34 组 783 项，三次观察均无顶点拒绝记录。首次没有顶点与绘制调用者，不能据此归到具体粒子或认定 C-35 已解决。
