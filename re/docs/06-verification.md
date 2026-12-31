@@ -24885,3 +24885,54 @@ done
 ```
 
 等待反例沿用 §813 的三种 `--mutant` 和原件的 `--negative`。本节六份玩家库均以发送者地址传参，故第三种在 `sender address` 断言处失败。
+
+## 959. 位置表构造闭包与清表的九处定位
+
+〔观测〕[位置管理器对照](../tools/plane_position_history.py)逐个读取 §893 的 40 个桌面映像及 Android arm64 2.0.60。全部保留下面九处 `src/graphwar_plane_pos_manager.rs` 定位。macOS 2.0.53a、53b、54、56、57、60 双架构的 `GraphwarPlanePosManager::new` 第一个直接调用都到 `Rc::new_cyclic_in`，完整泛型实参带 `GraphwarPlanePosManager::new::{closure#0}`。Mac 2.0.60 x86_64 为 `0x192e10` 内 `0x192e23 → 0x74db0`，arm64 为 `0x97158` 内 `0x97174 → 0x293c8`。
+
+| 行列 | Linux 2.0.60 入口 | 受测位置 |
+|---|---|---|
+| `81:27` | `0x3c6d30` | 循环分配后、登记订阅前的独占借用 |
+| `111:26`、`112:26` | `0x3c64c0` | 先锁表写入，解锁后才借队列 |
+| `116:26`、`120:26` | `0x3c62b0`、`0x3c66a0` | 单查与枚举分别加锁 |
+| `124:26` | `0x466d20` 内 | 生成器已取管理器，清表时发现锁中毒 |
+| `133:34` | `0x3c6a10` | 逐个重查快照中的编号，查到后才借队列 |
+| `142:34`、`144:18` | `0x3c6b40` | 合法移除的锁中毒与错误事件。错事件先停止，不取锁 |
+
+〔逐位，限表和事件字段〕11 份 Linux、10 份 Windows 各在生成器的管理器查找之后进入，12 例。§893 五个独立清表方法各从入口另跑 10 例，共 302 例。核对填充入口、指针和值，代答 `memset`，执行到放下引用或诊断位置。4、8、16、32、64 桶非空时，控制区及其 16 字节镜像重置为 `ff`，计数归零、余量恢复，桶数据区、指针、桶掩码和两枚种子不动。空表仍取锁，合成的删除标记及余量原样保留。生成器遇管理器忙先于锁中毒停止。未证明特定对局能留下这些标记。
+
+〔观测〕另在 Linux 和 Windows 2.0.60 执行六个方法，检查其余八处定位。构造桩给回共享或独占借用中的句柄。队列忙时写入已完成，另一次正常读取能得到该行。重发桩仅提供三个编号及释放，执行真实单查，中项缺失仍访问三次、只入队两次。覆盖写、查无此项和重复移除另测。入队停在调用边界，负零及带载荷 NaN 按原始字节核对。未模拟展开。
+
+〔观测〕基线 `1b60040a` 的 Linux 1.96.0 v0、Linux 1.99.1、Android 1.99.1 把闭包归到 `with_queue`。现在三份均归到 `new`，另外三份仅有旧式符号，不据此裁决。把 `with_queue` 从玩家库移至 `re/scaffold/re_meta/`。六组玩家构建前后各查九处定位，其中四组 x86_64 各执行上述六个方法，前后各计 58 例清表。Android 这里只查定位、构建身份和可读符号。
+
+〔逐位，限归一化指令〕Windows GNU 1.96.0 前后的 `new` 均与 Windows 2.0.60 原件的 347 字节一致，按 §893 遮 19 个位移。单查、枚举、重发依次为 492/13、363/15、319/8。故单靠构造的指令摘要分不出闭包归属。五份历史独立清表和两份玩家库独立入口各 350 字节、98 条指令、13 个位移。未将清表独立入口的存在外推到 2.0.60。
+
+〔推断〕采用 `match` 先写合法移除、再写兜底，沿用 §893 的清表方法名。作者的局部变量名、语句拼写、2.0.60 清表的接收者类型仍未知。
+
+## 960. 同样的行列能否排除过早复制删除键
+
+〔观测〕[移除顺序](../tools/position_erase.py)在 Linux 2.0.60 的 `0x3c6b65` 读编号，`0x3c6b79` 取锁，`0x3c6b9b` 检查中毒，`0x3c6bae` 才写入传给散列和删除的局部键。两处调用见 §451 和 §466。Linux 新库的表删除可能已内联。沿实际调用先查是否仍进入独立方法，内联时查控制组读取、桶宽度、键寄存器、命中分支和长度更新。改写比较时的键寄存器必须失败。位置每库 8 例、队伍 11 例，独立删除返回的行与内联删除未返回行分别检查。
+
+〔观测〕[配对构建](../tools/plane_position_build.sh)另编译两份反例。两者九处行列仍吻合。Linux 1.99.1 将 `remove(&{ entity_id })` 换成 `remove(&entity_id)`，仍先读编号，却在取锁前就把编号写入栈槽。Windows GNU 1.96.0 把遍历表达式拆成先保存编号向量到局部变量再遍历，重发方法从 319 字节变为 322 字节，仍为 87 条指令。多种直接遍历写法均能复现原来指令，不能由此断言作者选用了某一种。
+
+〔观测〕完整仓库里的 `player-build` 库内测试在 `1b60040a` 就因缺少 `subscriber_count` 无法编译。现把事件名表和订阅检查开放给完整仓库的测试，独立玩家库仍排除。两种配置分别实跑位置订阅和释放、直接后端会话等测试。保留旧管理器的弱引用，释放最后一个强引用后再次分派，检查未产生额外事件。这些是本地回归，不增加原件证据。
+
+在有 §893 桌面样本、Android 原件和 §958 三端编译环境的仓库根执行。`OUT` 指向新目录。后续源码变动时将 `PLANE_POSITION_REVISION` 设为本节所在的完整提交号。缺原件会报错，未给成对构建时单列未测项。
+
+```bash
+P=.reference/venv/bin/python
+mkdir "$OUT"
+for p in linux99 linux96v0 linux96 win96 arm96 arm99; do
+  bash re/tools/plane_position_build.sh "$p" "$OUT/$p"
+done
+"$P" -B re/tools/plane_position_history.py --check --negative --players "$OUT"
+libs=()
+for p in linux99 linux96v0; do
+  for role in baseline candidate; do libs+=(--player "$OUT/$p/$role.so"); done
+done
+"$P" -B re/tools/position_erase.py --check --negative "${libs[@]}"
+"$P" -B re/tools/life_position_drop.py --check "${libs[@]}"
+"$P" -B re/tools/level_partial_retry.py --check "${libs[@]}"
+cargo test --offline --locked -p gw2-rebuild --lib --features player-build --no-default-features
+cargo test --offline --locked -p gw2-rebuild --lib --features player-build
+```

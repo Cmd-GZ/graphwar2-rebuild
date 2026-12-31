@@ -1,4 +1,4 @@
-"""Check Linux PlanePos and Team removal, including inlined Team deletion.
+"""Check Linux PlanePos and Team removal, including inlined deletion.
 
 Run the constructors, then seed a private map and call the methods directly.
 Only runtime panics are intercepted. No Rust unwinding or contention is modeled.
@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MEM_READ
 
-from unicorn.x86_const import UC_X86_REG_R14 as R14
+from unicorn.x86_const import UC_X86_REG_R13 as R13, UC_X86_REG_R14 as R14
 
 from campaign_dispatch import calls, callsite, function_insns
 from team_queue_pair import inline_dispatch
@@ -42,22 +42,24 @@ class InlineErase(NamedTuple):
     miss: int
 
 
-def inline_erase(m, body, start):
-    """A remove_entry symbol may survive even when Team stopped calling it."""
+def inline_erase(m, body, start, team):
+    """A remove_entry symbol may survive even if the method no longer calls it."""
     code = list(function_insns(m, body))
 
     def one(op, operands):
         found = [
             i for i, x in enumerate(code) if (x.mnemonic, x.op_str) == (op, operands)
         ]
-        check(len(found) == 1, ("inline Team erase", op, operands))
+        check(len(found) == 1, ("inline erase", op, operands))
         return found[0]
 
     group = one("movdqu", "xmm2, xmmword ptr [rcx + rax]")
-    cmp = one("cmp", "r14d, dword ptr [r10 - 8]")
+    cmp = one(
+        "cmp", "r14d, dword ptr [r10 - 8]" if team else "r13d, dword ptr [r10 - 0x20]"
+    )
     test = one("pmovmskb", "edi, xmm2")
-    dec = one("dec", "qword ptr [r12 + 0x30]")
-    check(start < code[group].address and group < cmp < test < dec, "inline Team order")
+    dec = one("dec", "qword ptr [r12 + 0x30]" if team else "qword ptr [r14 + 0x30]")
+    check(start < code[group].address and group < cmp < test < dec, "inline order")
     check(
         code[cmp + 1].mnemonic == "je" and code[test + 2].mnemonic == "jne",
         "bucket exits",
@@ -137,6 +139,7 @@ class Trial:
         self.old = previous and not team
         self.hooks, self.locations = [], {}
         self.fused = None
+        self.key_reg = R14 if team else R13
         if self.original:
             for slot, target in [
                 (0x9BAC98, 0x3C2530),
@@ -170,16 +173,21 @@ class Trial:
                 + "::"
                 + ("GraphwarTeam" if team else "PosDef")
             )
-            erase = vm.one(
+            signature = (
                 f"<hashbrown::raw::RawTable<(u32, {value})>>::remove_entry::"
                 f"<hashbrown::map::equivalent_key<u32, u32, {value}>::{{closure#0}}>"
             )
             self.hash_ret = callsite(vm, self.body, hash_one)[1]
-            if team and not any(t == erase for _, _, t in calls(vm, self.body)):
-                self.fused = inline_erase(vm, self.body, self.hash_ret)
+            targets = {t for _, _, t in calls(vm, self.body)}
+            erasers = {
+                p for p, name in vm.symbols if name == signature and p in targets
+            }
+            if not erasers:
+                self.fused = inline_erase(vm, self.body, self.hash_ret, team)
                 erase = self.hash_ret
                 self.erase_ret = self.fused.miss
             else:
+                (erase,) = erasers
                 self.erase_ret = callsite(vm, self.body, erase)[1]
             push = vm.pick("::GraphwarEventQueue>::add_event")
             tag, poison, borrow = map(
@@ -271,19 +279,17 @@ class Trial:
         ):
             # Unicorn may split a 16-byte vector load into two 8-byte reads.
             start = m.rq(self.table) + (self.digest & 31)
-            check(
-                p == start + self.group_bytes and size in (8, 16), "inline Team group"
-            )
+            check(p == start + self.group_bytes and size in (8, 16), "inline group")
             self.group_bytes += size
             if self.group_bytes == 16:
                 self.mark("group")
         elif self.fused and read and u.reg_read(IP) == self.fused.compare:
             check(self.phase == "remove" and size == 4 and m.u32(self.lock) == 1)
-            check(u.reg_read(R14) & 0xFFFFFFFF == self.key, "inline Team register key")
             check(
-                p == m.rq(self.table) - (u.reg_read(DI) + 1) * self.width, "Team bucket"
+                u.reg_read(self.key_reg) & 0xFFFFFFFF == self.key, "inline register key"
             )
-            check(m.rd(p, self.width) == self.entries[self.key], "Team row")
+            check(p == m.rq(self.table) - (u.reg_read(DI) + 1) * self.width, "bucket")
+            check(m.rd(p, self.width) == self.entries[self.key], "row")
             self.mark("register.remove")
         elif p == self.table + 24 and not read:
             check(
@@ -361,7 +367,7 @@ class Trial:
             self.phase = action
         elif action == "inline_remove":
             check(self.phase == "hash" and m.u32(self.lock) == 1)
-            check(u.reg_read(AX) == self.digest, "inline Team digest")
+            check(u.reg_read(AX) == self.digest, "inline digest")
             self.group_bytes = 0
             self.phase = "remove"
         elif action == "inline_exit":
@@ -554,7 +560,7 @@ class Trial:
                 if self.fused:
 
                     def change_key(uc, *_):
-                        uc.reg_write(R14, uc.reg_read(R14) ^ 1)
+                        uc.reg_write(self.key_reg, uc.reg_read(self.key_reg) ^ 1)
 
                     pc = self.fused.compare
                     uc = self.vm.uc
@@ -562,7 +568,7 @@ class Trial:
                         uc.hook_add(UC_HOOK_CODE, change_key, begin=pc, end=pc)
                     )
                     uc.ctl_flush_tb()
-                    rejected(lambda: self.run_case("hit"), "inline Team register key")
+                    rejected(lambda: self.run_case("hit"), "inline register key")
                 print(
                     len(self.hit) + 1 + int(not self.team) + int(bool(self.fused)),
                     "negative controls rejected",

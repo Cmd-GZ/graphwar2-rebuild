@@ -6,7 +6,7 @@ use std::mem::{discriminant, Discriminant};
 use std::rc::Rc;
 
 use crate::graphwar_effect_manager::EffectType;
-#[cfg(not(feature = "player-build"))]
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 use crate::graphwar_event::Event;
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
@@ -19,7 +19,7 @@ use crate::graphwar_turn_manager::TurnMode;
 macro_rules! subscription_names {
     ($($name:literal => $tag:ident, $prototype:expr;)+) => {
         /// The 72 event names accepted by [`GraphwarEventHandler::subscribe_to_event`], ordered by discriminant.
-        #[cfg(not(feature = "player-build"))]
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
         pub const DISPATCH_NAME_TAGS: &[(&str, Event)] = &[
             $(($name, Event::$tag),)+
         ];
@@ -264,9 +264,9 @@ subscription_names! {
         GraphwarEvent::ClearBansRequest(ge::ClearBansRequestEvent {});
 }
 
-#[cfg(not(feature = "player-build"))]
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 fn subscription_key(name: &str) -> Option<Discriminant<GraphwarEvent>> {
-    Event::from_dispatch_name(name).map(|_| GraphwarEventHandler::get_event_discriminant(name))
+    DISPATCH_NAME_TAGS.iter().any(|&(key, _)| key == name).then(|| GraphwarEventHandler::get_event_discriminant(name))
 }
 
 type Callback = Box<dyn FnMut(&GraphwarEvent)>;
@@ -344,7 +344,7 @@ impl GraphwarEventHandler {
     }
 }
 
-#[cfg(not(feature = "player-build"))]
+#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
 impl GraphwarEventHandler {
     /// Returns the number of registered callbacks for `name` (inspection helper).
     pub fn subscriber_count(&self, name: &str) -> usize {

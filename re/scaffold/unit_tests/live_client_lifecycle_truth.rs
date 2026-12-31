@@ -1443,6 +1443,37 @@ fn replay_start_rewind_resubscribe_and_no_campaign_save() {
 }
 
 #[test]
+fn position_callbacks_follow_the_registered_manager() {
+    use crate::graphwar_event_handler::GraphwarEventHandler;
+    use crate::graphwar_event_queue::GraphwarEventQueue;
+    use crate::graphwar_plane_pos_manager::{GraphwarPlanePosManager, PosDef};
+
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(Rc::clone(&queue));
+    let manager = GraphwarPlanePosManager::new(&mut handler, Rc::clone(&queue));
+    let weak = Rc::downgrade(&manager);
+    assert!(weak.ptr_eq(&manager.borrow().self_weak));
+    assert!(Rc::ptr_eq(&queue, &manager.borrow().event_queue));
+    for name in ["new_connection_event", "entity_removed_event"] {
+        assert_eq!(handler.subscriber_count(name), 1);
+    }
+
+    let pos = PosDef { pos_x: 1.5, pos_y: -2.0, radius: 0.5 };
+    manager.borrow().set_position(7, pos);
+    assert!(matches!(
+        queue.borrow_mut().get_event(),
+        Some(GraphwarEvent::PosInfo(info)) if info.entity_id == 7
+    ));
+    let removed = GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 7 });
+    assert!(handler.dispatch(&removed));
+    assert_eq!(manager.borrow().get_position(7), None);
+    drop(manager);
+    assert!(weak.upgrade().is_none());
+    assert!(handler.dispatch(&removed));
+    assert!(queue.borrow_mut().get_event().is_none());
+}
+
+#[test]
 fn direct_backend_session_lifecycle_without_live_client_wrapper() {
     let replay = Capture::start();
     use crate::graphwar_game_client::GraphwarGameClient;
