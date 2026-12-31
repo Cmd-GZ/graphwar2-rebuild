@@ -24349,3 +24349,44 @@ bash re/tools/room_command_build.sh win96 "$D/win96"
 "$P" -B re/tools/room_reader_history.py --check --player "$D/win96/candidate.dll"
 cargo test --offline --test server_lifetime_truth room_name_copies_match_the_windows_control_channel
 ```
+
+## 943. 停服日志、最后一次分派与房名释放
+
+### 943.1 存放位置与释放顺序
+
+〔观测〕[§173](#173-房主停止时收集玩家与排空事件)跟到了玩家移除和事件排空。本次从装好房间信息订阅后的工作线程找两处指向同一析构入口的调用，分别在 11 份 Linux、10 份 Windows、19 个 macOS 架构切片和 Android 2.0.60 arm64 上执行该入口。[地址表](../fixtures/room_exit_drops.tsv)沿用[桌面包键](../fixtures/desktop_history.tsv)，Windows 用 RVA。两处调用用于定位，直接调用析构入口不等于遍历两条上游路径。
+
+〔观测〕在 Linux 2.0.60，`0x4527d7` 调 `0x45f9d0`。`0x45f9e2`、`0x45f9f5` 先后递减偏移 24、32 的队列计数。`0x45faa5` 释放订阅表，`0x45faaf` 递减偏移 88 的模块计数，`0x45facf` 释放偏移 0 的非空房名，`0x45fad9`、`0x45faed` 最后递减房间信息与更新标志的计数。
+
+〔观测〕[三组输入](../tools/room_exit_drops.py)的订阅表都已分配且无活条目，所有引用都保留其他所有者。第一组两份队列引用指向同一计数。第二组拆成独立计数，鉴别先减哪一个。两组房名长度 4、容量 23，检查释放参数取容量。第三组恢复队列别名并改用未分配的空串，跳过房名释放。41 个切片都按上述顺序返回。分配器调用在入口截获。
+
+〔推断〕让 `GameServerData` 中的 `default_name` 声明在 `modules` 之后，去掉强制的 C 布局，符合所见的字段析构顺序。受测构建仍将字符串放在开头，整个结构占 120 字节。无法仅凭释放顺序还原无析构字段的声明次序，也不据此推定跨编译器的布局保证。
+
+### 943.2 真实回调与两项独立反例
+
+〔观测〕[Android 探针](../tools/room_exit_arm.py)从构造和启动截取工作线程参数，同步执行 `0x483574`，走实际控制通道、20 个模块和事件处理器。时间、熵、线程调度、监听器及部分运行库由模拟器提供。玩家按指定键直接插表。`last` 人工交出另外两份共享引用，验证工作线程持有末份引用时的释放分支。
+
+〔观测〕正常停服经过 `0x485680` 取时、`0x485690` 申请 65 字节、`0x4856f0` 用 `String` 的显示函数打印、`0x485704` 释放，再在 `0x485728` 查询状态管理器。`0x485758` 独占借用期间收集移除事件，`0x48576c` 借用已归还才处理队列。带名样本在九个订阅闭包释放时逐一递减捕获计数。用装有这些闭包的实际线程核对 `0x493948` 内七个位置，与空表实验一致。
+
+〔观测〕桌面样本中，.45 至 .50 共 16 个切片在退出分支直接进入查询，所查三个失败位置为 `315:47`、`315:97`、`316:28`。两次 .53 至 .60 共 24 个切片有这条日志，失败位置移到 `339:47`、`339:97`、`340:28`，与 Android .60 相同。此处按已取得的构建分组，未确定首次改变的提交。
+
+〔逐位，限固定输入〕[14 例](../fixtures/room_exit_arm.tsv)各在 Android 原件和四个 Rust 1.96 构建执行。每个镜像 9 例正常返回，5 例到指定失败入口即停。固定时钟的 126 字节日志相同，8 次可读快照的 `GameInfo` 序列化结果逐例相同，合计 1719 字节。旧构建既借用消息又先释放房名。分别只撤回一项的 `borrowed` 和 `earlyname` 仍能通过这些字节比较，各自未通过消息所有权或房名时序检查。两项一起恢复的候选通过两项检查。Windows .60 与对应四个构建也分别核对了两处差异。
+
+〔观测〕`publications` 按房间回调执行时的事件标签、移除对象 ID、表内人数记录，非移除事件用 0 占位。三个十人输入均已排空玩家表，熵偏移 11、73 时末次回调读到 1，偏移 149 时读到 0。三份快照分别保留 1、1、0。〔未知〕这些合成输入没有队伍、士兵或真实连接，不能据此断言在线目录在停服时会显示哪个人数。
+
+〔观测〕本节候选的三个失败位置仍为 `403:30`、`403:80`、`405:31`。用 `--strict-locations` 比较候选会在第一处拒绝，不将位置或栈展开计为一致。完整线程探针对照限定在 Android 原件与 Rust 1.96、NDK r27-beta2 的构建。
+
+### 943.3 复跑
+
+使用[生成脚本](../tools/room_exit_build.sh)时，若当前源码已经变化，令 `ROOM_EXIT_REVISION` 为引入该脚本的完整提交号。需要本地原件，单独运行 [台账检查](../tools/test_room_exit.py) 不会执行原版。
+
+```bash
+P=.reference/venv/bin/python
+D=$(mktemp -d)
+"$P" -B re/tools/room_exit_drops.py --check
+"$P" -B re/tools/room_exit_arm.py --check --trace-case name_after
+export ROOM_EXIT_REVISION=$(git log -1 --format=%H --diff-filter=A -- re/tools/room_exit_build.sh)
+bash re/tools/room_exit_build.sh arm96 "$D/arm96"
+"$P" -B re/tools/room_exit_arm.py --check --players "$D/arm96"
+"$P" -B re/tools/test_room_exit.py
+```

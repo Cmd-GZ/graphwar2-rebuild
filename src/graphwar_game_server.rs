@@ -211,12 +211,11 @@ pub const ROOM_INFO_UPDATE_EVENTS: [&str; 9] = [
 ];
 
 /// Thread-local server state holding the 20-manager container, event queue, and shared room snapshot handles.
-#[repr(C)]
 pub struct GameServerData {
-    pub default_name: String,
     pub event_queue: Rc<RefCell<GraphwarEventQueue>>,
     pub event_handler: GraphwarEventHandler,
     pub modules: Rc<RefCell<GraphwarModuleContainer>>,
+    pub default_name: String,
     pub room_info: Arc<Mutex<GameInfo>>,
     pub state: Arc<Mutex<bool>>,
     pub running: bool,
@@ -400,7 +399,7 @@ pub(crate) fn run_server<L: ServerListener>(
         }
     }
 
-    println!("[{}] src/graphwar_game_server.rs:336 - {SERVER_STOP_LOG_MSG}", Utc::now());
+    println!("[{}] src/graphwar_game_server.rs:336 - {}", Utc::now(), SERVER_STOP_LOG_MSG.to_owned());
     let state = data.modules.borrow().get_module::<GraphwarGameStateManager>().unwrap();
     {
         let mut state = state.borrow_mut();
@@ -441,10 +440,10 @@ impl GameServerData {
         let event_handler = GraphwarEventHandler::new(Rc::clone(&queue));
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         Self {
-            default_name: String::new(),
             event_queue: queue,
             event_handler,
             modules,
+            default_name: String::new(),
             room_info,
             state,
             running: true,
