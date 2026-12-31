@@ -166,14 +166,27 @@ class VM(A64):
         ins = list(
             DEC.disasm(self.rd(self.worker, self.utc - self.worker), self.worker)
         )
-        steps = [
-            (a, b)
-            for a, b in zip(ins, ins[1:])
-            if b.mnemonic == "tbz"
-            and b.operands[-1].imm in range(self.utc - 24, self.utc + 1, 4)
-            and a.mnemonic == "ldrb"
-        ]
-        ((read, test),) = steps
+        # Scheduling can put an unrelated 64-bit load between the flag and
+        # its test. Require the same register and keep the exit edge pinned.
+        steps = []
+        for i, read in enumerate(ins[:-1]):
+            if read.mnemonic != "ldrb":
+                continue
+            reg = read.reg_name(read.operands[0].reg)
+            test = ins[i + 1]
+            if test.mnemonic == "ldr" and i + 2 < len(ins):
+                dst = test.reg_name(test.operands[0].reg)
+                if test.writeback or not dst.startswith("x") or dst[1:] == reg[1:]:
+                    continue
+                test = ins[i + 2]
+            if (
+                test.mnemonic == "tbz"
+                and test.reg_name(test.operands[0].reg) == reg
+                and test.operands[1].imm == 0
+                and test.operands[2].imm in range(self.utc - 24, self.utc + 1, 4)
+            ):
+                steps.append(read)
+        (read,) = steps
         self.read_running = read.address
         assert read.reg_name(read.operands[-1].mem.base) == "sp"
         self.data_offset = read.operands[-1].mem.disp - 112

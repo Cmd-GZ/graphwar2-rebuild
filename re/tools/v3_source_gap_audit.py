@@ -709,32 +709,75 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
     require("game_server_thread(channels)" in body(server, "start") and
             "run_server(channels," in body(server, "game_server_thread"), "SG-05: worker unwired")
     worker = body(server, "run_server")
-    ordered(worker, "GameServerData::new(", "data.assemble(||matchchannels.requested_port{",
+    ordered(worker, "letmutgame_server_data=GameServerData::new(",
+            "letresult=game_server_data.assemble(||matchchannels.requested_port{",
+            "matchresult{", "Ok(_local_addr)=>{",
+            "game_server_data.modules.borrow().get_module::<GraphwarServerConnectionHandler<L>>().unwrap().borrow().local_port",
+            "channels.port_tx.send(Ok(port))",
+            "game_server_data.run::<L>(channels.inbound,channels.outbound,",
+            "Err(error)=>{letdata=game_server_data;",
             "drop((data.modules,data.event_handler,data.event_queue,data.state,data.room_info));",
-            "channels.port_tx.send(Err(error))", "drop(channels.outbound);drop(channels.inbound);return;",
-            "data.modules.borrow().get_module::<GraphwarServerConnectionHandler<L>>().unwrap().borrow().local_port",
-            "channels.port_tx.send(Ok(port))", "whiledata.running{",
-            "whileletOk(RxTxData(cmd))=channels.inbound.try_recv(){", "ifcmd==SERVER_STOP_CMD{data.running=false;}",
-            "tick.get_time_to_tick()", "println!(", "state.remove_all_players();",
-            "data.event_handler.process_events();",
-            "drop(state);drop(channels.outbound);drop(channels.inbound);drop(data);drop(channels.port_tx);")
-    require(worker.count("data.running=") == 1 and worker.count(".try_recv()") == 1,
-            "SG-05: the command drain must leave the worker running on either receive error")
+            "channels.port_tx.send(Err(error))", "drop(channels.outbound);drop(channels.inbound);")
+    # On success the loop owns both channel halves. Arguments are dropped
+    # in reverse order before returning to the owner of the room and port.
     data = server.split("impl GameServerData {")[-1]
+    ordered("".join(rust_code(data).split()), "fnrun<L:ServerListener>(&mutself,",
+            "inbound:mpsc::Receiver<RxTxData>,_outbound:mpsc::Sender<RxTxData>,")
+    run = body(data, "run")
+    commands = body(data, "process_commands")
+    tick = body(data, "dispatch_tick")
+    ordered(run, "whileself.running{", "iftick_handler.borrow_mut().should_tick(){",
+            "tick_handler.borrow_mut().tick();", "self.dispatch_tick::<L>(",
+            "}else{self.process_commands::<L>(&inbound,",
+            "ifletSome(t)=tick_handler.borrow_mut().get_time_to_tick(){sleep(t);}",
+            "room_log!(SERVER_STOP_LOG_MSG.to_owned());",
+            "game_state_manager.borrow_mut().remove_all_players();", "self.event_handler.process_events();")
+    ordered(commands, "loop{matchinbound.try_recv(){Ok(RxTxData(command))=>{",
+            "matchcommand.as_str(){SERVER_STOP_CMD=>self.running=false,",
+            "sifs.starts_with(SERVER_LEVEL_PREFIX)", "GraphwarLevelManager::setup_level(",
+            "sifs.starts_with(SERVER_NAME_PREFIX)", "s.strip_prefix(SERVER_NAME_PREFIX).unwrap()",
+            "self.default_name=name.to_owned();", "set_name(name.to_owned());",
+            "SERVER_RESET_MODES_CMD", "Err(_)=>break,")
+    ordered(tick, "self.event_handler.process_events();", "current_tick()",
+            "current_tick%SERVER_PERIODIC_TICK_MODULO==0", "if!periodic{return;}",
+            "get_num_players()", "ifplayer_count==0{return;}", "server_connection_handler.borrow()",
+            "game_state_manager.borrow()")
+    require((run + commands + tick).count("self.running=") == 1 and
+            commands.count(".try_recv()") == 1 and commands.count("break") == 1 and
+            "return" not in commands and "drop(inbound)" not in run and "drop(_outbound)" not in run,
+            "SG-05: a receive error ends only the drain, stop drains before shutdown")
     ordered(body(data, "new"), "GraphwarEventQueue::new()", "GraphwarEventHandler::new(",
             "GraphwarModuleContainer::new()")
-    ordered(body(data, "assemble"), "GraphwarTickHandler::new(", "GraphwarBanList::new()",
-            "GraphwarServerConnectionHandler::new(", "bind,check_single_connection,)?;",
-            "add_module(server_conn_handler)", "self.subscribe_to_room_info_updates::<L>()")
+    ordered(body(data, "assemble"), "letlisten=|handler|GraphwarServerConnectionHandler::new(",
+            "bind,check_single_connection,);", "GraphwarTickHandler::new(", "GraphwarBanList::new()",
+            "modules.borrow_mut().add_module({let(server,addr)=listen(handler)?;local_addr=addr;server})",
+            "self.subscribe_to_room_info_updates::<L>()")
     ctor = body(connection, "new")
     ordered(ctor, "letlistener=bind().map_err(", "listener.local_addr().unwrap()",
             "connections:HashMap::new()", "last_received:HashMap::new()", ".set_nonblocking(true)")
     require((worker + ctor).count(".local_addr()") == 1, "SG-05: expected one listener address read")
-    # The three short messages are allocated after the timestamp.
+    # Construct all four owned messages after taking the timestamp.
     template = ('macro_rules!room_log{($message:expr)=>{'
                 'println!(concat!("",line!(),""),Utc::now(),$message)};}')
     require("".join(rust_code(server).split()).count(template) == 1,
             "SG-05: room_log must timestamp before evaluating the message on stdout")
+    # The macro emits line!() at its caller. Keep both the real call
+    # location and the literal text, which rust_code masks by design.
+    from extract_annotations import lex_rust_comments
+    lines, display, *_ = lex_rust_comments(server)
+    require(len(lines) >= 336 and
+            "".join(lines[335].split()) == "room_log!(SERVER_STOP_LOG_MSG.to_owned());",
+            "SG-05: shutdown log must originate on line 336")
+    formats = [display[i] for i, line in enumerate(lines) if "println!(concat!(" in "".join(line.split())]
+    require(len(formats) == 1 and
+            'concat!("[{}] src/graphwar_game_server.rs:", line!(), " - {}")' in formats[0],
+            "SG-05: wrong room log format")
+    starts = [i for i, line in enumerate(lines) if "pubconstSERVER_STOP_LOG_MSG:" in "".join(line.split())]
+    require(len(starts) == 1, "SG-05: missing or ambiguous shutdown message")
+    message = " ".join(display[starts[0]:starts[0] + 2])
+    require(re.search(r'pub const SERVER_STOP_LOG_MSG: &str\s*=\s*'
+                      r'"Game server thread stopping normally \(self\.running set to false\)\.";', message) is not None,
+            "SG-05: wrong shutdown message")
     port = body(server, "get_server_port")
     stop = body(server, "stop")
     ordered(port, "self.cached_port.is_none()", "self.port_rx.take()?", "rx.recv()",
@@ -744,10 +787,11 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
     require(port.count("room_log!(") == 2 and stop.count("room_log!(") == 1 and
             "println!(" not in port + stop and "Utc::now()" not in port + stop,
             "SG-05: unexpected duplicate room logs or timestamp")
-    for text, name, count in ((server, "run_server", 1), (backend, "start_client_to_local_server", 1)):
-        code = body(text, name)
-        require(code.count("println!(") == count and "eprintln!(" not in code and
-                code.count("Utc::now()") == count, f"SG-05: missing UTC stdout in {name}")
+    require(run.count("room_log!(") == 1 and "println!(" not in run and "Utc::now()" not in run,
+            "SG-05: duplicate stop log or timestamp")
+    local = body(backend, "start_client_to_local_server")
+    require(local.count("println!(") == 1 and "eprintln!(" not in local and
+            local.count("Utc::now()") == 1, "SG-05: missing UTC stdout in start_client_to_local_server")
 
 
 def verify_effect_clear_source(drawer: str, plane: str) -> None:

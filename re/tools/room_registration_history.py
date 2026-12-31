@@ -183,6 +183,81 @@ def originals():
     yield from images(apple_atomics=True)
 
 
+def frame_aliases(ops, stop):
+    """Resolve named ARM64 frame addresses at an interior resume point.
+
+    Only keep SP and callee-saved aliases agreed on by every reaching
+    predecessor. In particular, an error arm need not preserve a success
+    arm's pointer to a stack temporary.
+    """
+
+    def reg(op, value):
+        name = op.reg_name(value)
+        if name == "fp":
+            return "x29"
+        return "x" + name[1:] if name.startswith("w") else name
+
+    keep = {"sp", *(f"x{n}" for n in range(19, 30))}
+    todo = [0]
+    incoming = {0: {"sp": 0}}
+    index = {op.address: j for j, op in enumerate(ops[: stop + 1])}
+    while todo:
+        j = todo.pop()
+        if j == stop:
+            continue
+        op = ops[j]
+        args = op.operands
+        state = incoming[j]
+        out = state.copy()
+        for written in op.regs_access()[1]:
+            out.pop(reg(op, written), None)
+        if op.mnemonic in ("add", "sub", "mov") and args[1].type == cs.CS_OP_REG:
+            dst = op.reg_name(args[0].reg)
+            dst = "x29" if dst == "fp" else dst
+            src = reg(op, args[1].reg)
+            if dst in keep and src in state:
+                if op.mnemonic == "mov":
+                    out[dst] = state[src]
+                elif args[2].type == cs.CS_OP_IMM:
+                    delta = args[2].imm << args[2].shift.value
+                    out[dst] = state[src] + (delta if op.mnemonic == "add" else -delta)
+        if op.writeback:
+            for k, arg in enumerate(args):
+                if arg.type != cs.CS_OP_MEM:
+                    continue
+                base = reg(op, arg.mem.base)
+                if base not in state or arg.mem.index:
+                    continue
+                if k + 1 == len(args):
+                    out[base] = state[base] + arg.mem.disp
+                elif args[k + 1].type == cs.CS_OP_IMM:
+                    out[base] = state[base] + args[k + 1].imm
+        edges = []
+        if op.mnemonic not in ("b", "br", "ret", "brk"):
+            edges.append(j + 1)
+        if (
+            op.group(cs.CS_GRP_JUMP)
+            and op.mnemonic != "bl"
+            and args[-1].type == cs.CS_OP_IMM
+        ):
+            if args[-1].imm in index:
+                edges.append(index[args[-1].imm])
+        for successor in edges:
+            if successor in incoming:
+                old = incoming[successor]
+                merged = {k: v for k, v in old.items() if out.get(k) == v}
+                if merged == old:
+                    continue
+                incoming[successor] = merged
+            else:
+                incoming[successor] = out.copy()
+            todo.append(successor)
+    final = incoming.get(stop, {})
+    if "sp" not in final:
+        return {}
+    return {k: addr - final["sp"] for k, addr in final.items() if k != "sp"}
+
+
 def prepare(img, ops, sites, mode):
     """Resume at the release of the last manager borrow and seed its live inputs."""
     u = img.vm
@@ -218,12 +293,18 @@ def prepare(img, ops, sites, mode):
     require(ops[i - 1].mnemonic in ("call", "bl"), "last manager")
     first = ops[i]
     base = first.reg_name(first.operands[-1].mem.base)
+    if img.arm:
+        offsets = frame_aliases(ops, i)
+        for name, disp in offsets.items():
+            require(0 <= disp < FP - SP, ("stack address", name, disp))
+            u.reg_write(register(img, name), SP + disp)
     u.reg_write(register(img, base), M)
     start = i
     hold = img.early if isinstance(img, Image) else False
     # The earliest releases keep the modules handle live across the last insertion.
     slots = []
-    stack = {"sp": SP, "fp": FP, "x29": FP, "rsp": SP}
+    frame = u.reg_read(fp)
+    stack = {"sp": SP, "fp": frame, "x29": frame, "rsp": SP}
     if img.tag.startswith("m"):
         stack["rbp"] = FP
     for op in ops[i + 1 : h]:

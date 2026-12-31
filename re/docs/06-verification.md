@@ -24447,3 +24447,52 @@ done
 "$P" -B re/tools/room_writer_win.py --check --players "$D/win96"
 "$P" -B re/tools/test_room_writer.py
 ```
+
+## 945. 服务线程的时钟借用与房名前缀
+
+### 945.1 哪些位置属于工作线程
+
+〔观测〕[41 个工作线程入口](../fixtures/room_worker_sites.tsv) 内共取到 2,464 个本文件的去重行列位置，按镜像分别计数。Linux 11、Windows 10、macOS 19 个架构切片和 Android 1。2.0.53 至 .60 的 25 份均为同一组 66 个位置。更早 16 份中 14 份各 51 个，Mac .47 和 .48 arm64 各 50 个，未见 `339:75`。不能由少一处定位断定源码少一条语句。
+
+〔观测〕修正两处取证工具误差。Mac .53 第一份 arm64 在 `0xffbcc` 取页，`0xffbd0`、`0xffbd8` 从同一页分别得到两个地址，后一处指向 `0x703500` 的 `367:53`。在分支或改写基寄存器前保留第二次引用。另在本节 Android 1.99.1 候选 `0x4bfe4c..50` 建帧，`0x4bff6c` 取 `x22=sp+0xb0`，`0x4bff74` 可直接进 `0x4c0194`。`0x4c0888` 写 `[x29,-0x20]` 和 `0x4c08a0` 读 `[x22,+0xd0]` 均落在 `sp+0x180`。原探针把二者拆开，误读回调捕获。现在只承认抵达路径一致的栈偏移。重放 §944 的 41 份登记和回收各 369 次。
+
+### 945.2 等待时借用何时结束
+
+〔观测〕Android .60 `0x483574` 工作线程。在 `0x484c64` 写入独占借用值 −1，`0x484c6c` 调 `0x40b298` 取剩余时间。到期走 `0x484ca0`，否则 `0x484d40` 取命令。收到 `stop` 后仍取下一条直到队列空。`0x4854e4..ec` 再独占借用并取时间，返回 Some 时 `0x485500` 调 sleep，返回后才经 `0x484bf8..c00` 释放借用。停服日志由调用处第 336 行给出。通道、房间及端口的释放另见 §943。
+
+〔逐位，限记录的整数和字节〕[11 次冷启动](../fixtures/room_worker_arm.jsonl) 运行原版和候选工作线程。模拟单调时钟、监听及无来客，实际收取预置的两条本机命令。令 `T = 16,666,666 ns`。两次均为 `T−1` 时请求 1 ns，均为 `T` 时进入 sleep(0) 但没有系统等待。由 `T−1` 跨到 `T+1` 则没有 sleep。首读 `T+1` 和 `2T+1` 分别先走一轮、两轮 tick 才收命令。将第二次查询结果提前存到局部量，等待时借用值变为 0。复原端改由 `if let` 持有临时借用到分支末尾。这里不测真实唤醒时刻。
+
+### 945.3 为什么检查两次
+
+〔观测〕长度为 5 的 `name_` 在 `0x484d88..8c` 分别读 4 和 1 字节。更长输入先排除 `level_`，再经 `0x484dc4..c8` 检查 `name_`。两路到 `0x485200..04` 都再读一次前缀。对空后缀、ASCII 和含 NUL 的多字节后缀，只在第二次读取前改变前缀首字节，三次都到 `0x485f94 → 0x836d74` 的 `Option::unwrap_failed`，定位为 `src/graphwar_game_server.rs:392:75`。这是区分分支的受控实验，正常命令在两次读取间没有改写。
+
+〔逐位，限读宽、顺序、位置和后缀〕父版 `0fa2990d` 只取一次 `strip_prefix`，八个匹配样本各少两次读取。只补前缀判断可恢复访问顺序，但受控失败落在 `502:73`。候选先 `starts_with` 再 `strip_prefix(...).unwrap()`，访问与原版相符，三次失败均落在 `392:75`。重跑 §943 的 9 条返回、5 条失败及 8 份共 1,719 字节报文。
+
+### 945.4 源码边界和余差
+
+〔观测〕五种独立玩家构建和本机常规、录像两种构建均命中 61/66 个工作线程位置。注册处为 `219:17` 至 `238:17`，第三次借用内构造监听器。两个连接对象查询从 `366:111`、`385:131` 到同一行的第 114 列。回报端口从 `427:49 / 428:66 / 429:18` 到 `447:49 / 448:69 / 449:18`。保留测试用泛型监听器和启动适配，§944 写入闭包仍为 18/19。严格模式会拒绝这些差异。
+
+〔推断〕用 `GameServerData::run`、`dispatch_tick` 和 `process_commands` 表达三段已见的控制流与借用范围。位置、内联结果和退出次序支持此写法，不能唯一确定这三个私有方法的名称、数量或声明顺序。`game_server_thread` 仍为编译后的工作线程入口。没有新增三个原版函数的指认。
+
+### 945.5 复跑
+
+[生成脚本](../tools/room_worker_build.sh) 固定父版并只替换服务线程所在文件。按 §944 准备工具链和本机原件。`--strict` 仅用于单独复核上述五处偏差。
+
+```bash
+P=.reference/venv/bin/python
+D=$(mktemp -d)
+export ROOM_WORKER_REVISION=$(git log -1 --format=%H --diff-filter=A -- re/tools/room_worker_build.sh)
+"$P" -B re/tools/room_worker_sites.py --check
+"$P" -B re/tools/room_registration_history.py --check
+for k in arm96 arm99 linux96 linux99 win96; do
+  bash re/tools/room_worker_build.sh "$k" "$D/$k"
+  f="$D/$k/candidate.so"
+  if [ "$k" = win96 ]; then f="$D/$k/candidate.dll"; fi
+  "$P" -B re/tools/room_worker_sites.py --player "$k" "$f"
+  "$P" -B re/tools/room_writer_sites.py --player "$k" "$f"
+  if [ "$k" != linux99 ]; then "$P" -B re/tools/room_registration_history.py --player "$k" "$f"; fi
+done
+"$P" -B re/tools/room_worker_arm.py --check --players "$D/arm96"
+"$P" -B re/tools/room_exit_arm.py --check --player "$D/arm96/candidate.so" --strict-locations
+"$P" -B re/tools/test_room_worker.py
+```

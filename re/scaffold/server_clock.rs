@@ -130,11 +130,13 @@ impl ServerClock for ThreadClock {
 pub(crate) struct WorkerProbe<'a> {
     pub(crate) config: ServerThreadConfig,
     pub(crate) clock: &'a mut dyn ServerClock,
-    pub(crate) summary: ServerThreadSummary,
+    summary: ServerThreadSummary,
+    scope: Option<ServerScope>,
+    removed_before_shutdown: usize,
 }
 
-impl WorkerProbe<'_> {
-    pub(crate) fn start(&mut self, data: &GameServerData, local: SocketAddr) -> ServerScope {
+impl<'a> WorkerProbe<'a> {
+    pub(crate) fn start(&mut self, data: &GameServerData, local: SocketAddr) {
         self.summary.bound_port = Some(local.port());
         self.summary.bound_addr = Some(local);
         self.summary.assembled_managers = data.modules.borrow().len();
@@ -152,7 +154,49 @@ impl WorkerProbe<'_> {
             .seed
             .as_ref()
             .map_or(ChaCha12::Thread, ChaCha12::from_seed);
-        ServerScope::new(&data.event_queue, Rc::new(RefCell::new(rng)))
+        self.scope = Some(ServerScope::new(
+            &data.event_queue,
+            Rc::new(RefCell::new(rng)),
+        ));
+    }
+
+    pub(crate) fn enter(&self) -> impl Drop {
+        self.scope.as_ref().unwrap().enter()
+    }
+
+    pub(crate) fn shutdown(&mut self, data: &GameServerData) -> impl Drop {
+        let state = data
+            .modules
+            .borrow()
+            .get_module::<GraphwarGameStateManager>()
+            .unwrap();
+        self.removed_before_shutdown = state.borrow().removed_entities.len();
+        self.enter()
+    }
+
+    pub(crate) fn after_removal(&mut self, state: &RefCell<GraphwarGameStateManager>) {
+        self.summary.removed_players_on_shutdown =
+            state.borrow().removed_entities.len() - self.removed_before_shutdown;
+    }
+
+    pub(crate) fn prepare_wait<'p>(
+        mut probe: Option<&'p mut Self>,
+        tick: &RefCell<GraphwarTickHandler>,
+    ) -> impl FnOnce(Duration) + 'p + use<'a, 'p> {
+        if let Some(p) = probe.as_mut() {
+            p.clock.before_wait(&mut tick.borrow_mut());
+        }
+        move |duration| match probe {
+            Some(p) => p.clock.sleep(duration),
+            None => std::thread::sleep(duration),
+        }
+    }
+
+    pub(crate) fn command(&mut self, command: String, started: bool) {
+        if started {
+            self.summary.last_level = Some(command.clone());
+        }
+        self.summary.commands_handled.push(command);
     }
 
     pub(crate) fn tick(&mut self, periodic: bool) {
@@ -187,8 +231,13 @@ pub fn game_server_thread_with_clock<L: ServerListener>(
         config,
         clock,
         summary: ServerThreadSummary::default(),
+        scope: None,
+        removed_before_shutdown: 0,
     };
     run_server(channels, bind, Some(&mut probe));
+    if let Some(scope) = &probe.scope {
+        probe.summary.accepted_connections = scope.accepted();
+    }
     probe.summary.final_room_info = room.lock().map(|info| info.clone()).unwrap_or_default();
     probe.summary
 }

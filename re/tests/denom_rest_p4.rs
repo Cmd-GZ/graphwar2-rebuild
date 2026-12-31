@@ -151,6 +151,7 @@ fn server_port_log_strings() {
         (164, "room_log!(SERVER_JOIN_FAILED_MSG.to_owned());"),
         (175, r#"Ok(Err(err)) => room_log!(format!("Server failed to bind: {err}")),"#),
         (176, "Err(_) => room_log!(SERVER_THREAD_DIED.to_owned()),"),
+        (336, "room_log!(SERVER_STOP_LOG_MSG.to_owned());"),
     ]);
 }
 

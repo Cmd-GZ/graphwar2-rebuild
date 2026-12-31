@@ -993,12 +993,12 @@ def run_negative_tests(elf: LinuxElf, src_text: str, expected_rows: list[dict[st
 
     # NT9: Regressions in each of the six restored behaviors.
     for old, new in (
-        ('println!("[{}] src/graphwar_game_server.rs:336', 'eprintln!("[{}] src/graphwar_game_server.rs:336'),
-        ('data.running = false;', 'data.running = false; } else { data.running = false;'),
+        ('println!(concat!("[{}] src/graphwar_game_server.rs:', 'eprintln!(concat!("[{}] src/graphwar_game_server.rs:'),
+        ('Err(_) => break,', 'Err(_) => { self.running = false; break; }'),
         ('drop((data.modules,', 'drop((data.event_queue,'),
         ('Utc::now()', 'fake_clock()'),
         ('self.cached_port = None;', '// self.cached_port = None;'),
-        ('drop(data);', '/* drop(data); */'),
+        ('drop(channels.outbound);', '/* drop(channels.outbound); */'),
     ):
         check(old in src_text, f"missing source control: {old}")
         altered = src_text.replace(old, new, 1)

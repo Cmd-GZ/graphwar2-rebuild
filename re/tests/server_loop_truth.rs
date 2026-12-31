@@ -32,11 +32,13 @@ struct Clock {
     ids: Option<IdProbe>,
     resampled: bool,
     slept: Option<u64>,
+    timer: std::rc::Weak<RefCell<GraphwarTickHandler>>,
 }
 
 impl Clock {
     fn observe(&mut self, data: &mut GameServerData) {
         let tick = module::<GraphwarTickHandler>(data);
+        self.timer = Rc::downgrade(&tick);
         tick.borrow_mut()
             .set_tick(self.row["counter"].as_u64().unwrap() as u32);
         // Observer IDs must not shift the connection or entity IDs.
@@ -133,10 +135,13 @@ impl ServerClock for Clock {
     }
 
     fn sleep(&mut self, delay: Duration) {
+        // The second exclusive borrow lasts through sleep, even after stop.
+        assert!(self.timer.upgrade().unwrap().try_borrow().is_err());
         assert!(self.slept.replace(delay.as_nanos() as u64).is_none());
     }
 
     fn after_poll(&mut self, data: &GameServerData, commands: &[String], ticks: u32, checks: u32) {
+        assert!(self.timer.upgrade().unwrap().try_borrow_mut().is_ok());
         let s = self.step();
         assert_eq!(self.resampled, !s["second"].is_null());
         assert_eq!(json!(self.slept), s["sleep"]);
@@ -203,6 +208,7 @@ fn server_from_port_to_final_pump_matches_linux() {
             ids: Some(IdProbe::install(1)),
             resampled: false,
             slept: None,
+            timer: Default::default(),
         };
         let config = ServerThreadConfig {
             seed: Some(std::array::from_fn(|i| i as u8)),

@@ -30,6 +30,10 @@ def operands(ops, arm):
         elif v.mnemonic == "adr":
             yield v.address, o[1].imm
         elif v.mnemonic == "adrp":
+            # The linker can share a page across two locations. Follow the
+            # register through independent adds, but not a W-register write.
+            reg = v.reg_name(o[0].reg)
+            aliases = {reg, "w" + reg[1:]}
             for x in ops[i + 1 : i + 6]:
                 args = x.operands
                 if (
@@ -39,9 +43,12 @@ def operands(ops, arm):
                     and args[1].reg == o[0].reg
                     and args[2].type == cs.CS_OP_IMM
                 ):
-                    yield x.address, o[1].imm + args[2].imm
-                    break
-                if o[0].reg in x.regs_access()[1] or x.mnemonic in ("bl", "blr"):
+                    yield x.address, o[1].imm + (args[2].imm << args[2].shift.value)
+                if (
+                    aliases.intersection(x.reg_name(r) for r in x.regs_access()[1])
+                    or x.mnemonic in ("bl", "blr", "ret")
+                    or x.group(cs.CS_GRP_JUMP)
+                ):
                     break
 
 

@@ -1240,7 +1240,7 @@ def run_negative_tests(rows: list[dict[str, str]], elf: LinuxElf, xp: CrossPlatf
     unguarded = ("graphwar_crash_reporter", 'Ok("direct") if address.is_some()', 'Ok("direct")')
     expect_fail(lambda: verify_b4_438220(elf, xp, unguarded), "B4 0x438220 missing address guard")
     server = (REPO_ROOT / "src/graphwar_game_server.rs").read_text(encoding="utf-8")
-    broken = server.replace('println!("[{}] src/graphwar_game_server.rs:336', 'eprintln!("[{}] src/graphwar_game_server.rs:336')
+    broken = server.replace('println!(concat!("[{}] src/graphwar_game_server.rs:', 'eprintln!(concat!("[{}] src/graphwar_game_server.rs:')
     check(broken != server, "B4 missing shutdown control")
     expect_fail(lambda: verify_b4_438830(elf, xp, broken), "B4 0x438830 shutdown regression")
 
