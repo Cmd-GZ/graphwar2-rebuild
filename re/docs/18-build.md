@@ -511,7 +511,10 @@ python3 re/tools/native_ci.py player aarch64-apple-ios
 ```bash
 unset GW2_REPLAY_DIR GW2_REPLAYS_DIR
 GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --locked --lib -- --nocapture corpus_head_cap_equals_full_parse backend_clock_queue_and_manager_state_follow_original
-GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --test replay_function_truth -- --include-ignored
+GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --locked --test replay_function_truth -- --include-ignored
+GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --locked --test replay_endings_truth -- --ignored --exact recorded_inputs_up_to_each_ending
+# Linux 原件的可选子检查需要显式指定解释器。
+GW2_REQUIRE_REPLAY_SNAPSHOT=1 GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --offline --locked --test replay_function_truth --test replay_reader_truth --test game_recorder_truth -- --include-ignored
 GW2_REQUIRE_REPLAY_SNAPSHOT=1 GW2_PARITY_FULL=1 cargo test --release --offline --test diffconv_parity
 ```
 

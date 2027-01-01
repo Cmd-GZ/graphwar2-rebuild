@@ -63,6 +63,12 @@ export CARGO_TARGET_DIR=$PWD/.reference/cargo-home/target
 cargo test --offline
 cargo test --offline --features gdext-bindings
 
+# With the frozen snapshot, run the separately ignored ending comparison.
+unset GW2_REPLAY_DIR GW2_REPLAYS_DIR
+GW2_REQUIRE_REPLAY_SNAPSHOT=1 cargo test --offline --locked --test replay_endings_truth -- --ignored --exact recorded_inputs_up_to_each_ending
+# On Linux with the original library, enable the optional machine-code checks.
+GW2_REQUIRE_REPLAY_SNAPSHOT=1 GW2_ORACLE_PYTHON="$PWD/.reference/venv/bin/python" cargo test --offline --locked --test replay_function_truth --test replay_reader_truth --test game_recorder_truth -- --include-ignored
+
 # 2. Coverage & attribution ledgers
 python3 re/tools/acceptance.py --inventory  # Lists unresolved issues. Does not certify the build.
 .reference/venv/bin/python re/tools/coverage_matrix.py --check

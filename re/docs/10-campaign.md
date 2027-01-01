@@ -172,7 +172,7 @@
 
 〔观测〕按原版交给生成器的两组实参区分地形和布局。21 关有 21 个不同的布局回调。散布地形的 15 处调用共用 4 个入口，各自的弱引用操作和下限立即数都在回调内。比如 `level_20` 和 `level_4` 共用 `0x49fe80`，下限均为 15。`level_16` 与 `level_0` 的斜率条件相同，验收入口分别是 `0x4a91b0`、`0x49e650`。捕获数据与跨平台对应见[关卡开场和普通对局的生成回调](06-verification.md#63-关卡开场和普通对局的生成回调)。
 
-〔观测〕Android `0x406b80` 先等待玩家，`0x406b9c` 再交给服务端。Linux `0x516fd0` 循环检查是否已连接，并从全局玩家表按连接号寻找名下玩家，未就绪就调用 `process` 后睡眠 1 ms。服务端 `0x4523f8` 从连接表选首条，`0x499afe..0x499b19` 取该连接的首名玩家。没有玩家、连接号不符或键名不匹配，均未见开局事件。复原侧在连接终止时提前退出等待，避免宿主被阻塞。握手前先到的 `PlayerInfo` 也可能满足条件，见[等待时序](06-verification.md#73-等待玩家与归属表查询)。
+〔观测〕Android `0x406b80` 先等待玩家，`0x406b9c` 再交给服务端。Linux `0x516fd0` 循环检查是否已连接，并从全局玩家表按连接号寻找名下玩家，未就绪就调用 `process` 后睡眠 1 ms。服务端 `0x4523f8` 从连接表选首条，`0x499afe..0x499b19` 取该连接的首名玩家。没有玩家、连接号不符或键名不匹配，均未见开局事件。连接移除本身不结束这段等待。四组移除后仍收到归属玩家的样本均进入设置函数。五组无归属玩家的样本只观察到第 100 次休眠，不能把观察上限当作超时。见[移除与提交](06-verification.md#179-断开事件与战役关卡提交)和[建关前的等待](06-verification.md#462-建关前先等谁)。握手前先到的 `PlayerInfo` 也可能满足条件，见[等待时序](06-verification.md#73-等待玩家与归属表查询)。
 
 〔观测〕所有关都先取得 GameState、Player、Team、Mode，再按关卡取得其余管理器，之后才查有无玩家。无人时释放引用返回。各关查询顺序见 [§707](06-verification.md#707-选关时先取哪些管理器)。6、8、10、13、17 在第 4 次派发前就已开启部分命中重置。对战关新建玩家失败也会做第 4 次派发，再退出，见[满房和派发时点](06-verification.md#708-第四次事件派发时能看到什么)。
 
@@ -297,7 +297,7 @@
 1. 〔逐位〕`turn_limit_info`(57) 首个 u32 为有效位。原版 `0x5041b0` 解码 `null` 得 0，解码 `0` 得 `(1, 0)`。战役中的 `(1, N)` 表示 `Some(N)`。`0x475a5e..0x475a7a` 同时要求上限有效和计数达到上限。弹窗与实战数值的差异见 §4.1。
 2. 〔观测〕布局闭包和失败重试见 §5.2。〔未知〕编译前共享代码的抽取方式与原始局部变量名。
 3. **`user://local_ip.config`** 已解出为 `GraphwarSetupControl::process`（`0x4d3180`）的 `local_ip()` 崩溃金丝雀（见 §2.3）〔逐位 / 观测〕。
-4. **`rank` 字段的来源与展示已闭环**：`GraphwarLocalPlayerManager::handle_player_info`（`0x51a408..0x51a451`）发出 `Some(get_current_level().unwrap_or(0))`（常规战役进度 `0..=20`，Bot 发 `0`），`GraphwarSetupControl::update_rank`（`0x4c2140`）查 `GraphwarTextureLoader` 加载 `res://ranks/rank_<n>.svg`、缺项或越界时回退 `"res://hats//no_hat.svg"`〔逐位〕。
+4. 〔观测〕真人的 `GraphwarLocalPlayerManager::handle_player_info`（`0x51a408..0x51a451`）发出 `Some(get_current_level().unwrap_or(0))`（常规战役进度 `0..=20`）。机器人请求的等级为空，参见[机器人队列](../fixtures/computer_player_truth.jsonl)的事件 66 及[同场报文](../fixtures/protocol_match.jsonl)的两条 `RankRequest`。`None` 移除等级记录，`Some(0)` 保留零级。`GraphwarSetupControl::update_rank`（`0x4c2140`）查 `GraphwarTextureLoader` 加载 `res://ranks/rank_<n>.svg`、缺项或越界时回退 `"res://hats//no_hat.svg"`〔逐位〕。
 5. **已核实**。`add_soldier` 内联于 Linux `0x474a10`，`0x474b65` 写表，`0x474ba5` 发 15。Android `0x49d2fc` 为独立函数。`get_soldiers_from_owner` 的列表返回与删行行为见 §7.1〔观测〕。
 6. **已定位**。`start_level` / `cancel_level` / `exit_campaign` 等按钮命令在 `GraphwarRootNode::process_button_pressed`（Linux `0x3b0d46..0x3b35bb` / Win `0x1801d2195..0x1801d4c69`）〔观测〕。场景宿主已接入，见 [16-client.md](16-client.md)。
 

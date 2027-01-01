@@ -970,9 +970,9 @@ impl Replay {
 /// 否则永远不可能全绿、也就失去意义（这一点写进 `docs/136` §1.3）。
 #[derive(Debug, Clone)]
 pub struct Policy {
-    /// 值不比（B 类：墙钟）。字段名匹配即跳过**值**比较，位置与类型仍比。
+    /// 正文中的时钟字段只比位置和字段名，跳过值及其类型。外层 tick 另行读取。
     pub tick_fields: &'static [&'static str],
-    /// 绝对值不比、只比"同批内是否连续递增"（会话级计数器，回放里没有它的初值）。
+    /// 正文中跳过值和类型的编号字段。effect_id 的可读子序列另查严格递增。
     pub counter_fields: &'static [&'static str],
     /// 我方**能产出**的消息种类（kind）。
     pub produced_kinds: &'static [&'static str],
@@ -996,9 +996,7 @@ impl Default for Policy {
                 "end_of_turn_tick",
                 "current_tick",
             ],
-            // `effect_id` 是**会话级**自增计数器（抓包里从 236 起，
-            // 回放里从 6xx 起）——回放不给它的初值映射，绝对值不可判定；
-            // 但"同一批内每来一条 effect 就 +1"是可判定的结构。
+            // 特效与其他对象共用进程编号。允许跳号，不要求两侧偏移固定。
             counter_fields: &["effect_id"],
             produced_kinds: &[
                 "TurnInfo",
@@ -1862,7 +1860,7 @@ pub fn compare_batch(ours: &[Msg], observed: &[Msg], policy: &Policy, max_diffs:
         }
     }
 
-    // ---- 计数器结构不变量 ----
+    // 投影后分侧取值，缺失或无法转换的项不进入序列。少于两个值时没有可比邻对。
     let counter_seq = |ms: &[&Msg]| -> Vec<i64> {
         ms.iter().filter_map(|m| m.get_i64("effect_id")).collect()
     };
