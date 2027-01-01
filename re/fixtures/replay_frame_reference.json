@@ -1,0 +1,79 @@
+{
+  "vulkan": {
+    "paused": {
+      "lobby": "950745db78e557b2c0a420a6752ae548a026d2dc2bc2e4a637b81f76a2f222d1",
+      "loaded": [
+        "2c5e89e1d749d6d08ed7117447d38d5d10c18e33299032af705a2402eebe19c8",
+        "edb19101a0a43951a04e86e5e58401d4ea9e662d45aa288477df35ae80ddcc43"
+      ]
+    },
+    "renderer": "Vulkan 1.4.357 - Forward+ - Using Device #1: NVIDIA - NVIDIA GeForce RTX 4060 Laptop GPU",
+    "msaa_2d_unsupported": false,
+    "game_args": [],
+    "settle_boot_s": 4.0,
+    "menu": "0b0d6eb2be284e7362e98e37e57666f3cbb5ad1ee2211dbc9becb5d327780fc5",
+    "obstacle": {
+      "samples": {
+        "363,527": {
+          "changed": 362,
+          "loaded": "21e7efa4553938e7ca8f75f191014bf5f7cb957badbd8849aaa70f251693a12d",
+          "played": "7830257cc94e7ca7a5e88df4c4899edb91a2869af056ee28c656b059c1e4aed8"
+        },
+        "1429,835": {
+          "changed": 377,
+          "loaded": "25ff0d26d027d493b63b5e271944f82485e1b38a3b220e0773ce2b061a5ef3df",
+          "played": "67953c83070bfe3a61c13bc347d3dc436b6df1e2261ffc313c0a873a70e0342e"
+        }
+      },
+      "lobby": "811e34e28e81db5a9f9d78a3b9b5e640ef19f3cc6efb782dc1119626b1f087ef",
+      "linear": {
+        "text": "05fb22454ae953c38067ce18ca55447dc14cc2775cb0b7260abb1d0f178b6f86",
+        "loaded": "87de5d14f5838a63f7703cba78a70d76524c753bc2cab81c15153220910648eb"
+      },
+      "cosine": {
+        "text": "d892566625635383ed7908bb9d4905e871b14e8760e4d70580fa3d80abda2a2d",
+        "loaded": "5ce28b0fdc5005beffd555e4eb9fd44bfa083b5d2f499a8137fc3f8864ecc8ca"
+      }
+    }
+  },
+  "opengl": {
+    "paused": {
+      "lobby": "1ef9900ef725d4c9d90e016a26577f029640cfcbed4c51ecfceba39a40c19811",
+      "loaded": [
+        "f497c25337f416f4abada79d5801c98836b095f204e7f3cb31287da1008b9e51",
+        "66c20c0b4a6ad9341f1b01f48ceb83aef764517a20fbc076b45aa02ae30eba12"
+      ]
+    },
+    "renderer": "OpenGL API 4.6 (Core Profile) Mesa 26.3.3-arch3.1 - Compatibility - Using Device: Mesa - llvmpipe (LLVM 23.1.7, 256 bits)",
+    "msaa_2d_unsupported": true,
+    "game_args": [
+      "--rendering-driver",
+      "opengl3"
+    ],
+    "settle_boot_s": 4.0,
+    "menu": "fafd9ec5cc2066ee35f43d02731a95095f25decde33d9047521a2b686d2d2f1a",
+    "obstacle": {
+      "samples": {
+        "363,527": {
+          "changed": 362,
+          "loaded": "e3beaf3633084e37ff2f91fc9c222c2d3ba5e917c9402278ed11c38e8e0fb5e5",
+          "played": "8b424bf1b2d2b796b69feb245915c084563e15480e76ebb0d861ed3e855d923d"
+        },
+        "1429,835": {
+          "changed": 378,
+          "loaded": "5af8938214361f625332b97f01631be6affff6bc2608dda5a287445e13ea95c5",
+          "played": "46c42c2f0c71b5afee48bd6b450f24f15cf272ac1c07db1ebd2e129e7f30ca40"
+        }
+      },
+      "lobby": "67e09e59875921f2c741d821e838653d0de5e5d34129401740b93389584fcd13",
+      "linear": {
+        "text": "b04acc7e5e867f6a55feff24881c0f2369527f59d2a6f92c76064ff640e878cb",
+        "loaded": "0c809cee1b38fce5571d70b18e828fbc99b88f4adbfed911fa7614e97e872725"
+      },
+      "cosine": {
+        "text": "1ab60b67a90e67851b81c63251d407fb6563074ffc0eda49f05530fa1880ea9b",
+        "loaded": "9f48e7bef3563a2abb90af6c62977b4098b4154013c535a935003839a8d44207"
+      }
+    }
+  }
+}
