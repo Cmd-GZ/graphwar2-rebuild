@@ -107,3 +107,17 @@ the review of the written report to the reviewer.
 The three drivers write fresh per-batch records and schedules. The checks
 compare the input inventory, scores, deaths and event queues. Matching totals
 alone cannot identify the driver. Keep skipped tests separate from passes.
+
+### Comparing captured frames
+
+Use Python with Pillow and NumPy for `frame_diff.py`. Run
+`python3 -B re/tools/test_frame_diff.py` and `python3 -B re/tools/test_frame_flow.py`
+to check the comparator without a display. The pixel tests are skipped during
+discovery if the image libraries are missing. Run the first command directly
+to require them.
+
+Follow the [paired capture procedure](docs/16-client.md#120-采集清单与整屏判定)
+with separate output directories. By default all screens in the flow are
+required. Exit 0 means every selected first frame met the pixel thresholds,
+1 indicates a measured difference outside them, and 2 indicates missing or
+incomparable evidence. Check the actual gameplay state separately.

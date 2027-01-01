@@ -60,10 +60,13 @@ import time
 from xvfb_screen import screen_args
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURES = os.path.join(os.path.dirname(HERE), 'fixtures')
+MATCH_SERVER = os.path.join(HERE, 'match_serve.py')
+MATCH_FLOWS = ('match', 'endgame', 'lobby', 'setup', 'connect', 'matchpop')
 
 
 def _find_repo():
-    """**被测量的那棵树** = 本脚本所在的 checkout（`<repo>/tools/frame_capture.py` ⇒ `<repo>`）。
+    """**被测量的那棵树** = 本脚本所在的 checkout（`<repo>/re/tools/frame_capture.py` ⇒ `<repo>`）。
 
     2026-11-26 修（t6 发现的真陷阱）：原来的第一判据是"从脚本位置向上第一个含
     `.reference/game` 的目录"。在 `git worktree` 里跑时，工作树本身**没有** `.reference/`
@@ -82,7 +85,7 @@ def _find_repo():
         if nd == d:
             break
         d = nd
-    return os.path.dirname(HERE)
+    return os.path.dirname(os.path.dirname(HERE))
 
 
 def _find_external():
@@ -117,7 +120,7 @@ def _find_ws():
         if nd == d:
             break
         d = nd
-    return os.path.dirname(HERE)
+    return os.path.dirname(os.path.dirname(HERE))
 
 
 def _first_existing(*cands):
@@ -359,17 +362,38 @@ def legacy_replays_dir(side, home):
                         'Graphwar', 'replays')
 
 
-def seed_replays(side, home, snapshot=None, names=SNAPSHOT_REPLAYS):
+def file_digest(path):
+    with open(path, 'rb') as source:
+        return hashlib.sha256(source.read()).hexdigest()
+
+
+def frozen_digests(names):
+    with open(os.path.join(FIXTURES, 'guardrails.json'), encoding='utf-8') as fp:
+        rows = json.load(fp)['corpus']['files']
+    hashes = {name: digest for digest, name in (row.split('  ', 1) for row in rows)}
+    return {name: hashes[name] for name in names}
+
+
+def seed_replays(side, home, snapshot=None, names=SNAPSHOT_REPLAYS, *, expected=None):
     """把指定的回放拷进该侧的 user://replays。默认使用快照中的两份固定样本。"""
+    names = list(names)
+    if not names or len(names) != len(set(names)) or not all(n.isdecimal() for n in names):
+        raise ValueError('expected distinct replay names')
+    if expected is None and names in (SNAPSHOT_REPLAYS, [OBSTACLE_REPLAY]):
+        expected = frozen_digests(names)
     src = snapshot_dir(snapshot)
     dirs = [user_replays_dir(side, home)]
     legacy = legacy_replays_dir(side, home)
     if legacy:
         dirs.append(legacy)
+    if expected is not None:
+        for d in dirs:
+            if os.path.isdir(d) and os.listdir(d):
+                raise ValueError('需要空的回放目录，避免首行选到其他文件')
+        if {n: file_digest(os.path.join(src, n)) for n in names} != expected:
+            raise ValueError('回放内容与冻结快照不符')
     got = []
     for name in names:
-        if not name.isdecimal():
-            raise ValueError("expected a replay filename")
         p = os.path.join(src, name)
         if not os.path.exists(p):
             raise RuntimeError('冻结快照里找不到回放 %s' % p)
@@ -377,6 +401,11 @@ def seed_replays(side, home, snapshot=None, names=SNAPSHOT_REPLAYS):
             os.makedirs(d, exist_ok=True)
             shutil.copy2(p, os.path.join(d, name))
         got.append(name)
+    if expected is not None:
+        for d in dirs:
+            if (set(os.listdir(d)) != set(names) or
+                    {n: file_digest(os.path.join(d, n)) for n in names} != expected):
+                raise ValueError('回放目录内容与冻结快照不符')
     return got
 
 
@@ -743,7 +772,7 @@ def start_match_server(side, out, fixture, tcp_port, udp_port, trigger_file,
     §T18：`trigger_files` 给了（多相位，`--flow endgame`）就用 `--trigger-files`；
     **不给（`--flow match`）时命令行与 T8 逐字相同**（仍是单数 `--trigger-file`）。
     """
-    script = os.path.join(REPO, 'tools', 'match_serve.py')
+    script = MATCH_SERVER
     if not os.path.exists(script):
         raise RuntimeError('找不到 %s' % script)
     srv_log = os.path.join(out, 'serve.jsonl')
@@ -803,7 +832,7 @@ def wait_server_listening(srv_log, seconds=15.0):
 #   * `manifest.json` 记下**实际停在哪一 tick**（`frozen_value`）、探针名、目标值、冻结确认。
 #
 # 停帧规则本身**不在这里定**：预注册在 `fixtures/frame_capture_freeze_plan.txt`（单独 commit）。
-STOP_PLAN_DEFAULT = os.path.join(REPO, 'fixtures', 'frame_capture_freeze_plan.txt')
+STOP_PLAN_DEFAULT = os.path.join(FIXTURES, 'frame_capture_freeze_plan.txt')
 STOP_KINDS = ('tick', 'frozen', 'ftick', 'progress', 'replay_tick', 'settle')
 STOP_PROBES = ('orig_tick', 'ours_progress', 'ours_tick', 'ours_ftick', 'none')
 
@@ -1228,7 +1257,9 @@ def main(argv=None):
         os.makedirs(d, exist_ok=True)
 
     engine_bin = os.path.abspath(args.engine or GODOT) if args.side == 'ours' else None
+    started = time.monotonic()
     manifest = {'side': args.side, 'flow': args.flow,
+                'frame_clock': 'monotonic', 'settle_boot_s': args.settle_boot,
                 'display': ':%d' % args.display_num,
                 'out': out, 'frames_dir': frames_dir, 'home': home,
                 'started_at': time.strftime('%Y-%m-%dT%H:%M:%S'),
@@ -1257,14 +1288,16 @@ def main(argv=None):
         names = SNAPSHOT_REPLAYS
         if args.obstacle_replay:
             names = [OBSTACLE_REPLAY]
-            with open(os.path.join(snapshot_dir(args.snapshot), OBSTACLE_REPLAY), 'rb') as f:
-                if hashlib.sha256(f.read()).hexdigest() != OBSTACLE_SHA256:
-                    ap.error('障碍回放与冻结快照不符')
-            for d in (user_replays_dir(args.side, home), legacy_replays_dir(args.side, home)):
-                if d and os.path.isdir(d) and os.listdir(d):
-                    ap.error('障碍回放必须使用空的回放目录，以免首行指向其他文件')
             manifest['obstacle_replay_sha256'] = OBSTACLE_SHA256
-        manifest['replays_seeded'] = seed_replays(args.side, home, args.snapshot, names)
+        expected = frozen_digests(names)
+        if args.obstacle_replay and expected[OBSTACLE_REPLAY] != OBSTACLE_SHA256:
+            ap.error('障碍回放与冻结快照不符')
+        try:
+            manifest['replays_seeded'] = seed_replays(
+                args.side, home, args.snapshot, names, expected=expected)
+        except (OSError, ValueError) as error:
+            ap.error(str(error))
+        manifest['replay_sha256'] = expected
         log('回放已就位: %s' % manifest['replays_seeded'])
 
     # ── T76：预注册停帧表（不给 --stop-plan/--stop-observe ⇒ 下面全不生效）───────────────
@@ -1276,7 +1309,7 @@ def main(argv=None):
         stop_plan = load_stop_plan(path)
         with open(path, 'rb') as f:
             manifest['stop_plan'] = {'path': path, 'sha256': hashlib.sha256(f.read()).hexdigest(),
-                                     'lines': len(stop_plan)}
+                                     'lines': len(stop_plan), 'freeze_tick': args.freeze_tick}
         log('停帧表: %s（%d 条规则）' % (os.path.basename(path), len(stop_plan)))
     elif args.stop_plan == '-':
         if args.freeze_tick is None:
@@ -1290,7 +1323,7 @@ def main(argv=None):
     match_srv_files = None
     trigger_file = os.path.join(out, 'phase2.trigger')
     trigger_files = []
-    needs_server = args.flow in ('match', 'endgame', 'lobby', 'setup', 'connect', 'matchpop')
+    needs_server = args.flow in MATCH_FLOWS
     if needs_server:
         # §T20：新增 flow 可能连着跑（同一个 TCP 端口）⇒ 先等上一条把端口放掉。
         # `match` / `endgame` 两位的行为一位不改（不放这个等待进去）。
@@ -1299,8 +1332,7 @@ def main(argv=None):
                              % args.match_tcp_port)
         default_fixture = ('frame_endgame_events.txt' if args.flow == 'endgame'
                            else 'frame_match_events.txt')
-        fixture = os.path.abspath(args.match_fixture or os.path.join(
-            REPO, 'fixtures', default_fixture))
+        fixture = os.path.abspath(args.match_fixture or os.path.join(FIXTURES, default_fixture))
         if not os.path.exists(fixture):
             raise SystemExit('找不到对局屏 fixture: %s' % fixture)
         # 有几个相位 ⇒ 有几个触发文件（相位 2..N 各一个；名字与 T8 的 phase2.trigger 同一套）
@@ -1343,7 +1375,8 @@ def main(argv=None):
         log('脚本化服务器就绪：tcp=%d udp=%d fixture=%s（%d 个相位，%d 个触发文件）' %
             (args.match_tcp_port, args.match_udp_port, os.path.basename(fixture),
              n_phases, len(trigger_files)))
-        manifest['match'] = {'fixture': fixture, 'server_log': srv_log,
+        manifest['match'] = {'fixture': fixture, 'fixture_sha256': file_digest(fixture),
+                             'server_log': srv_log,
                              'server_stderr': err_log, 'trigger_file': trigger_file,
                              'tcp_port': args.match_tcp_port, 'udp_port': args.match_udp_port}
         if len(trigger_files) > 1:            # T18：多相位多出来的字段（match 那份 manifest 不变）
@@ -1497,7 +1530,7 @@ def main(argv=None):
                 path = os.path.join(frames_dir, '%s_%d.png' % (screen, i + 1))
                 rec = snap(genv, win, path)
                 rec.update({'screen': screen, 'index': i + 1,
-                            't_rel_s': round(time.time() - manifest.get('_t0', time.time()), 2)})
+                            't_rel_s': round(time.monotonic() - started, 6)})
                 manifest['frames'].append(rec)
                 log('%s #%d -> %s' % (screen, i + 1, rec['file']))
                 if i + 1 < FRAMES_PER_SCREEN:
@@ -1581,7 +1614,6 @@ def main(argv=None):
                 lines = stream.readlines()
             manifest['renderer'] = next((line.strip() for line in lines if ' - Using Device' in line), None)
             manifest['msaa_2d_unsupported'] = any('2D MSAA is not yet supported' in line for line in lines)
-        manifest.pop('_t0', None)
         manifest['ok'] = ok
         manifest['finished_at'] = time.strftime('%Y-%m-%dT%H:%M:%S')
         with open(os.path.join(out, 'manifest.json'), 'w') as f:

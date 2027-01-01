@@ -1999,3 +1999,48 @@ python3 re/tools/frame_diff.py --screens menu,replay_lobby,replay_play,replay_en
 〔观测〕在 Linux 原件及三份玩家库中，停止客户端不会立即移除特效绘制器持有的时钟引用。下一帧会清空活动组并重绘，所测断开帧没有读取旧时钟。开发工具原先在没有预约特效时也会先取当前刻，已按有无待办分开处理。详见[断开后的四种特效测量](06-verification.md#557-特效断开后的时钟与计时标签)。
 
 〔观测〕对局页的倒计时和历史刷新各读一次当前刻。模拟在写标签时跨过刷新刻的对照已补进研究模型。现有玩家库在这一项已与原件一致。独占借用和写标签回调改刻都是受控输入，实际游玩中是否发生仍未知。
+
+## 120. 采集清单与整屏判定
+
+**如何读判定**
+
+〔观测〕[比较器](../tools/frame_diff.py)按[预注册数值](../fixtures/frame_diff_thresholds.txt)判每屏第 1 帧。另两帧量同端波动。JSON 的 `paired_diff_px` 另列三对未遮罩 RGB 差异，不用后两帧替换首帧。退出 0 表示所选首帧都过，1 表示比较完成且至少一屏不过，2 表示缺证或不可比。省略 `--screens` 时按流程全选。选部分时保留到目标页为止的操作，检查所选屏的全部三帧。`not_compared` 不计为过。屏名来自脚本，不能证明实际页面或游戏时刻。
+
+- 〔观测〕旧版先舍入后判定，且失败也可能返回 0。1920×1160 下，合成 2,227 和 2,228 个通道差 1 的像素，以前都报 0.001 并过。现在按原始计数前过后不过。掩膜只改变 L3 的计数与分母，全图最大通道差仍不得超过 8。回归另查缺帧、错序、错尺寸、发错剧本、未发完、过短等待、掩膜覆盖全图和坏摘要。
+- 〔观测〕[采集器](../tools/frame_capture.py)旧版相对时间可全为零，记 `legacy_unmeasured`，不能据此判断帧距。新采集以单调时钟记完成时刻，按启动等待、点击后等待、长按、显式等待和同屏 1.2 秒间隔查下界。两侧渲染器、参数与停帧方案须可比。停帧标志不能证明实际 tick 相同。
+- 〔观测〕回放用空目录，源与落盘都核对[冻结摘要](../fixtures/guardrails.json)。只记文件名的旧清单需重采。六条剧本流程从 `re/` 取本地工具和夹具。[流程检查](../tools/frame_flow.py)从各自采集目录读 `serve.jsonl`。入房剧本核对截至所选屏的开始、事件序号、字节长度、触发和结束，逐阶段比较已发内容摘要。动态时钟应答单列在原日志，不能据此断言客户端同帧处理。
+
+**本次复跑**
+
+Linux 原件 2.0.60 内置 Godot 4.7，对照 `61549191` 的 `player-build` 优化库与 Godot 4.7.2。每侧独立 Xvfb、1920×1160、临时用户目录，隔离外网，无挂钩、无遮罩。`campaign` 两轮按旧 OpenGL3 条件实测 Mesa 26.3.3 llvmpipe。其余流程实际为 Vulkan 1.4.357 Forward+、RTX 4060 Laptop，仅沿用同一组像素门槛。引擎补丁版本仍不同。
+
+| 流程 | 首帧差异像素数，按采集顺序 | 证据范围 |
+|---|---|---|
+| `campaign` | 0、6467、6750 和 0、6889、6624 | 〔观测〕两轮准备和发射页超限。重启同一端，士兵和靶子位置也改变。 |
+| `static`、`level` | 0、0 和 0 | 〔逐位〕每屏三对 RGB 一致。 |
+| `player`、`player-edit`、重启后 `player` | 3、5、3 屏各 0 | 〔逐位〕33 对 RGB 和编辑后的 61 字节配置均一致。双方各 9 帧重启预览 `[975,1919)×[205,1159)` 等于编辑后首次返回，区别于新档。 |
+| `replay` | 0、0、0、0 | 〔逐位〕核摘要后 12 对 RGB 一致。第四屏仅等 45 秒，未按播放，另见[实播](#117-实播障碍破坏)。 |
+| `lobby`、`connect` | 0、0 和 0、0、0 | 〔逐位〕五屏各三对均一致。未测互联网房间发现。 |
+| `setup` | 711、711 | 〔观测〕均不过。每对差异只在左下角地址栏 `[79,138)×[1130,1151)`。 |
+| `matchpop` | 265、107 | 〔观测〕两屏均不过。 |
+| `match` | 142、101 | 〔观测〕两屏均不过。固定事件 42、8 条。 |
+| `endgame` | 167、882、11468 和 152、188、11568 和 89、584、11714 | 〔观测〕三轮三屏均不过。固定事件 42、8、20 条。首轮结算弹窗框内一致，差异全在底部输入行。 |
+
+〔观测〕加回放摘要前的一轮，后两屏三对差异分别为 `270/0/0`、`270/270/270`，首帧局限 `[1182,1185)×[1066,1156)`。按[光标区](../fixtures/frame_capture_freeze_plan.txt)排除计数后均为 0，全图最大通道差仍为 238，两屏当时均不过。〔推断〕与光标相位相容。保留原判，现行工具因该轮缺摘要将四屏列入未执行。
+
+**复跑**
+
+先准备相应玩家项目 `PLAYER`、引擎 `GODOT`，在无外网、可用本地回环的环境中每次用一个新目录。给 `flow` 赋上表流程名。复验重启时先把 `player-edit` 两侧各自的 `home` 复制到 `player` 新目录对应位置。依赖 Xvfb、xdotool、ImageMagick、Pillow 和 NumPy。
+
+```bash
+d=$(mktemp -d)
+extra=()
+case "$flow" in
+  replay) extra=(--seed-replays --snapshot "$PWD/.reference/replays/gw2-replays-snapshot/replays") ;;
+  campaign) extra=(--game-arg=--rendering-driver --game-arg=opengl3) ;;
+esac
+run=(python3 -B re/tools/frame_capture.py --flow "$flow" "${extra[@]}")
+"${run[@]}" --side original --out "$d/orig" --display-num 251
+"${run[@]}" --side ours --out "$d/ours" --display-num 252 --client "$PLAYER" --engine "$GODOT"
+python3 -B re/tools/frame_diff.py --orig "$d/orig" --mine "$d/ours" --out "$d/summary.tsv" --json "$d/report.json"
+```
