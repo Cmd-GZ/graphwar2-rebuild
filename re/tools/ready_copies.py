@@ -15,6 +15,7 @@ from capstone import Cs, CS_AC_WRITE, CS_ARCH_X86, CS_MODE_64
 from capstone.x86 import X86_OP_MEM, X86_REG_RSP
 from unicorn import UC_HOOK_CODE, x86_const as reg
 from gdext_layout import cast_location as cast_location
+from player_grid_methods import matches
 from player_machine import Machine, DI, SI, DX, CX, IP, SP, AX, rustc_196
 
 REF = Path(".reference/game/libgraphwarrust.so")
@@ -222,11 +223,7 @@ def symbols(m):
         if switch_rec in called
         else {"switch": one(QUERY + "::<", "::GraphwarAdSwitch>")}
     )
-    load = {
-        pc for pc, n in m.symbols
-        if pc in called and "::GraphwarPlayerScreenControl>::load_items::<" in n
-        and n.endswith("::GodotPlayerScreenHost>")
-    }
+    load = {pc for pc, n in m.symbols if pc in called and matches(n, "load_items")}
     if load:
         (load_pc,) = load
         lookup["items"] = load_pc

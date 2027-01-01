@@ -21,6 +21,7 @@ from unicorn import UC_HOOK_CODE
 from campaign_dispatch import calls
 from campaign_join import function_insns
 from linux_oracle import REF_DIR
+from player_grid_methods import matches
 from player_machine import Machine, DI, SI, DX, rustc_196
 
 
@@ -173,12 +174,7 @@ def player(path, groups):
     old = rustc_196(path)
     storage = m.pick("::BindingStorage>::storage::BINDING")
     configure = m.pick("::PlayerScreenHost>::configure")
-    bodies = {
-        p
-        for p, name in m.symbols
-        if "::GraphwarPlayerScreenControl>::load_items::<" in name
-        and "closure" not in name
-    }
+    bodies = {p for p, name in m.symbols if matches(name, "load_items")}
     [owner] = bodies or {
         m.pick(
             "::GraphwarRootNode as godot_core::gen::classes::node::re_export::INode>::ready"

@@ -16,6 +16,7 @@ from capstone import CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_64, CS_MODE_ARM, Cs
 from capstone.x86_const import X86_OP_MEM, X86_REG_RIP
 from crossarch_emu import SO_ANDROID, SO_LINUX, elf_sections
 from gdext_layout import player_layout
+from player_grid_methods import connect, matches
 
 
 def need(test, detail):
@@ -201,8 +202,11 @@ def player(m, mode):
         (pc,) = [a for a, (s, _) in symbols.items() if name in s]
         return pc
 
-    load_name = "::GraphwarPlayerScreenControl>::load_items::<"
-    inlined = not any(load_name in name for name, _ in symbols.values())
+    def grid(method):
+        return [pc for pc, (name, _) in symbols.items() if matches(name, method)]
+
+    loads = grid("load_items")
+    inlined = not loads
     if inlined:
         # Optimization can fold load_items and even the constructor into ready.
         (ready,) = [
@@ -217,7 +221,7 @@ def player(m, mode):
             if any(ctor in name for name, _ in symbols.values())
             else "::PlayerScreenHost>::new_button"
         )
-        finish = only("::GraphwarPlayerScreenControl>::update_buttons_background::<")
+        (finish,) = grid("update_buttons_background")
         (load,) = [p for p, t in edges.items() if t == begin]
         (end,) = [p for p, t in edges.items() if t == finish]
         calls = {p: t for p, t in edges.items() if load < p < end}
@@ -229,13 +233,13 @@ def player(m, mode):
         need(
             len(handlers) == 3
             and all(
-                f"::load_{group}<" in s
+                connect(s, "load_" + group)
                 for group, s in zip(("skins", "faces", "hats"), handlers)
             ),
             "inlined grid callbacks",
         )
     else:
-        load = only(load_name)
+        (load,) = loads
         calls = m.calls(load, symbols[load][1])
     drop = only("::RefCounted>::unreference")
     body = m.code(drop, symbols[drop][1])

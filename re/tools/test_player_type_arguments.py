@@ -59,3 +59,42 @@ class SourceShape(unittest.TestCase):
                 items = {k: [v + (1,)] for k, v in expected.items()}
                 items[self.key] = [wrong]
                 host.check_baseline(set(items), items)
+
+    def test_grid_changes_need_every_body(self):
+        before = {
+            key: [(*value, 1)] for key, value in host.observed_arguments().items()
+        }
+        plain = (None, None, False, 1)
+        llvm = (None, None, True, 1)
+        extra = [
+            (
+                "polish_notation_converter",
+                "PolishNotationConverter",
+                "reorder_recursive",
+                "",
+            ),
+            *(
+                (
+                    "graphwar_target_manager",
+                    "GraphwarTargetManager",
+                    "subscribe_to_events_event_handler",
+                    f"::{{closure#{i}}}",
+                )
+                for i in range(2)
+            ),
+        ]
+        before.update({key: [llvm] for key in extra})
+        after = before.copy()
+        for key in after:
+            if key[1] == host.GRID or key in extra:
+                after[key] = [llvm if key[-1] and key not in extra else plain]
+        keys = set(before)
+        grid = host.check_grid_delta(keys, before, after)
+        self.assertEqual(len(grid), 10)
+        for key in [*grid, *extra]:
+            for bad in ([], [plain, plain], [(*plain[:3], 2)], before[key]):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    host.check_grid_delta(keys, before, {**after, key: bad})
+        non_grid = ("effect_drawer", "EffectData", "new", "")
+        with self.assertRaises(ValueError):
+            host.check_grid_delta(keys, before, {**after, non_grid: [plain]})

@@ -57,7 +57,8 @@ def split_sections(text):
 
 
 def report(path):
-    text = open(path, encoding='utf-8').read()
+    with open(path, encoding='utf-8') as src:
+        text = src.read()
     pre, blocks = split_sections(text)
     nums = [n for n, _ in blocks]
     seen, dup = set(), []
@@ -116,7 +117,7 @@ def report(path):
     dangling = collections.Counter()
     for n, body in blocks:
         for line in body:
-            for m in re.finditer(r'§(\d{1,3})(?!\d)(?!\.\d)', line):
+            for m in re.finditer(r'§(\d+)(?!\d)(?!\.\d)', line):
                 tgt = int(m.group(1))
                 # §0 = `AGENTS.md` §0（项目标准），不是本文档的节；
                 # §43 / §89 = docs/06 的两个历史空号（43 由 a94520f 归档删除、89 全史从未存在），

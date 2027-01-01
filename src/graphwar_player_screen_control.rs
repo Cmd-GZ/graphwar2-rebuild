@@ -9,6 +9,12 @@ use std::rc::Rc;
 use crate::graphwar_player_config::GraphwarPlayerConfig;
 use crate::weak_caller::WeakCaller;
 
+// The offline tests substitute a recording host and plain rows.
+#[cfg(feature = "player-build")]
+use live::GodotPlayerScreenHost as GridHost;
+#[cfg(feature = "player-build")]
+type GridEntry = godot::prelude::Gd<godot::classes::Control>;
+
 /// Keep the child array alive while reading its nodes one at a time.
 pub trait GridItems<T> {
     fn iter_shared(&self) -> impl Iterator<Item = T>;
@@ -269,7 +275,9 @@ impl GraphwarPlayerScreenControl {
     }
 
     /// Populates the skin, face, and hat grids and refreshes face/hat backgrounds using `saved_skin`.
-    pub fn load_items<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
+    pub fn load_items<
+        #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
+    >(&mut self, host: &mut GridHost) {
         self.load_skins(host);
         self.load_faces(host);
         self.load_hats(host);
@@ -312,9 +320,11 @@ impl GraphwarPlayerScreenControl {
     }
 
     /// Applies the texture for `skin` to every `SkinBackgroundButton` in `FacesVbox` and `HatsVbox`.
-    pub fn update_buttons_background<H: PlayerScreenHost + ?Sized>(
+    pub fn update_buttons_background<
+        #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
+    >(
         &mut self,
-        host: &mut H,
+        host: &mut GridHost,
         skin: &str,
     ) {
         let Some(tex) = host.texture(ConfigField::Skin, skin) else {
@@ -327,14 +337,18 @@ impl GraphwarPlayerScreenControl {
     }
 
     /// Shows `SkinBlock` and hides `PendingBlock`.
-    pub fn lock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
+    pub fn lock<
+        #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
+    >(&mut self, host: &mut GridHost) {
         let [skin, pending] = BlockState::Locked.visibility();
         host.set_block_visible(self, BLOCKS[0], skin).unwrap();
         host.set_block_visible(self, BLOCKS[1], pending).unwrap();
     }
 
     /// Hides `SkinBlock` and shows `PendingBlock`.
-    pub fn pending<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
+    pub fn pending<
+        #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
+    >(&mut self, host: &mut GridHost) {
         let [skin, pending] = BlockState::Pending.visibility();
         host.set_block_visible(self, BLOCKS[0], skin).unwrap();
         host.set_block_visible(self, BLOCKS[1], pending).unwrap();
@@ -342,7 +356,11 @@ impl GraphwarPlayerScreenControl {
 
     /// Places `button` into the first row with fewer than [`BUTTONS_PER_ROW`] children,
     /// or appends a new row containing `button` when all existing rows are full.
-    pub fn insert_button_in_vbox<T>(mut vbox: impl ButtonRows<T>, button: T) {
+    pub fn insert_button_in_vbox<#[cfg(not(feature = "player-build"))] GridEntry>(
+        #[cfg(not(feature = "player-build"))] mut vbox: impl ButtonRows<GridEntry>,
+        #[cfg(feature = "player-build")] mut vbox: godot::prelude::Gd<godot::classes::VBoxContainer>,
+        button: GridEntry,
+    ) {
         for row in vbox.rows().iter_shared() {
             if vbox.row_size(&row) < BUTTONS_PER_ROW {
                 vbox.push_to_row(row, button);
@@ -353,10 +371,12 @@ impl GraphwarPlayerScreenControl {
     }
 
     /// Updates `SkinBackgroundButton` icons across every entry in each row of `parent`.
-    pub fn update_buttons_background_in_vbox<S: ButtonIconSink + ?Sized>(
-        sink: &mut S,
-        parent: S::VBox,
-        icon: S::Texture,
+    pub fn update_buttons_background_in_vbox<
+        #[cfg(not(feature = "player-build"))] GridHost: ButtonIconSink + ?Sized,
+    >(
+        sink: &mut GridHost,
+        parent: <GridHost as ButtonIconSink>::VBox,
+        icon: <GridHost as ButtonIconSink>::Texture,
     ) {
         for row in sink.rows(&parent).iter_shared() {
             for entry in sink.children(&row).iter_shared() {
@@ -368,14 +388,18 @@ impl GraphwarPlayerScreenControl {
     }
 
     /// Hides both `SkinBlock` and `PendingBlock`.
-    pub fn unlock<H: PlayerScreenHost + ?Sized>(&mut self, host: &mut H) {
+    pub fn unlock<
+        #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
+    >(&mut self, host: &mut GridHost) {
         let [skin, pending] = BlockState::Unlocked.visibility();
         host.set_block_visible(self, BLOCKS[0], skin).unwrap();
         host.set_block_visible(self, BLOCKS[1], pending).unwrap();
     }
 
     /// Allocates bare buttons for all skins in [`SKIN_ITEMS`] and wires their press callbacks.
-    fn load_skins<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) {
+    fn load_skins<
+        #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
+    >(&self, host: &mut GridHost) {
         let vbox = host.vbox(self, SKINS_VBOX).unwrap();
         for &name in SKIN_ITEMS {
             let mut button = host.new_button();
@@ -383,39 +407,43 @@ impl GraphwarPlayerScreenControl {
             host.configure(&mut button, &icon, name);
             let weak = self.weak_self.clone();
             host.connect(&mut button, name, move |input| {
-                WeakCaller::call(weak.clone(), H::SKIN_PRESSED, input);
+                WeakCaller::call(weak.clone(), GridHost::SKIN_PRESSED, input);
             });
-            host.insert(vbox.clone(), H::button_entry(button));
+            host.insert(vbox.clone(), GridHost::button_entry(button));
         }
     }
 
     /// Instantiates shop entries for all faces in [`FACE_ITEMS`] and wires their press callbacks.
-    fn load_faces<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) {
+    fn load_faces<
+        #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
+    >(&self, host: &mut GridHost) {
         let vbox = host.vbox(self, FACES_VBOX).unwrap();
         for &name in FACE_ITEMS {
             let icon = host.texture(ConfigField::Face, name).unwrap();
             let (entry, _scene) = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
-            let mut button = host.node_by_name_rec(H::entry_node(&entry), BUTTON_CHILD).unwrap();
+            let mut button = host.node_by_name_rec(GridHost::entry_node(&entry), BUTTON_CHILD).unwrap();
             host.configure(&mut button, &icon, name);
             let weak = self.weak_self.clone();
             host.connect(&mut button, name, move |input| {
-                WeakCaller::call(weak.clone(), H::FACE_PRESSED, input);
+                WeakCaller::call(weak.clone(), GridHost::FACE_PRESSED, input);
             });
             host.insert(vbox.clone(), entry);
         }
     }
 
     /// Instantiates shop entries for all hats in [`HAT_ITEMS`] and wires their press callbacks.
-    fn load_hats<H: PlayerScreenHost + ?Sized>(&self, host: &mut H) {
+    fn load_hats<
+        #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
+    >(&self, host: &mut GridHost) {
         let vbox = host.vbox(self, HATS_VBOX).unwrap();
         for &name in HAT_ITEMS {
             let icon = host.texture(ConfigField::Hat, name).unwrap();
             let (entry, _scene) = host.instantiate(SHOP_BUTTON_ENTRY_SCENE);
-            let mut button = host.node_by_name_rec(H::entry_node(&entry), BUTTON_CHILD).unwrap();
+            let mut button = host.node_by_name_rec(GridHost::entry_node(&entry), BUTTON_CHILD).unwrap();
             host.configure(&mut button, &icon, name);
             let weak = self.weak_self.clone();
             host.connect(&mut button, name, move |input| {
-                WeakCaller::call(weak.clone(), H::HAT_PRESSED, input);
+                WeakCaller::call(weak.clone(), GridHost::HAT_PRESSED, input);
             });
             host.insert(vbox.clone(), entry);
         }
@@ -460,7 +488,7 @@ mod live {
     use godot::classes::{Control, HBoxContainer, Node, Texture2D, VBoxContainer};
     use godot::prelude::*;
 
-    pub(crate) struct GodotPlayerScreenHost<'a> {
+    pub struct GodotPlayerScreenHost<'a> {
         loader: Option<&'a GraphwarTextureLoader>,
     }
 

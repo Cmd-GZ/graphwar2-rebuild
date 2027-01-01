@@ -340,6 +340,37 @@ class ClipTraceTests(unittest.TestCase):
             with self.subTest(omitted=i), self.assertRaises(ValueError):
                 mute_fields(enumerate(rows[:i] + rows[i + 1 :]))
 
+    def test_outlined_mute_checks_both_inputs_and_call(self):
+        host = [
+            "mov rbx,QWORD PTR [rdi+0x98]",
+            "mov QWORD PTR [rbx+0x10],0xffffffffffffffff",
+            "mov BYTE PTR [rbx+0x69],sil",
+            "mov edi,DWORD PTR [rbx+0x68]",
+            "movzx esi,sil",
+            "call 123 <update_muted>",
+            "inc QWORD PTR [rbx+0x10]",
+        ]
+        helper = [
+            "mov ebx,esi", "mov ebp,edi",
+            "mov DWORD PTR [rsp],ebp", "mov DWORD PTR [rsp+0x4],ebx",
+            "mov ebp,DWORD PTR [rsp+0x4]", "mov r12d,DWORD PTR [rsp]",
+            "xor r15d,r15d", "or bpl,r12b", "setne r15b",
+            "mov esi,r14d", "mov edx,r15d", "call 900",
+        ]
+
+        def fields(h, u):
+            return mute_fields(enumerate(h), list(enumerate(u, 0x123)))
+
+        self.assertEqual(fields(host, helper), dict(audio=0x98, hidden=0x69))
+        for rows in (host, helper):
+            for i in range(len(rows)):
+                bad = rows[:i] + rows[i + 1:]
+                with self.subTest(row=rows[i]), self.assertRaises(ValueError):
+                    fields(bad, helper) if rows is host else fields(host, bad)
+        for index, value in ((3, "mov edi,DWORD PTR [rbx+0x67]"), (5, "call 124")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                fields(host[:index] + [value] + host[index + 1:], helper)
+
     def test_process_reloads_one_receiver(self):
         def receivers(body):
             return process_receivers(list(enumerate(body)), 0x104)

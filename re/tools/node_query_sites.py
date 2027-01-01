@@ -14,6 +14,7 @@ from typing import NamedTuple
 from capstone import CS_ARCH_ARM64, CS_ARCH_X86, CS_MODE_64, CS_MODE_ARM, Cs
 from graphwar_nodes_oracle import OUT
 from linux_oracle import REF_DIR, ROOT
+from player_grid_methods import matches
 from replay_owner import eq
 
 COUNTS = dict(VBoxContainer=7, GraphwarSetupControl=3, Control=17, GraphwarRootNode=24)
@@ -197,11 +198,15 @@ def skin_route(symbols):
     (button, spec), = buttons
     eq(spec, method)
     outer = CONTROL + "::load_skins"
-    closure = f"{outer}::<{SCREEN_HOST}>::{{closure#0}}"
-    shim = (f"<{outer}<{SCREEN_HOST}>::{{closure#0}} as core::ops::function::FnOnce<(&str,)>>"
-            "::call_once::{shim:vtable#0}")
-    (a,) = [pc for pc, n in symbols if n == closure]
-    (b,) = [pc for pc, n in symbols if n == shim]
+    (a, closure), = [(pc, n) for pc, n in symbols if matches(n, "load_skins", closure=True)]
+    # The closure type in FnOnce omits the method's turbofish separator.
+    shims = {
+        f"<{outer}{args}::{{closure#0}} as core::ops::function::FnOnce<(&str,)>>"
+        "::call_once::{shim:vtable#0}": bool(args)
+        for args in ("", f"<{SCREEN_HOST}>")
+    }
+    (b, typed), = [(pc, shims[n]) for pc, n in symbols if n in shims]
+    eq(typed, closure.startswith(outer + "::<"))
     eq(a != b, True)
     return (a, b), button, refresh
 

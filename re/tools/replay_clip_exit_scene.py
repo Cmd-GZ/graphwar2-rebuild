@@ -829,7 +829,7 @@ def layout(button, player, start, live=None):
     return dict(fields, cursor=field("QWORD"), tick=field("DWORD"))
 
 
-def mute_fields(rows):
+def mute_fields(rows, update=()):
     """Locate the audio Rc and the two adjacent booleans before Master is updated."""
     body = [ins for _, ins in rows]
     rc, offset = only(
@@ -842,11 +842,41 @@ def mute_fields(rows):
         ((int(m[1], 16), m[2]) for ins in body if (m := re.fullmatch(stores, ins))),
         "hidden mute assignment",
     )
-    require(
-        f"or {bit},BYTE PTR [{rc}+{hidden - 1:#x}]" in body
-        and f"mov QWORD PTR [{rc}+0x10],0xffffffffffffffff" in body,
-        "expected a borrowed pair of audio flags",
-    )
+    borrow = f"mov QWORD PTR [{rc}+0x10],0xffffffffffffffff"
+    inline = f"or {bit},BYTE PTR [{rc}+{hidden - 1:#x}]"
+    require(borrow in body, "missing audio borrow")
+    if inline not in body:
+        # The outlined update takes two scalars. Only the low byte of the
+        # wide load is used. The trace still checks the actual Master writes.
+        require(update and bit == "sil", "missing mute combination")
+        tail = [
+            borrow,
+            f"mov BYTE PTR [{rc}+{hidden:#x}],sil",
+            f"mov edi,DWORD PTR [{rc}+{hidden - 1:#x}]",
+            "movzx esi,sil",
+            f"call {update[0][0]:x}",
+            f"inc QWORD PTR [{rc}+0x10]",
+        ]
+        index = body.index(borrow)
+        require(
+            [ins.partition(" <")[0] for ins in body[index:index + len(tail)]] == tail,
+            "unexpected outlined mute arguments or borrow",
+        )
+        rows = [ins for _, ins in update]
+        pos = 0
+        for pair in (
+            ["mov ebx,esi", "mov ebp,edi"],
+            ["mov DWORD PTR [rsp],ebp", "mov DWORD PTR [rsp+0x4],ebx"],
+            ["mov ebp,DWORD PTR [rsp+0x4]", "mov r12d,DWORD PTR [rsp]"],
+            ["xor r15d,r15d", "or bpl,r12b", "setne r15b"],
+            ["mov esi,r14d", "mov edx,r15d"],
+        ):
+            start = only(
+                (i for i in range(pos, len(rows)) if rows[i:i + len(pair)] == pair),
+                "outlined mute inputs and OR",
+            )
+            pos = start + len(pair)
+        require(pos < len(rows) and rows[pos].startswith("call "), "missing mute call")
     return dict(audio=offset, hidden=hidden)
 
 
@@ -898,7 +928,10 @@ def release(library):
         disassemble(library, start),
         live,
     )
-    fields.update(mute_fields(disassemble(library, find(r"::CommandBusHost>::on_set_hidden_muted$"))))
+    hidden = disassemble(library, find(r"::CommandBusHost>::on_set_hidden_muted$"))
+    updates = matches(r"::GraphwarAudioControl>?::update_muted$")
+    update = disassemble(library, only(updates, "update_muted")) if updates else ()
+    fields.update(mute_fields(hidden, update))
     sites = {key: sym[0] for key, sym in syms.items()}
     direct = matches(r"::GraphwarBackend>?::get_next_clip_checkpoint$")
     returns = None

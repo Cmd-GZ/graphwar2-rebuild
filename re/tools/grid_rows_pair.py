@@ -12,6 +12,7 @@ import argparse
 from pathlib import Path
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
+from player_grid_methods import HOST, SCREEN, matches
 from player_grid_oracle import INSERT, PAINT
 from gdext_layout import player_layout
 from linux_oracle import REF_DIR
@@ -74,19 +75,14 @@ class Rows(PlayerNodes):
             eq(self.rq(layout.got), layout.binding)
             eq(table, layout.binding)
             self.wr(table + layout.live, b"\1")
-            entries = {
-                pc for pc, name in self.symbols
-                if "::GraphwarPlayerScreenControl>::insert_button_in_vbox::<" in name
-            }
+            entries = [pc for pc, name in self.symbols if matches(name, "insert_button_in_vbox")]
             if entries:
                 (self.insert,) = entries
             else:
-                self.insert = self.pick("::PlayerScreenHost>::insert")
-            (self.paint,) = {
-                pc
-                for pc, n in self.symbols
-                if "::GraphwarPlayerScreenControl>::update_buttons_background_in_vbox::<" in n
-            }
+                self.insert = self.one(f"<{HOST} as {SCREEN}::PlayerScreenHost>::insert")
+            (self.paint,) = [
+                pc for pc, name in self.symbols if matches(name, "update_buttons_background_in_vbox")
+            ]
             for pc, name in self.symbols:
                 if name.endswith(">>::check_rtti") and any(
                     t + ">>::" in name
@@ -126,11 +122,11 @@ class Rows(PlayerNodes):
             self.host_insert = arg != "rdi"
             self.host_paint = self.historical or self.vbox_arg(self.paint) == "rsi"
             eq(self.blocks, {})
-            if self.historical and self.make_row not in self.hooks.values():
+            if self.make_row not in self.hooks.values():
                 self.hook_inline_row(table)
 
     def hook_inline_row(self, table):
-        # The old host may inline construct_engine_object into append_row.
+        # Both old and typed hosts may inline construct_engine_object into append_row.
         # Let from_obj_sys_or_none rebuild the real pair via the instance-ID slot.
         name = self.alloc(8)
 

@@ -79,6 +79,14 @@ class Audit:
                 m.pick("::GString as core::convert::From<&str>>::from"),
                 m.pick("::BorrowState>::decrement_mut"),
             )
+            # Sample this build's successful Result before replacing the guard.
+            state, out = m.alloc(32), m.alloc(32)
+            m.wr(state, words(0, 1, 0, 0))
+            eq(m.invoke(targets[-1], out, state), out)
+            eq(m.rd(state, 32), bytes(32))
+            self.release_tag = m.rq(out)
+            eq(self.release_tag in (3, (1 << 64) - 1), True)
+            m.uc.ctl_remove_cache(targets[-1], targets[-1] + 1)
         self.icon_pc, self.bind_pc, self.text_pc, self.end_pc = targets
         for pc, fn in zip(targets, (self.icon, self.bind, self.text, self.release)):
             m.hook(pc, fn)
@@ -162,7 +170,7 @@ class Audit:
         self.bound = 0
         if self.reference:
             return Grid.release(m, u)
-        m.wq(u.reg_read(DI), 0xffffffff)
+        m.wq(u.reg_read(DI), self.release_tag)
 
     def insert(self, u, target):
         m = self.m

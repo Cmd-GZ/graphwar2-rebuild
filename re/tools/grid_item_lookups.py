@@ -24,6 +24,7 @@ from unicorn import x86_const
 
 from graphwar_nodes_oracle import RootPanic
 from linux_oracle import SHA256
+from player_grid_methods import HOST, SCREEN, matches as grid_method
 from player_grid_oracle import Grid, INSERT, LOAD, OUT, SCENE, VBOXES
 from player_machine import CX, DI, DX, R8, R9, SI, SP
 from player_node_misses import Done, Lookup, Player, UNWRAP, calls
@@ -185,7 +186,8 @@ def inline_items(m, ops):
     owner = "::GraphwarPlayerScreenControl>::"
     (ctor,) = sites(owner, "::new")
     skin, face, hat = sites("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>")
-    (update,) = sites(owner + "update_buttons_background::<", "::GodotPlayerScreenHost>")
+    (target,) = [pc for pc, name in m.symbols if grid_method(name, "update_buttons_background")]
+    (update,) = [j for _, j in calls(m, ops[0][0], target)]
     (replay,) = sites("::GraphwarReplayScreenControl>::", "::new")
     eq(ctor < skin < face < hat < update < replay, True)
 
@@ -252,8 +254,8 @@ class Loader(Player):
         self.watch(self.inline.entry if self.inline else self.load, self.enter_load)
         # The typed helper consumes VBoxContainer and Control by value.
         # Its caller queries the three containers without a host vbox wrapper.
-        helpers = {pc for pc, name in self.symbols
-                   if "::GraphwarPlayerScreenControl>::insert_button_in_vbox::<" in name}
+        helpers = [pc for pc, name in self.symbols if grid_method(name, "insert_button_in_vbox")]
+        host_insert = f"<{HOST} as {SCREEN}::PlayerScreenHost>::insert"
         # Some typed builds inline insert_button_in_vbox into the host
         # method. Its caller still passes two Gd values, one register later.
         direct = len(list(calls(self, self.load, self.wrappers["VBoxContainer"])))
@@ -273,7 +275,8 @@ class Loader(Player):
         self.casting = None
         if self.typed:
             if self.host_insert:
-                self.insert_pc = self.called("::PlayerScreenHost>::insert", 3)
+                self.insert_pc = self.one(host_insert)
+                eq(len(list(calls(self, self.load, self.insert_pc))), 3)
             else:
                 (self.insert_pc,) = helpers
             self.hook(self.wrappers["VBoxContainer"], self.vbox)
@@ -293,7 +296,7 @@ class Loader(Player):
                 self.hook("::GraphwarButton>>::is_dynamic_class", self.dynamic_control)
             self.hook(self.find("::Control>>::owned_cast::<", "::Node>"), self.cast_entry)
         else:
-            self.insert_pc = self.pick("::PlayerScreenHost>::insert")
+            self.insert_pc = self.one(host_insert)
             self.hook("::PlayerScreenHost>::vbox", self.vbox)
             self.hook(self.find("::GraphwarButton>>::owned_cast::<", "::Node>"), self.cast_button)
         self.hook(self.insert_pc, self.insert)
@@ -575,8 +578,12 @@ class Loader(Player):
         if self.button_host:
             # new_button needs only the output slot. Its unused receiver
             # may be omitted entirely by the optimizer.
-            eq(u.reg_read(DX), self.new_button)
-            eq(self.rd(self.rq(u.reg_read(SP)) - 2, 2), b"\xff\xd2")
+            call = self.rd(self.rq(u.reg_read(SP)) - 2, 2)
+            if call == b"\xff\xd1":
+                eq((u.reg_read(CX), u.reg_read(SI)), (self.new_button, self.host_ptr))
+            else:
+                eq(call, b"\xff\xd2")
+                eq(u.reg_read(DX), self.new_button)
         self.raw += 1
         self.entry = (30 + self.raw, 1030 + self.raw)
         self.button_handle = words(*self.entry, self.button_storage())

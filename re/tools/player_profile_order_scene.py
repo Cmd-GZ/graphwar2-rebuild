@@ -19,6 +19,7 @@ from capstone.x86 import (
 import godot_pair as gp
 from axis_assignment_scene import ENGINE, ORIGINAL, PLAYER, digest, require, trace
 from gdext_symbols import profile_buttons, profile_saves, profile_setters
+from player_grid_methods import matches
 from player_profile_order import ACTIONS, validate
 from loc_xrefs import Elf, parse_eh_frame
 from player_profile_scene import SCENE
@@ -50,9 +51,13 @@ def player_sites(path):
         require(len(found) == 1, "need unique unstripped release player symbol", part, suffix, found)
         return found[0]
 
+    def grid(method, *, closure=False, optional=False):
+        hits = {pc for pc, name in symbols if matches(name, method, closure=closure)}
+        require(len(hits) == 1 or (optional and not hits), "unexpected grid symbols", method, closure, hits)
+        return hits.pop() if hits else None
+
     ctrl = "::GraphwarPlayerScreenControl>::"
     string = "::<&godot_core::builtin::strings::gstring::GString>"
-    host = "::GodotPlayerScreenHost>"
     setters, signature = profile_setters(symbols)
     buttons = profile_buttons(symbols, signature)
     weak = many("::WeakCaller>::call::<", "::GraphwarPlayerScreenControl, &str>")
@@ -63,8 +68,7 @@ def player_sites(path):
     option = many("::Button>::set_button_icon::<core::option::Option<&", "::Texture2D>>>")
     icons += option
     require(icons, "no set_button_icon texture overload")
-    load = many(ctrl + "load_items::<", host)
-    require(len(load) <= 1, "ambiguous load_items", load)
+    load = grid("load_items", optional=True)
     vbox = many("::GodotPlayerScreenHost as ", "::PlayerScreenHost>::vbox")
     require(len(vbox) <= 1, "ambiguous vbox", vbox)
     root_loader = many("::GodotPlayerScreenHost", ">::root_loader")
@@ -79,13 +83,13 @@ def player_sites(path):
     require(len(stores) <= 1 and (not wrappers or stores), "unexpected profile store", stores)
     return dict(
         ready=one("::GraphwarRootNode as ", "::INode>::ready"),
-        load=load[0] if load else None,
-        constructor=one(ctrl + "new") if not load else None,
-        conversions=many("::node::re_export::Node> as ", "::GodotType>::from_ffi") if not load else [],
+        load=load,
+        constructor=one(ctrl, ">::new") if load is None else None,
+        conversions=many("::node::re_export::Node> as ", "::GodotType>::from_ffi") if load is None else [],
         vbox=vbox[0] if vbox else None,
         lookup=one("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>") if not vbox else None,
-        refresh=one(ctrl + "update_buttons_background::<", host),
-        box=one(ctrl + "update_buttons_background_in_vbox::<", host),
+        refresh=grid("update_buttons_background"),
+        box=grid("update_buttons_background_in_vbox"),
         icons=icons,
         inline=dict(option=option, validate=many("::Button>::__validated_obj"),
                     binding=many("::BindingStorage>::storage::BINDING"),
@@ -97,7 +101,7 @@ def player_sites(path):
         node=many("::RawGd<", "::node::re_export::Node>>::check_rtti"),
         weak=weak[0] if weak else None,
         subject=[one("::PlayerShowcase>::on_text_change")] +
-                [one(ctrl + f"load_{part}s::<", host + "::{closure#0}") for part in PARTS],
+                [grid(f"load_{part}s", closure=True) for part in PARTS],
         pressed=[buttons[part] for part in PARTS],
         handlers=[many(ctrl + f"{part}_button_pressed::<", selection + ">") for part in PARTS],
         setter=[setters[part] for part in PARTS],

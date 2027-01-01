@@ -6,6 +6,7 @@ nine call edges, visibility arguments and source locations are verified.
 """
 
 from node_query_sites import X86, edges, literal
+from player_grid_methods import matches
 from replay_owner import eq
 
 ROOT = "graphwar_root_node::GraphwarRootNode::"
@@ -57,7 +58,7 @@ def check_unwrap(m, edge, source, method, fragment, location=None):
 def inline_grid(m, source):
     lines = source.with_name("graphwar_player_screen_control.rs").read_text().splitlines()
     for name in ("lock", "pending", "unlock", "load_items"):
-        eq(any(f"::GraphwarPlayerScreenControl>::{name}::<" in s for _, s in m.symbols), False)
+        eq(any(matches(s, name) for _, s in m.symbols), False)
     entries = {ty: pc for pc, ty in m.entries.items()}
     ctrl = entries["Control"]
     visible = m.pick("::CanvasItem>::set_visible")
@@ -65,7 +66,7 @@ def inline_grid(m, source):
     (refresh,) = {
         pc
         for pc, n in m.symbols
-        if "::GraphwarPlayerScreenControl>::update_buttons_background::<" in n
+        if matches(n, "update_buttons_background")
     }
     (ready,) = {
         pc for pc, n in m.symbols if "::GraphwarRootNode as " in n and n.endswith("::INode>::ready")

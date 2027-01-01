@@ -5,8 +5,10 @@ import json
 from pathlib import Path
 import subprocess
 
+from gdext_symbols import nm_functions
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair
 from play_endgame_scene import run
+from player_grid_methods import matches
 
 
 SCENE = r'''
@@ -252,6 +254,8 @@ def hooks(client):
             return one("::GraphwarNodes>::get_node_by_name_rec::<", "::" + target + ">")
 
         ready = one("GraphwarRootNode as ", "::INode>::ready")
+        items = {pc for pc, name in nm_functions(rows) if matches(name, "load_items")}
+        assert len(items) == 1, ("load_items", items)
         sites = dict(
             base_mut=one("GraphwarRootNode as ", "::WithBaseField>::base_mut"),
             tree=one("::Node>", "::get_tree"), window=one("::SceneTree>", "::get_root"),
@@ -265,7 +269,7 @@ def hooks(client):
             levels=one("::GraphwarCampaignControl>", "::show_hide_campaign_levels"),
             lobby=one("<gw2_rebuild::graphwar_lobby_control::GraphwarLobbyControl", ">::new"),
             player=one(" <gw2_rebuild::graphwar_player_screen_control::GraphwarPlayerScreenControl>", "::new"),
-            items=one("::GraphwarPlayerScreenControl>::load_items::<", "::GodotPlayerScreenHost>"),
+            items=items.pop(),
             replay=one(" <gw2_rebuild::graphwar_replay_control::GraphwarReplayScreenControl>", "::new"),
             switch=rec("GraphwarAdSwitch"),
             audio=one(" <gw2_rebuild::graphwar_audio_control::GraphwarAudioControl>", "::new"),

@@ -25902,3 +25902,60 @@ C-46 另查玩家版实际实例、调用边界和研究版注入。C-44 继续�
 "$P" -B re/tools/player_type_arguments.py --check --baseline "$OUT/linux96v0/baseline.so" --inspect "$OUT/linux96v0/candidate.so"
 "$P" -B -m unittest discover -s re/tools -p 'test_player_type_arguments.py'
 ```
+
+## 1000. 外观页网格的生产方法和研究宿主
+
+〔观测〕§999 的两份 Mac 2.0.60 库中，`load_items` 各自调用三次插入、一次背景更新，
+后者分两次刷新脸与帽子。两片的道具表各有 15 种皮肤、15 种脸和 27 种帽子。
+[调用点](../tools/macos_grid_check.py)和[类型检查](../tools/macos_grid_types.py)还核对了节点类型和三种回调。
+玩家版这条路径使用具体宿主、`Gd<Control>` 和 `Gd<VBoxContainer>`。
+离线研究保留同一组函数体和可记录宿主。`select_*` 等适配层的源码边界仍未判定。
+
+〔观测〕以 `7a03c8ba` 为基线，限 Linux 1.96 v0，§999 的 473 键逐键比较。
+`load_items`、插入、两种背景更新、`lock`、`pending`、`unlock` 与三种加载闭包都还在，
+十项显式方法实参消失，三闭包仍有 LLVM 后缀。普通方法余 10 项带类型实参，闭包余 4 项。
+未命中的 17 个普通方法仍未命中。非网格键只变了后缀，见[逐键断言](../tools/player_type_arguments.py)。
+
+〔观测〕§998 的 320 个共同键仍是 296 个标记相符、24 个不同。新增可比较的 8 个均为 `M`，
+其中 7 个来自上述直接方法，另一个 `reorder_recursive` 仅失去 LLVM 后缀。扩展后为 304/328。
+两份玩家库独有的严格键另有 12 退、1 进，均未入 Mac 双片分母。符号入选变化不能裁定方法新增或删除。
+
+〔观测〕Linux 两种编译配置各核前后两库。三种材质查询、两处子按钮查询、行插入与背景刷新、
+57 次注册、18 次选择回调及弱引用过期均过原件对照。Android 两种配置各自与原件比 14 组离线事件，
+正常加载 1,475 条，含 102 次引用检查。每库五处释放都有外层和内层检查。该项须按锁定的
+`477501f` 用 `--old-lazy`。默认旧式符号的 `arm96` 无足够类型信息，仅记编译。
+以上限于所列符号、调用和合成宿主事件，未验真机显示或全部借用周期。
+
+`OUT` 下各构建目录须不存在。后续修订用 `GRID_HOST_REVISION` 指定本节候选的完整提交号。
+Linux 和 Android 的 1.96 对照显式启用 v0，`linux99`、`arm99` 用 1.99.1。
+不同目录复建的整库摘要可变，核的是逐键结果和事件。
+
+```bash
+set -eu
+"$P" -B re/tools/macos_grid_check.py
+"$P" -B re/tools/macos_grid_types.py --negative
+for p in linux96v0 linux99 arm96v0 arm99 linux96 arm96 win96; do
+  bash re/tools/grid_host_build.sh "$p" "$OUT/$p"
+done
+p="$OUT/linux96v0"
+"$P" -B re/tools/player_type_arguments.py --check --baseline "$p/baseline.so" --grid "$p/candidate.so"
+for name in baseline candidate; do
+  for p in linux96v0 linux99; do
+    f="$OUT/$p/$name.so"
+    "$P" -B re/tools/grid_item_lookups.py --check --player "$f" --player-host shared --player-abi unit
+    "$P" -B re/tools/player_node_misses.py --check --player "$f"
+    "$P" -B re/tools/grid_rows_pair.py --player "$f"
+    "$P" -B re/tools/profile_selection_pair.py --check --player "$f"
+    "$P" -B re/tools/grid_callback_order.py --check --player "$f"
+  done
+  for p in arm96v0 arm99; do
+    src=src/graphwar_player_screen_control.rs
+    rev=${GRID_HOST_REVISION:-HEAD}
+    if [ "$name" = baseline ]; then rev=7a03c8ba; fi
+    "$P" -B re/tools/android_grid.py --check --source <(git show "$rev:$src") --player "$OUT/$p/$name.so"
+  done
+  for p in linux96v0 linux99 arm96v0 arm99; do
+    "$P" -B re/tools/gdext_drop_checks.py --old-lazy "$OUT/$p/$name.so"
+  done
+done
+```

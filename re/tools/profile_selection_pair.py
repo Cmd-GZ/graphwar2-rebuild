@@ -7,6 +7,7 @@ import struct
 
 from gdext_symbols import profile_buttons, profile_saves, profile_setters
 from linux_oracle import REF_DIR, _require as check
+from player_grid_methods import matches
 from player_machine import Machine, DI, SI, DX, player_elf_machines
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
@@ -25,9 +26,9 @@ def weak_calls(m, pressed, player):
         closures = []
         for kind in KINDS:
             (pc,) = [pc for pc, name in m.symbols
-                     if f"::GraphwarPlayerScreenControl>::load_{kind}s::<" in name
-                     and name.endswith("::GodotPlayerScreenHost>::{closure#0}")]
+                     if matches(name, f"load_{kind}s", closure=True)]
             closures.append(pc)
+        check(len(set(closures)) == len(KINDS), ("merged appearance callbacks", closures))
     else:
         closures = (0x4F7770, 0x4F57A0, 0x4F8C10)
     # The controller contains its own Weak. No nested field is read by the stub.

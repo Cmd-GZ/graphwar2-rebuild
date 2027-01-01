@@ -17,6 +17,7 @@ from capstone import CS_ARCH_X86, CS_MODE_64, Cs
 from graphwar_nodes_oracle import Oracle
 from linux_oracle import REF_DIR, SHA256, emu
 from node_query_sites import SCREEN_REFRESH, skin_route
+from player_grid_methods import matches
 from player_machine import CX, DI, DX, IP, R8, SI, SP
 from replay_owner import PlayerTree, eq, words
 from unicorn.x86_const import UC_X86_REG_R12 as R12
@@ -120,12 +121,10 @@ class Player(PlayerTree):
         self.wr(u.reg_read(DI), words(0, 1, 1001))
         return u.reg_read(DI)
 
-    def find(self, part, suffix, *, inlined_into=None):
-        matches = {a for a, n in self.symbols if part in n and n.endswith(suffix)}
-        if not matches and inlined_into is not None:
-            return self.find(*inlined_into)
-        assert len(matches) == 1, (part, suffix, sorted(matches))
-        return matches.pop()
+    def find(self, part, suffix):
+        entries = {a for a, n in self.symbols if part in n and n.endswith(suffix)}
+        assert len(entries) == 1, (part, suffix, sorted(entries))
+        return entries.pop()
 
     def method(self, name):
         if name == "ready":
@@ -147,10 +146,11 @@ class Player(PlayerTree):
             "unlock": ("::GraphwarRootNode>::", "::purchase_confirmed"),
             "pending": ("::GraphwarRootNode>::", "::purchase_pending"),
         }
-        return self.find(
-            f"::GraphwarPlayerScreenControl>::{name}::<", "::GodotPlayerScreenHost>",
-            inlined_into=callers.get(name),
-        )
+        entries = [pc for pc, symbol in self.symbols if matches(symbol, name)]
+        if not entries and name in callers:
+            return self.find(*callers[name])
+        (entry,) = entries
+        return entry
 
     def enter(self, pc):
         self.uc.reg_write(SP, self.stack)

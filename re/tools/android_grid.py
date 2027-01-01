@@ -19,6 +19,7 @@ from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 from unicorn import UC_HOOK_CODE, arm64_const as arm
 from crossarch_emu import A64, STACK, STACK_SZ, TRAP, elf_dynsyms
 from gdext_layout import cast_location, player_layout
+from player_grid_methods import matches
 
 ROOT = Path(__file__).resolve().parents[2]
 REF = ROOT / ".reference/steam/android-2.0.60/libgraphwarrust.so"
@@ -417,7 +418,30 @@ def inline_load_sites(vm, code, ready, sizes, one):
     vm.ranges.extend((p, p + 12) for p in cold)
 
 
-def lazy_button_sites(vm, code, sizes, one, text):
+def host_control_site(code, start, rtti):
+    # Rust 1.96 also preserves the local button address in x19 before the cast.
+    if code[0x18] != ("sub", "x19, x29, #0x70"):
+        return start + 0x40
+    eq(code[0x10], ("ldr", "q0, [x0]"))
+    eq(code[0x14], ("ldr", "x8, [x0, #0x10]"))
+    eq(code[0x1C], ("stur", "q0, [x29, #-0x70]"))
+    eq(code[0x20], ("ldur", "x9, [x29, #-0x70]"))
+    eq(code[0x24], ("stur", "x8, [x29, #-0x60]"))
+    eq(code[0x28], ("cbz", f"x9, #{start + 0x78:#x}"))
+    eq(code[0x2C], ("ldur", "x8, [x29, #-0x68]"))
+    eq(code[0x30], ("cbz", f"x8, #{start + 0x78:#x}"))
+    eq(code[0x3C], ("mov", "w2, #4"))
+    eq(code[0x40][0], "bl")
+    eq(code[0x40][1] in {f"#{pc:#x}" for pc in rtti}, True)
+    eq(code[0x48], ("mov", "w1, w0"))
+    eq(code[0x4C], ("sub", "x0, x29, #0x70"))
+    eq(code[0x54], ("mov", "w8, w0"))
+    eq(code[0x58], ("ldp", "x0, x1, [x29, #-0x70]"))
+    eq(code[0x5C], ("tbz", f"w8, #0, #{start + 0x80:#x}"))
+    return start + 0x44
+
+
+def lazy_button_sites(vm, code, sizes, one, text, paint):
     """Follow each 477501f call through its host wrapper or directly into Gd."""
     if vm.inline_load:
         code = {pc: code[pc] for pc in range(vm.start, vm.end, 4)}
@@ -552,7 +576,16 @@ def lazy_button_sites(vm, code, sizes, one, text):
     eq(ctor[site + 4], ("cbz", f"x0, #{fail:#x}"))
     eq(ctor[site + 8], ("mov", "x20, x0"))
     eq(ctor[fail], ("mov", "w8, #0xa"))
-    control = cast + (0x40 if vm.cast_host else 0x48)
+    control = cast + 0x48
+    if vm.cast_host:
+        body = {
+            pc - cast: (op, args)
+            for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+                vm.rd(cast, min(sizes[cast], 0x60)), cast
+            )
+        }
+        checks = {p for p, _, name in text if name.endswith("::GraphwarButton>>::check_rtti")}
+        control = host_control_site(body, cast, checks)
     branch(control, class_id("Control"))
     branch(control + 12, one("::GraphwarButton>>::is_dynamic_class"))
     branch(one("::Control>>::owned_cast::<", "::Node>") + 0x40, class_id("Node"))
@@ -563,7 +596,6 @@ def lazy_button_sites(vm, code, sizes, one, text):
         if name.endswith("::RefCounted>>::check_rtti") and ("bl", f"#{addr:#x}") in code.values()
     ]
     branch(ref + 0x18, class_id("RefCounted"))
-    paint = one("::GraphwarPlayerScreenControl>::update_buttons_background_in_vbox::<")
     update = {
         p: (op, args)
         for p, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
@@ -632,12 +664,12 @@ def texture_sites(vm, start, size, getters):
     vm.ranges.extend([(start, min(vm.texture_maps)), (finish - 24, finish - 16), (finish, end)])
 
 
-def vbox_result_first(vm, start, recursive):
+def vbox_result_first(vm, start, recursive, text):
     """Trace the result slot and name through get_node_by_name to its recursive lookup."""
     body = {
         pc - start: (op, args)
         for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
-            vm.rd(start, 0x94), start
+            vm.rd(start, 0x98), start
         )
     }
     # Some players put the indirect result in x0 instead of x8 at the outer call.
@@ -651,13 +683,87 @@ def vbox_result_first(vm, start, recursive):
         eq(body[0x20], ("stp", "x0, x1, [sp, #8]"))
         eq(body[0x30], ("mov", "x19, x3"))
         eq(body[0x34], ("mov", "x21, x8"))
+    args = 0x84
+    if body[0x84] == ("ldp", "x0, x1, [sp, #0x30]"):
+        # 1.96 compares the Option tag explicitly before casting Window to Node.
+        eq(shifted, False)
+        classes = "godot_core::gen::classes::"
+        getter = f"<{classes}scene_tree::re_export::SceneTree>::get_root"
+        eq(body[0x60] in {("bl", f"#{p:#x}") for p, _, n in text if n == getter}, True)
+        eq(body[0x64], ("ldr", "x8, [sp, #0x28]"))
+        eq(body[0x68], ("cmp", "x8, #1"))
+        eq(body[0x6C], ("b.ne", f"#{start + 0xAC:#x}"))
+        eq(body[0x70], ("ldp", "x0, x1, [sp, #0x30]"))
+        eq(body[0x74], ("add", "x8, sp, #0x28"))
+        # Distinct codegen units emit this specialization.
+        cast = (
+            f"<godot_core::obj::gd::Gd<{classes}window::re_export::Window>>"
+            f"::owned_cast::<{classes}node::re_export::Node>"
+        )
+        eq(body[0x78] in {("bl", f"#{p:#x}") for p, _, n in text if n == cast}, True)
+        eq(body[0x7C], ("ldr", "w8, [sp, #0x28]"))
+        eq(body[0x80], ("tbnz", f"w8, #0, #{start + 0xB8:#x}"))
+        eq(body[0x84], ("ldp", "x0, x1, [sp, #0x30]"))
+        args += 4
     for reg in (19, 20, 21):
-        check_preserved(vm, start + 0x38, start + 0x84, reg)
-    eq(body[0x84], ("mov", "x8, x21"))
-    eq(body[0x88], ("mov", "x2, x20"))
-    eq(body[0x8C], ("mov", "x3, x19"))
-    eq(body[0x90], ("bl", f"#{recursive:#x}"))
+        check_preserved(vm, start + 0x38, start + args, reg)
+    eq(body[args], ("mov", "x8, x21"))
+    eq(body[args + 4], ("mov", "x2, x20"))
+    eq(body[args + 8], ("mov", "x3, x19"))
+    eq(body[args + 12], ("bl", f"#{recursive:#x}"))
     return shifted
+
+
+def grid_site(text, method):
+    hits = {pc for pc, _, name in text if matches(name, method)}
+    if len(hits) != 1:
+        raise ValueError((method, sorted(map(hex, hits))))
+    return hits.pop()
+
+
+def load_target(text, code, lazy):
+    # A leftover load_items symbol alone does not prove ready calls it.
+    if lazy and not any(
+        matches(name, "load_items") and ("bl", f"#{pc:#x}") in code.values()
+        for pc, _, name in text
+    ):
+        return None
+    return grid_site(text, "load_items")
+
+
+def insert_target(text, called):
+    host = (
+        "<gw2_rebuild::graphwar_player_screen_control::live::GodotPlayerScreenHost as "
+        "gw2_rebuild::graphwar_player_screen_control::PlayerScreenHost>::insert"
+    )
+    (hit,) = [
+        (pc, name == host)
+        for pc, _, name in text
+        if pc in called and (name == host or matches(name, "insert_button_in_vbox"))
+    ]
+    return hit
+
+
+def grid_callback(name, category, player):
+    method = f"load_{category}"
+    if player:
+        return matches(name, method, closure=True)
+    # The pinned Android original uses the legacy Rust symbol encoding.
+    owner = "graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl::"
+    return name == owner + method + "::{{closure}}"
+
+
+def release_tag(vm, release):
+    """Probe decrement_mut before installing hooks. Rust 1.96 and 1.99 differ."""
+    state, result = vm.alloc(32), vm.alloc(32)
+    vm.wr(state, pack(0, 1, 0, 0))
+    vm.wr(result, b"\xcc" * 32)
+    vm.call(release, [state], sret=result, max_steps=128)
+    eq(vm.rd(state, 32), pack(0, 0, 0, 0))
+    tag = vm.rq(result)
+    eq(tag in (3, MASK), True)
+    eq(vm.rq(result + 8), 0)
+    return tag
 
 
 def player_sites(vm, text):
@@ -680,8 +786,8 @@ def player_sites(vm, text):
             raise ValueError((tokens, sorted(map(hex, hits))))
         return hits.pop()
 
-    ctrl = "::GraphwarPlayerScreenControl>::"
-    vm.update = one(ctrl + "update_buttons_background::<")
+    vm.update = grid_site(text, "update_buttons_background")
+    paint = grid_site(text, "update_buttons_background_in_vbox")
     (ready,) = [
         pc for pc, _, s in text if "::GraphwarRootNode as " in s and s.endswith("::INode>::ready")
     ]
@@ -692,14 +798,11 @@ def player_sites(vm, text):
         )
     }
     vm.cfg = 0x1A8
-    vm.inline_load = vm.old_lazy and not any(
-        ctrl + "load_items::<" in name and ("bl", f"#{pc:#x}") in code.values()
-        for pc, _, name in text
-    )
+    vm.load = load_target(text, code, vm.old_lazy)
+    vm.inline_load = vm.load is None
     if vm.inline_load:
         inline_load_sites(vm, code, ready, sizes, one)
     else:
-        vm.load = one(ctrl + "load_items::<")
         (call,) = [i for i, (op, a) in code.items() if op == "bl" and int(a[1:], 0) == vm.load]
         # The flag is reloaded from the frame or held across load_items.
         # In the x24-root layout the spill at -64 is a pointer, not the flag.
@@ -741,7 +844,7 @@ def player_sites(vm, text):
         eq(code[call + 24], ("str", "x8, [x22, #0x10]"))
         vm.ranges = [(vm.start, vm.end)]
     if vm.old_lazy:
-        new, cast, ref = lazy_button_sites(vm, code, sizes, one, text)
+        new, cast, ref = lazy_button_sites(vm, code, sizes, one, text, paint)
     else:
         new = one("::GraphwarButton>>::default_instance")
         cast = one("::GraphwarButton>>::owned_cast::<", "::Node>" if vm.prev else "::Control>")
@@ -768,7 +871,7 @@ def player_sites(vm, text):
     vbox = one("::GraphwarNodes>::get_node_by_name::<", "::VBoxContainer>")
     eq(vbox in called, True)
     vm.vbox_shifted = vbox_result_first(
-        vm, vbox, one("::GraphwarNodes>::get_node_by_name_rec::<", "::VBoxContainer>")
+        vm, vbox, one("::GraphwarNodes>::get_node_by_name_rec::<", "::VBoxContainer>"), text
     )
     # Some builds inline load::<PackedScene> inside PlayerScreenHost::instantiate.
     # Follow the called specialization, even if another codegen unit still has load.
@@ -783,12 +886,7 @@ def player_sites(vm, text):
     ((scene, load_kind),) = scenes
     # With an out-of-line host, x0 is reserved for self. The earlier
     # counterexample also has a host shim but passes its box by address.
-    ((insert, vm.insert_host),) = [
-        (p, n.endswith("::PlayerScreenHost>::insert"))
-        for p, _, n in text if p in called and (
-            n.endswith("::PlayerScreenHost>::insert") or ctrl + "insert_button_in_vbox::<" in n
-        )
-    ]
+    insert, vm.insert_host = insert_target(text, called)
     if vm.prev:
         eq(vm.insert_host, True)
     vm.ops = {
@@ -811,7 +909,7 @@ def player_sites(vm, text):
         one("::BorrowState>::decrement_mut"): "release",
         insert: "insert",
         one("::RefCounted>::unreference"): "unref",
-        one(ctrl + "update_buttons_background_in_vbox::<"): "paint",
+        paint: "paint",
         one("core::option::unwrap_failed"): "unwrap",
         one("::RefCounted>::init_ref"): "reference",
         one("<alloc::string::String as core::clone::Clone>::clone"): "clone_str",
@@ -892,6 +990,10 @@ class Grid(A64):
             digest,
             f"ready={self.start:#x}..{self.end:#x} load={self.load:#x} update={self.update:#x}",
         )
+        self.release_tag = MASK if self.player else 3
+        if self.old_lazy:
+            (release,) = [p for p, kind in self.ops.items() if kind == "release"]
+            self.release_tag = release_tag(self, release)
         self.wr(state + flag, b"\1")
 
         self.wq(state + 0x11E0, TRAP + 0xF000)
@@ -1247,12 +1349,12 @@ class Grid(A64):
                     vtable = self.rq(self.vec + 8)
                     target = self.rq(vtable + 32)
                     category = ("skins", "faces", "hats")[self.group]
-                    eq(f"::load_{category}::" in self.closures[target], True)
+                    eq(grid_callback(self.closures[target], category, self.player), True)
                     eq(self.callbacks.setdefault(self.group, target), target)
                     self.event("subscribed", self.count)
                 else:
                     self.event("configured", self.count)
-                out(MASK if self.player else 3, 0, 0)
+                out(self.release_tag, 0, 0)
             elif op == "insert":
                 if self.insert_host and not self.prev:
                     eq((y, z), self.box)
