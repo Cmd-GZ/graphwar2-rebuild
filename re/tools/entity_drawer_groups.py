@@ -267,6 +267,14 @@ def operation(lines, row, col):
             )
             require(event, ("expected event index", row))
             return f"ready-{event[1]}"
+        if host == "process" and lines[row - 2].strip() == (
+            "let clock = client.get_module::<GraphwarTickHandler>();"
+        ):
+            if (line, token) in (
+                ("let tick = clock.borrow().current_tick();", "borrow().current_tick();"),
+                ("let clock = clock.borrow();", "borrow();"),
+            ):
+                return "layout-tick"
         if (
             host == "process"
             and token == "borrow()"

@@ -1100,10 +1100,8 @@ impl IControl for EntityDrawer {
             let positions = positions.borrow();
             let life = client.get_module::<LifeState>();
             let life = life.borrow();
-            let tick = client
-                .get_module::<GraphwarTickHandler>()
-                .borrow()
-                .current_tick();
+            let clock = client.get_module::<GraphwarTickHandler>();
+            let tick = clock.borrow().current_tick();
             #[cfg(not(feature = "player-build"))]
             self.diag_sync_show_names(show_names);
 

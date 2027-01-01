@@ -63,6 +63,24 @@ class EntityGroups(TestCase):
         with self.assertRaises(ValueError):
             eg.operation(text, 2, col + 1)
 
+    def test_clock_scope_preserves_the_layout_read(self):
+        for line in ("let tick = clock.borrow().current_tick();", "let clock = clock.borrow();"):
+            text = [
+                "    fn process() {",
+                "        let clock = client.get_module::<GraphwarTickHandler>();",
+                "        " + line,
+            ]
+            col = text[2].index("borrow") + 1
+            self.assertEqual(eg.operation(text, 3, col), "layout-tick")
+            with self.assertRaises(ValueError):
+                eg.operation(text, 3, col + 1)
+            text[1] = "        let clock = client.get_module::<Other>();"
+            if line.startswith("let clock"):
+                self.assertEqual(eg.operation(text, 3, col), "layout-clock")
+            else:
+                with self.assertRaises(ValueError):
+                    eg.operation(text, 3, col)
+
     def test_same_relative_marks_keep_different_absolute_marks(self):
         def rows(role):
             cls, storage, virtual, ready, mark, _ = eg.TAGS[role]
