@@ -69,51 +69,27 @@ const _: () = {
 };
 
 #[cfg(feature = "gdext-bindings")]
-#[godot_api]
-impl IVBoxContainer for GraphwarLanVBox {
-    fn init(base: Base<VBoxContainer>) -> Self {
-        let (sender, receiver) = mpsc::channel();
-        Self {
-            sender,
-            receiver,
-            base,
-            rows: HashMap::new(),
-            show_global: false,
-        }
-    }
-
-    fn process(&mut self, _delta: f64) {
-        // Deliver every queued join address even if the room list has already been hidden.
-        while let Ok(addr) = self.receiver.try_recv() {
-            let mut root = self.root_node().unwrap();
-            root.bind_mut().process_join_button_pressed(addr);
-        }
-        if !self.base().is_visible_in_tree() {
-            return;
-        }
-        let root = self.root_node().unwrap();
-        let backend = root.bind().get_graphwar_backend();
-        let directory = backend.borrow();
-        if self.show_global {
-            // Skip row retention if the broker handler is not currently active.
-            if let Some(broker) = &directory.broker {
-                self.update_game_list(broker.get_all_games(), root.clone());
-                self.retain_rooms(|addr| broker.get_game_info(addr).is_some());
-            }
-        } else if let Some(lan) = &directory.lan_broadcaster {
-            // LAN iteration strips receive timestamps while keeping the sender address as the row key.
-            self.update_game_list(lan.get_all_games(), root.clone());
-            self.retain_rooms(|addr| lan.get_game_info(addr).is_some());
-        }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
 impl GraphwarLanVBox {
     fn root_node(&self) -> Option<Gd<GraphwarRootNode>> {
         GraphwarNodes::get_node_by_name(self.base().clone().upcast(), ROOT_NODE_NAME)
     }
 
+    pub fn set_room_source(&mut self, global: bool) -> bool {
+        if self.show_global == global {
+            return false;
+        }
+        self.show_global = global;
+        self.rows.retain(|_, row| {
+            row.clone().queue_free();
+            false
+        });
+        true
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[cfg_attr(feature = "player-build", godot_api)]
+impl GraphwarLanVBox {
     pub fn get_join_address(
         backend: &Rc<RefCell<GraphwarBackend>>,
         addr: &SocketAddr,
@@ -128,21 +104,6 @@ impl GraphwarLanVBox {
                     .and_then(|broker| broker.get_game_info(addr))
             })
             .map(|entry| entry.address)
-    }
-
-    pub fn clear_live_rows(&mut self) {
-        self.retain_rooms(|_| false);
-    }
-
-    pub(crate) fn retain_rooms(&mut self, present: impl Fn(&SocketAddr) -> bool) {
-        self.rows.retain(|addr, row| {
-            if present(addr) {
-                true
-            } else {
-                row.clone().queue_free();
-                false
-            }
-        });
     }
 
     /// Instantiates missing room rows, wires `JoinButton` callbacks, and refreshes row labels and icons.
@@ -228,31 +189,55 @@ impl GraphwarLanVBox {
 
 #[cfg(feature = "gdext-bindings")]
 #[godot_api]
-impl GraphwarLanVBox {
-    pub fn set_room_source(&mut self, global: bool) -> bool {
-        if self.show_global == global {
-            return false;
+impl IVBoxContainer for GraphwarLanVBox {
+    fn init(base: Base<VBoxContainer>) -> Self {
+        let (sender, receiver) = mpsc::channel();
+        Self {
+            sender,
+            receiver,
+            base,
+            rows: HashMap::new(),
+            show_global: false,
         }
-        self.show_global = global;
-        self.clear_live_rows();
-        true
     }
 
-    #[cfg(not(feature = "player-build"))]
-    pub fn show_global(&self) -> bool {
-        self.show_global
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    #[func]
-    fn get_show_global(&self) -> bool {
-        self.show_global()
-    }
-
-    #[cfg(not(feature = "player-build"))]
-    #[func]
-    fn set_show_global(&mut self, global: bool) {
-        self.set_room_source(global);
+    fn process(&mut self, _delta: f64) {
+        // Deliver every queued join address even if the room list has already been hidden.
+        while let Ok(addr) = self.receiver.try_recv() {
+            let mut root = self.root_node().unwrap();
+            root.bind_mut().process_join_button_pressed(addr);
+        }
+        if !self.base().is_visible_in_tree() {
+            return;
+        }
+        let root = self.root_node().unwrap();
+        let backend = root.bind().get_graphwar_backend();
+        let directory = backend.borrow();
+        if !self.show_global {
+            if let Some(lan) = &directory.lan_broadcaster {
+                // LAN iteration strips receive timestamps while keeping the sender address as the row key.
+                self.update_game_list(lan.get_all_games(), root.clone());
+                self.rows.retain(|addr, row| {
+                    if lan.get_game_info(addr).is_some() {
+                        true
+                    } else {
+                        row.clone().queue_free();
+                        false
+                    }
+                });
+            }
+        } else if let Some(broker) = &directory.broker {
+            // Skip row retention if the broker handler is not currently active.
+            self.update_game_list(broker.get_all_games(), root.clone());
+            self.rows.retain(|addr, row| {
+                if broker.get_game_info(addr).is_some() {
+                    true
+                } else {
+                    row.clone().queue_free();
+                    false
+                }
+            });
+        }
     }
 }
 

@@ -280,6 +280,41 @@ class ClipTraceTests(unittest.TestCase):
             with self.subTest(index=j, replacement=op), self.assertRaises(ValueError):
                 inspect(rows[:j] + [op] + rows[j + 1:])
 
+    def test_rbx_root_with_different_end_tick_registers(self):
+        rows = ["push r15", "push r14", "push r13", "push rbx", "sub rsp,0x48", "mov rbx,rdi"]
+        for reg in ("r15", "r14"):
+            start = len(rows)
+            end = f"{start + 8:x}"
+            rows.extend([
+                "cmp QWORD PTR [rbx+0xc8],0xffffffffffffffff", f"je {end}",
+                f"lea {reg},[rbx+0xec]", f"mov QWORD PTR [rsp+0x20],{reg}",
+                f"call QWORD PTR [rip+{0x100 - start - 5:#x}] # 100",
+                f"cmp eax,DWORD PTR [{reg}]", f"jae {end}", "nop",
+            ])
+        rows.extend([
+            "movzx eax,BYTE PTR [rbx+0x105]", "cmp BYTE PTR [rbx+0x105],0xff",
+            "cmp BYTE PTR [rbx+0x104],0x4", "movzx eax,BYTE PTR [rbx+0x104]",
+            "cmp BYTE PTR [rbx+0x105],0x6", "pop rbx", "ret",
+        ])
+
+        def inspect(body):
+            with patch("replay_clip_exit_scene.switch_edges", return_value={}), \
+                    patch("replay_clip_exit_scene.current_tick_slot", return_value=0x100):
+                return process_receivers(
+                    list(enumerate(body)), 0x104, "fake.so", 0xC8, "0xffffffffffffffff", 0xEC,
+                )
+
+        self.assertEqual(inspect(rows), ("rbx",) * 4)
+        for j, op in (
+            (0, "push r12"), (1, "push rbp"), (7, "je 9"), (8, "lea r14,[rbx+0xec]"),
+            (9, "mov r15w,0x1"), (10, "call QWORD PTR [rip+0xf4] # 100"),
+            (11, "cmp eax,DWORD PTR [r14]"), (12, "jb e"), (13, "mov ebx,edi"),
+            (14, "nop"), (15, "je 11"), (16, "lea r14,[rbx+0xf0]"), (17, "xor r14b,r14b"),
+            (19, "cmp eax,DWORD PTR [r13+0x0]"), (20, "jbe 16"),
+        ):
+            with self.subTest(index=j, replacement=op), self.assertRaises(ValueError):
+                inspect(rows[:j] + [op] + rows[j + 1:])
+
     def test_signed_dispatch_needs_two_complete_tables(self):
         rows = []
         for base in (0x100, 0x200):

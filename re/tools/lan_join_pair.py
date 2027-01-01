@@ -53,7 +53,17 @@ class Probe(Machine):
             exc.add_note(f"entry={pc:#x}, stop={self.uc.reg_read(IP):#x}, steps={self.steps[-5:]}")
             raise
 
-    def __init__(self, path=None, previous=False):
+    @classmethod
+    def players(cls, path, previous=False):
+        """Run each distinct GraphwarLanVBox drop entry in a fresh guest."""
+        first = cls(path, previous, drop_index=0)
+        yield first
+        for index in range(1, len(first.drop_sites)):
+            other = cls(path, previous, drop_index=index)
+            eq(other.drop_sites, first.drop_sites)
+            yield other
+
+    def __init__(self, path=None, previous=False, *, drop_index=None):
         self.previous = previous
         self.orig = path is None
         super().__init__(path or REF, reference=self.orig)
@@ -89,12 +99,19 @@ class Probe(Machine):
             init, self.process = (
                 self.pick("::IVBoxContainer>::" + suffix) for suffix in ("init", "process")
             )
-            (self.drop,) = {
+            # rustc 1.96 may emit two distinct copies of drop_in_place.
+            self.drop_sites = sorted({
                 pc
                 for pc, n in self.symbols
                 if n.startswith("core::ptr::drop_")
                 and n.endswith("::<gw2_rebuild::graphwar_lan_vbox::GraphwarLanVBox>")
-            }
+            })
+            if not self.drop_sites:
+                raise ValueError("missing GraphwarLanVBox drop entry")
+            if drop_index is None:
+                (self.drop,) = self.drop_sites
+            else:
+                self.drop = self.drop_sites[drop_index]
             self.send = None
             self.hasher = self.pick(f"::hash_one::<&{SOCK}>")
             self.hook(self.pick("::hashmap_random_keys"), lambda _: self.pair(123, 456))
@@ -669,15 +686,15 @@ def main():
     print("reference", len(expected), "frames and callbacks")
     for paths, previous in ((opts.player, False), (opts.previous, True)):
         for path in paths:
-            probe = Probe(path, previous)
-            actual = probe.run()
-            for x, y in zip(actual, expected, strict=True):
-                eq(x, y)
-            print(
-                "previous" if previous else "candidate",
-                len(expected),
-                "common frames and callbacks matched",
-            )
+            for probe in Probe.players(path, previous):
+                actual = probe.run()
+                for x, y in zip(actual, expected, strict=True):
+                    eq(x, y)
+                print(
+                    "previous" if previous else "candidate",
+                    len(expected),
+                    "common frames and callbacks matched",
+                )
     if opts.negative:
         negative()
 

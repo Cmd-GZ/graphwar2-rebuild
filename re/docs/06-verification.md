@@ -26487,3 +26487,118 @@ args=(--check --linux96v0 "$d/linux96v0" --linux99 "$d/linux99")
 "$p" -B re/tools/godot_method_groups.py "${args[@]}" --details
 unshare --user --map-root-user --net "$p" -B re/tools/godot_method_scene.py "${args[@]}" --runs 8
 ```
+
+## 1017. 房间列表的三个保留闭包
+
+〔观测〕macOS 2.0.60 Intel 库的 `HashMap::retain` 实例名直接保留了闭包归属。
+[房间列表核对](../tools/room_row_groups.py)按完整类型匹配，再从两种按钮和帧处理入口追调用。
+
+| 实例 | 闭包的外层方法 | 读目录 | 直接调用处 |
+|---|---|---|---|
+| `0x105ec0` | `set_room_source` | 无 | `0x63353`、`0x63533` |
+| `0x106070` | `process::{closure#0}` | `0x106148 → 0x50a20`，LAN | `0x15e483` |
+| `0x106240` | `process::{closure#1}` | `0x106318 → 0x35810`，Broker | `0x15cfe2` |
+
+帧内的调用地址按从小到大排会得到相反顺序。六份 Intel 切片（含目标版本）都保留这三种签名，
+另六份 arm64 切片中未匹配独立的三个实例。旧玩家库经 `retain_rooms` 转发，
+新版在三个原有位置各声明一次闭包，两套编译器都核到三个直接归属和相应调用关系。
+
+〔观测〕Linux 原件在 `0x4e9380/0x4e9590/0x4e8f80` 分别读到派生、固有实现和特征实现的
+`30:10/54:1/145:1`。`0x4f01c0` 与 `0x500070` 共用 `59:40`，`0x4f90b0` 引用另 15 处。
+两份 Mac 目标切片与 Linux 的 19 个位置相同。〔推断〕以更新行的 12 处在前、帧处理的 3 处在后
+解释这 15 处。按此分组保留组内行序，两版编译器测得的跨组逆序对均由 69 变为 0。
+行序不能确定每个原始表达式的拼写。
+
+| 相对 `CLASS_ID` 的间距 | 更新列表的嵌套闭包 | 注册存储 | 虚调用 | 帧处理 |
+|---|---:|---:|---:|---:|
+| 两套旧库 | −1 | 21 | 16 | 18 |
+| 换序并放回两个带条件的诊断访问器 | 14 | 16 | 25 | 27 |
+| 两套新库、12 份 Mac 切片 | 14 | 15 | 24 | 26 |
+
+〔观测〕放回访问器的对照和新玩家源码的宏展开中均没有访问器函数。把这两项放回宏的输入后，空的
+`impl __godot_GraphwarLanVBox_Funcs {}` 各多一块，出现在更新方法与注册存储之间。
+诊断属性现由研究构建单独注册。玩家库的类标记仍为 `Xs_`，目标为 `Xs1_`。
+1.96.0 v0 和三份旧 Intel 切片保留 LAN 的 `Map` 闭包，1.99.1 与其余切片保留 Broker 的
+`Iter` 闭包。只比较外层序号，两个实例不合成一个普通方法键。
+
+## 1018. 换源和目录为空时的房间行
+
+〔观测〕[选择与刷新](../tools/room_row_retention.py)执行 Linux 原件和四份玩家库。
+每次选择前放入九行。连续七次中三次同源没有排队释放，四次切换共排队释放 36 次。
+`queue_free` 回调已可读到新来源，当前行还在表中，回调所见表长依次为 9 至 1。
+两个来源各做连续三帧，分别观测到以下结果。
+
+1. 两个目录都在，按选中的目录增加一行。
+2. 只有另一目录可用，保留旧行，未改查另一目录。
+3. 选中目录存在但为空，查询一次后排队释放旧行，帧末表空。
+
+〔观测〕三个负对照覆盖写错来源、错误回退和漏调排队释放。另跑
+[加入回调](../tools/lan_join_pair.py)的 23 个帧与回调样本及四个负对照。
+两份 1.96 库各有两个不同地址的同名析构入口，1.99 各一个。逐入口重建来宾，
+均见 `base → rows → sender → receiver`。六次执行同一组帧不扩充样本数，
+正常运行选中哪份析构副本仍未知。[行内容刷新](../tools/vbox_update.py)另核每库 12 帧的 464 项观察。
+按钮和刷新分开驱动，Godot 回调和目录用替身。未连真实房间目录，未观测到这些样本的新旧行为差异。
+
+## 1019. 广告开关的声明顺序
+
+〔观测〕[注册位置和组号](../tools/ad_switch_groups.py)在 Linux 2.0.60 和 Mac 两个切片上
+各核六处引用。派生位置为 `7:10`，写入器、固有实现和两个登记驱动同为 `14:1`，
+特征实现为 `45:1`。原件 Linux 的两个普通方法按 `are_ads_enabled → get_ad_unit_id` 登记。
+宏位置按源码行比较，初始化数组的先后不作源码顺序。
+
+〔观测〕1.99.1 另固定房间列表源码，单独交换两个宏块、单独把 `write_owned` 并入固有块、合用两项。
+下表依次列出派生、固有、特征位置和类、默认虚调用、登记存储、方法登记、常量登记、虚调用的原始标记。
+
+| 来源或改动 | 三处行号 | 六个标记 |
+|---|---|---|
+| Mac 双架构 | 7、14、45 | `X Xs4_ Msb_ Xsc_ Xsc_ Xsk_` |
+| 旧玩家库 | 47、86、75 | `Xs_ Xs5_ Msh_ Xsi_ Xsi_ Xsc_` |
+| 仅换序 | 47、75、91 | `Xs_ Xs5_ Msc_ Xsd_ Xsd_ Xsl_` |
+| 仅合并 | 47、78、67 | `X Xs4_ Msg_ Xsh_ Xsh_ Xsb_` |
+| 两项合用及两套新玩家库 | 47、67、88 | `X Xs4_ Msb_ Xsc_ Xsc_ Xsk_` |
+
+〔推断〕据此调整实现块次序并合并写入方法。没有 `write_owned` 原版独立入口的直接证明，
+其他写法也可能给出相同标记。这两个控制器调整后， §1014 的严格共同键和逐键标记均未变化。
+42 个普通 Godot 方法相对类标记仍相符，1.96.0 v0 与 1.99.1 的严格相符数分别保持 321/345、
+322/346。未据此增加方法覆盖数，也未测试广告服务。
+
+## 1020. 房间列表复跑与录像退出
+
+以下以含这批修改的提交为准。[构建脚本](../tools/directory_group_build.sh)从 `762d6079`
+生成无 `re/` 的玩家树，核对两份源码变前变后摘要。工作树已有后续改动时，用
+`DIRECTORY_GROUP_REVISION` 指定这批修改的完整提交号。需要本地原件、六份 Mac 发行包、
+§1016 的编译器及本仓库 Python 环境。宏展开单独运行，不将展开文本放进玩家目录。
+
+```bash
+set -eu
+p="$PWD/.reference/venv/bin/python"
+d=$(mktemp -d)
+git archive 762d6079 src | tar -x -C "$d"
+players=()
+for r in linux96v0 linux99; do
+    bash re/tools/directory_group_build.sh "$r" "$d/$r"
+    for s in baseline candidate; do
+        so="$d/$r/$s.so"
+        players+=(--player "$so")
+        "$p" -B re/tools/vbox_update.py --check --player "$so"
+    done
+done
+args=(--check --linux96v0 "$d/linux96v0" --linux99 "$d/linux99")
+"$p" -B re/tools/room_row_groups.py "${args[@]}" --before "$d/src" \
+    --after "$d/linux99/source/src" --history --hidden
+"$p" -B re/tools/ad_switch_groups.py "${args[@]}" --controls "$d/linux99"
+for t in room_row_retention lan_join_pair; do
+    "$p" -B "re/tools/$t.py" --check --negative "${players[@]}"
+done
+```
+
+〔观测〕[片段退出核对](../tools/replay_clip_exit_scene.py)首轮在玩家库预检停止。
+新录像库 `4736e59e8a7b` 的两条路径在 `0x4c97d4/0x4c9b0d` 从根的 `+0x16fc`
+取结束时刻，分别留在 `r15/r14`。在 `0x4c9896/0x4c9bcf` 经同一槽取时钟并比较。
+之前两条都用 `r13`。检查器现在另验成对的寄存器、两次读点到比较间的保留、根和写入器来源。
+覆盖此变化的 [14 个测试](../tools/test_replay_clip_exit_scene.py)通过。
+
+〔观测〕按同一 `--check --client` 流程在隔离网络复跑。Linux 原件与玩家端分别核首次录制
+19 帧及此前录制过的 61 帧，均含退出后的两帧。前者第 13 帧建写入器，第 14 帧加帧并保存。
+后者第 55 帧重新录制，第 58 帧退出时仍加帧，退出后仅保留先前一个非空 MP4。
+验证范围限这两条录制路径，未作视频文件逐字节比较。

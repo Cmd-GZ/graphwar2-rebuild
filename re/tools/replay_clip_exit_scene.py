@@ -444,8 +444,9 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
     saved_reg = loads[saved_root[0]] if saved_root else None
     split = saved_reg == "rbp" and direct_clock is not None
     if split:
-        names.update(rbp=("rbp", "ebp", "bp", "bpl"), rax=("rax", "eax", "ax", "al", "ah"),
-                     r14=("r14", "r14d", "r14w", "r14b"), r15=("r15", "r15d", "r15w", "r15b"))
+        names.update(rbp=("rbp", "ebp", "bp", "bpl"), rax=("rax", "eax", "ax", "al", "ah"))
+    if split or direct_root:
+        names.update(r14=("r14", "r14d", "r14w", "r14b"), r15=("r15", "r15d", "r15w", "r15b"))
     proven = set()
 
     def prove(j, reg, visiting, offset=0):
@@ -467,7 +468,8 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
             if split and not offset and reg in ("rax", "rbx") and body[p] == f"mov {reg},rbp":
                 prove(p, "rbp", visiting | {key})
                 continue
-            if direct_root and offset and body[p] == f"lea r13,[rbx+{offset:#x}]":
+            if (direct_root and offset and reg in ("r13", "r14", "r15")
+                    and body[p] == f"lea {reg},[rbx+{offset:#x}]"):
                 prove(p, "rbx", visiting | {key})
                 continue
             if offset and body[p] == f"add {reg},{offset:#x}":
@@ -603,23 +605,29 @@ def late_receivers(frame, loads, edges, mode, writer, absent, *, saved_root=None
         # end-tick pointer. Trace both pointers back to the root receiver.
         owner = "rbx" if direct_root else saved_reg
         checks = [j for j, op in enumerate(body) if op == f"cmp QWORD PTR [{owner}+{writer:#x}],{absent}"]
-        # Another build spills the root from RBP and leaves the two
-        # end-tick pointers in different callee-saved registers.
-        ticks = ("r15", "r14") if split else ("r13", "r13")
-        shape = {"cmp eax,DWORD PTR [r15]", "cmp eax,DWORD PTR [r14]"} if split else {
-            "cmp eax,DWORD PTR [r13+0x0]"
-        }
+        # RBP with a spill uses distinct pointers. With the root in RBX
+        # rustc can reuse R13 or dedicate R15 and R14 to the two arms.
+        reuse = ("r13", "r13")
+        separate = ("r15", "r14")
+        shape = {"cmp eax,DWORD PTR [r13+0x0]": "r13"}
+        if split or direct_root:
+            shape.update({f"cmp eax,DWORD PTR [{r}]": r for r in separate})
         clocks = [j for j, op in enumerate(body) if op in shape]
         require(len(checks) == len(clocks) == 2 and checks[0] < clocks[0] < checks[1] < clocks[1],
                 "expected two recording arms in process")
-        for check, clock, tick in zip(checks, clocks, ticks):
-            if split:
-                require(body[clock] == f"cmp eax,DWORD PTR [{tick}]", "wrong end-tick arm")
+        ticks = tuple(shape[body[c]] for c in clocks)
+        if direct_root:
+            require(ticks in (reuse, separate), "wrong end-tick arm")
+            prologue = body[:entry - 1]
+            require(all(f"push {reg}" in prologue for reg in ticks), "unsaved end-tick pointer")
+        else:
+            require(ticks == (separate if split else reuse), "wrong end-tick arm")
+        for check, clock, tick in zip(checks, clocks, ticks, strict=True):
             require(body[check + 1].startswith("je ") and body[clock - 1].startswith("call ")
                     and clock + 1 < len(body) and body[clock + 1].startswith("jae "),
                     "unexpected recording guard")
             if direct_clock is not None:
-                pointer = (f"lea r13,[rbx+{inline_target:#x}]" if direct_root
+                pointer = (f"lea {tick},[rbx+{inline_target:#x}]" if direct_root
                            else f"add r13,{inline_target:#x}")
                 if split:
                     pointer = f"lea {tick},[rax+{inline_target:#x}]"

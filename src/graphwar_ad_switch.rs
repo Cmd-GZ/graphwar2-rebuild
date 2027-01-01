@@ -64,10 +64,23 @@ const _: () = {
 };
 
 #[cfg(feature = "gdext-bindings")]
+#[godot_api]
 impl GraphwarAdSwitch {
     /// Updates `owned` from `GraphwarRootNode` purchase callbacks (not exported to ClassDB).
     pub fn write_owned(&mut self, owned: bool) {
         self.owned = owned;
+    }
+
+    /// Returns whether ads should be shown on the current platform.
+    #[func]
+    pub fn are_ads_enabled(&mut self) -> bool {
+        graphwar_ad_switch::ads_enabled_from_owned(self.owned)
+    }
+
+    /// Returns the platform's fixed 38-byte AdMob unit ID string.
+    #[func]
+    fn get_ad_unit_id(&mut self) -> GString {
+        GString::from(graphwar_ad_switch::unit_id())
     }
 }
 
@@ -79,22 +92,6 @@ impl IControl for GraphwarAdSwitch {
             base,
             owned: DEFAULT_OWNED,
         }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-#[godot_api]
-impl GraphwarAdSwitch {
-    /// Returns whether ads should be shown on the current platform.
-    #[func]
-    pub fn are_ads_enabled(&mut self) -> bool {
-        graphwar_ad_switch::ads_enabled_from_owned(self.owned)
-    }
-
-    /// Returns the platform's fixed 38-byte AdMob unit ID string.
-    #[func]
-    fn get_ad_unit_id(&mut self) -> GString {
-        GString::from(graphwar_ad_switch::unit_id())
     }
 }
 

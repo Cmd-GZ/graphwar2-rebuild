@@ -202,6 +202,7 @@ def check_branch(ctx, cls, entry, branch, stop, init):
     )
     target = branch.operands[0].imm
     _, end = ctx.fde_extent(entry)
+    check(cls in init, ("missing initializer", cls))
     storage, expected = init[cls]
     check(stop < target < end, ("unexpected branch", hex(branch.address)))
     cold = iter(md.disasm(ctx.read(target, min(32, end - target)), target))
@@ -394,12 +395,10 @@ def candidate(path, profile):
             continue
         owner = name[1 : name.index(">")]
         crate, mod, cls = owner.split("::")
-        if profile == "linux99" and cls in ("EntityDrawer", "GraphwarPlane"):
-            ty = "<std::sync::once_lock::OnceLock<godot_core::meta::class_id::ClassId>>"
-            ident = f"<{owner} as godot_core::obj::traits::GodotClass>::class_id"
-            method = (
-                f"{ty}::initialize::<{ty}::get_or_init<{ident}::{{closure#0}}>::{{closure#0}}, !>"
-            )
+        ty = "<std::sync::once_lock::OnceLock<godot_core::meta::class_id::ClassId>>"
+        ident = f"<{owner} as godot_core::obj::traits::GodotClass>::class_id"
+        method = f"{ty}::initialize::<{ty}::get_or_init<{ident}::{{closure#0}}>::{{closure#0}}, !>"
+        if method in names:
             init[cls] = (one(names[ident + "::CLASS_ID"]), one(names[method]))
         storage = one(pcs)
         prefix = f"{crate}::{mod}" + sym.INIT
