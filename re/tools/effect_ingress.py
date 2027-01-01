@@ -31,6 +31,7 @@ from macos_symbols import Mach, slices
 from name_rank_dispatch import HIGH, MASK, Room
 from player_machine import player_elf_machines, rustc_196
 from player_owner_ingress import Client, Darwin
+from player_transport_names import client_impl
 from windows_name_rank import WindowsTrace
 from windows_pe_check import ORIGINAL_SHA256
 from windows_room_text import Player as WindowsPlayer
@@ -239,9 +240,8 @@ class Trace(Client):
         # The sole codegen unit folds the weak and strong pointer reads into the caller.
         g = self.m
         assert g.client_result_first and g.decoder_result_first
-        [base] = [p for p, name in g.names if name.endswith(
-            "::graphwar_client_connection_handler::GraphwarClientConnectionHandler<S>::forward_event"
-        )]
+        expected = client_impl(g.names, legacy=True) + "::forward_event"
+        [base] = [p for p, name in g.names if name == expected]
         end = min(p for p, _ in g.names if p > base)
         dis = cs.Cs(cs.CS_ARCH_ARM64, cs.CS_MODE_ARM)
         dis.detail = True

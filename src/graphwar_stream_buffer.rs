@@ -38,6 +38,59 @@ pub trait PeekRead {
     fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()>;
 }
 
+#[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
+type Stream = std::net::TcpStream;
+
+/// Length-prefixed event framing for a borrowed transport.
+pub struct GraphwarStreamBuffer;
+
+impl GraphwarStreamBuffer {
+    /// Attempts to read one complete event frame without consuming partial frames.
+    ///
+    /// Returns `Ok(None)` when fewer bytes than a full frame are currently buffered,
+    /// or when a complete frame's JSON payload fails to deserialize after consumption.
+    /// Returns an `Err` on EOF (`0` bytes on initial peek), oversized frames, or I/O errors.
+    pub fn read_event<
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
+        Stream: PeekRead + ?Sized,
+    >(stream: &mut Stream) -> io::Result<Option<GraphwarEvent>> {
+        let mut head = vec![0u8; LEN_PREFIX_LEN];
+        match stream.peek(&mut head)? {
+            0 => return Err(io::Error::other(MSG_CONNECTION_LOST)),
+            LEN_PREFIX_LEN => {}
+            _ => return Ok(None),
+        }
+
+        let len = decode_len([head[0], head[1]]) as usize;
+        if len > MAX_MESSAGE_LEN {
+            return Err(io::Error::other(MSG_TOO_LARGE));
+        }
+        let mut frame = vec![0u8; LEN_PREFIX_LEN + len];
+        if stream.peek(&mut frame)? != frame.len() {
+            return Ok(None);
+        }
+        stream.read_exact(&mut frame)?;
+        Ok(GraphwarEvent::deserialize(&frame[LEN_PREFIX_LEN..]))
+    }
+
+    /// Serializes `event` and writes its 2-byte big-endian length prefix followed by the payload.
+    pub fn write_event<
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
+        Stream: Write + ?Sized,
+    >(stream: &mut Stream, event: &GraphwarEvent) -> io::Result<()> {
+        let payload = event
+            .serialize()
+            .ok_or_else(|| io::Error::other(MSG_SERIALIZE_FAILED))?;
+        let prefix = Vec::from(
+            encode_len(payload.len()).ok_or_else(|| io::Error::other(MSG_WRITE_TOO_LONG))?,
+        );
+        stream
+            .write_all(&prefix)
+            .and_then(|()| stream.write_all(&payload))
+            .map_err(|_| io::Error::other(MSG_WRITE_FAILED))
+    }
+}
+
 impl PeekRead for std::net::TcpStream {
     fn peek(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         std::net::TcpStream::peek(self, buf)
@@ -67,50 +120,6 @@ impl PeekRead for &[u8] {
 
     fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
         io::Read::read_exact(self, buf)
-    }
-}
-
-/// Length-prefixed event framing for a borrowed transport.
-pub struct GraphwarStreamBuffer;
-
-impl GraphwarStreamBuffer {
-    /// Attempts to read one complete event frame without consuming partial frames.
-    ///
-    /// Returns `Ok(None)` when fewer bytes than a full frame are currently buffered,
-    /// or when a complete frame's JSON payload fails to deserialize after consumption.
-    /// Returns an `Err` on EOF (`0` bytes on initial peek), oversized frames, or I/O errors.
-    pub fn read_event<S: PeekRead + ?Sized>(stream: &mut S) -> io::Result<Option<GraphwarEvent>> {
-        let mut head = vec![0u8; LEN_PREFIX_LEN];
-        match stream.peek(&mut head)? {
-            0 => return Err(io::Error::other(MSG_CONNECTION_LOST)),
-            LEN_PREFIX_LEN => {}
-            _ => return Ok(None),
-        }
-
-        let len = decode_len([head[0], head[1]]) as usize;
-        if len > MAX_MESSAGE_LEN {
-            return Err(io::Error::other(MSG_TOO_LARGE));
-        }
-        let mut frame = vec![0u8; LEN_PREFIX_LEN + len];
-        if stream.peek(&mut frame)? != frame.len() {
-            return Ok(None);
-        }
-        stream.read_exact(&mut frame)?;
-        Ok(GraphwarEvent::deserialize(&frame[LEN_PREFIX_LEN..]))
-    }
-
-    /// Serializes `event` and writes its 2-byte big-endian length prefix followed by the payload.
-    pub fn write_event<S: Write + ?Sized>(stream: &mut S, event: &GraphwarEvent) -> io::Result<()> {
-        let payload = event
-            .serialize()
-            .ok_or_else(|| io::Error::other(MSG_SERIALIZE_FAILED))?;
-        let prefix = Vec::from(
-            encode_len(payload.len()).ok_or_else(|| io::Error::other(MSG_WRITE_TOO_LONG))?,
-        );
-        stream
-            .write_all(&prefix)
-            .and_then(|()| stream.write_all(&payload))
-            .map_err(|_| io::Error::other(MSG_WRITE_FAILED))
     }
 }
 

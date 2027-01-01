@@ -52,6 +52,20 @@ class PendingSchedule(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "unexpected writes"):
             inspect_stores("B", swapped, block)
 
+    def test_clean_rooms_need_both_the_store_order_and_the_read_positions(self):
+        samples = (
+            ("C-1.96", "C-1.99", 16, "str str ldr sub str ldr subs str"),
+            ("C-1.99", "C-1.96", 24, "str str ldr ldr sub subs str str"),
+        )
+        for order, other, release, ops in samples:
+            stores = [("cap", 0), ("ptr", 0), ("len", 4), ("release", release), ("drop", 28)]
+            block = [(i * 4, 4, op, "") for i, op in enumerate(ops.split())]
+            inspect_stores(order, stores, block)
+            with self.assertRaisesRegex(AssertionError, "unexpected publication span"):
+                inspect_stores(other, stores, block)
+            with self.assertRaisesRegex(AssertionError, "store order"):
+                inspect_stores("A", stores, block)
+
     def test_full_operand_and_opcode(self):
         rows = [
             ("ldr", "x9, [x21, #0x68]"),

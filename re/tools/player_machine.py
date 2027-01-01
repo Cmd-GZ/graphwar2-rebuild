@@ -21,14 +21,9 @@ from unicorn.x86_const import (
 from eval_oracle import linux_math_symbol
 from linux_oracle import SHA256, _require
 from owner_drop_oracle import player_image
+from player_transport_names import HANDLER, ROOM_CALLBACKS, TCP_HANDLER, unique_symbol, v0_names
 from v2_task_d12_calls import LinuxElf, MiniEmu
 from unicorn import UC_HOOK_CODE, UC_QUERY_TIMEOUT
-
-
-TCP_HANDLER = (
-    "gw2_rebuild::graphwar_client_connection_handler::"
-    "GraphwarClientConnectionHandler<std::net::tcp::TcpStream>"
-)
 
 
 def player_elf_machines(*groups):
@@ -67,10 +62,12 @@ def rustc_196(path):
 
 def module_getter(table, module, registry, client=None):
     """Identify the surviving get_module instance and its actual receiver."""
-    suffix = f"::get_module::<{module}>"
-    matches = {(pc, n.removesuffix(suffix)) for pc, n in table.symbols if n.endswith(suffix)}
+    types = (TCP_HANDLER, HANDLER) if module == TCP_HANDLER else (module,)
+    suffixes = tuple(f"::get_module::<{path}>" for path in types)
+    matches = {(pc, n) for pc, n in table.symbols if n.endswith(suffixes)}
     _require(len(matches) == 1, ("module getter", module, matches))
-    pc, owner = matches.pop()
+    pc, name = matches.pop()
+    owner = name.rsplit("::get_module::", 1)[0]
     receivers = {
         "<gw2_rebuild::graphwar_module_container::GraphwarModuleContainer>": registry + 24,
         "<gw2_rebuild::graphwar_game_client::GraphwarGameClient>": client,
@@ -424,6 +421,9 @@ class Machine(MiniEmu):
             self.uc.hook_add(UC_HOOK_CODE, self._dispatch, begin=pc, end=pc)
 
     def pick(self, suffix):
+        exact = v0_names(suffix)
+        if exact:
+            return unique_symbol(self.symbols, exact)[0]
         forms = dispatch_names(suffix)
         matches = {(p, n) for p, n in self.symbols if n.endswith(forms)}
         if len(forms) > (len(suffix) if isinstance(suffix, tuple) else 1):
@@ -434,15 +434,15 @@ class Machine(MiniEmu):
 
     def room_update(self):
         """Resolve the native closure, or the out-of-line body in older rebuilds."""
-        names = (
-            "::GameServerData>::subscribe_to_room_info_updates::<std::net::tcp::TcpListener>::{closure#0}",
-            "::GameServerData::subscribe_to_room_info_updates::{{closure}}",
+        historical = (
             "::RoomInfoUpdate>::call_for::<std::net::tcp::TcpListener>",
             "::RoomInfoUpdate::call_for",
         )
-        matches = {p for p, n in self.symbols if n.endswith(names)}
+        matches = {
+            (p, n) for p, n in self.symbols if n in ROOM_CALLBACKS or n.endswith(historical)
+        }
         _require(len(matches) == 1, ("room callback", matches))
-        return matches.pop()
+        return matches.pop()[0]
 
     def sites(self, name):
         pcs = sorted({pc for pc, n in self.symbols if n == name})

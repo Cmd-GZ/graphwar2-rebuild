@@ -26255,3 +26255,139 @@ done
 "$P" -B re/tools/selftest_effect_sample.py --check --client "$DEV"
 "$P" -B re/tools/selftest_polygons.py --client "$DEV" --server "$CARGO_TARGET_DIR/debug/examples/serve_match" --watch
 ```
+
+## 1009. 玩家连接类型和十七个普通方法
+
+〔观测〕沿用[§999](#999-玩家库实际保留的类型实参)的 macOS 2.0.60 双架构 366 个普通方法键、107 个单层闭包键。
+[核对器](../tools/player_transport_methods.py)从两份原件重建集合，核对原始 v0 名、两套解名、地址唯一性和完整尾段。
+这里的“命中”含可唯一识别的 LLVM 后缀，“严格”另按[分组判据](../tools/impl_groups.py)取交集，不能把两个分母相减求缺失数。
+
+| Linux x86_64 玩家库 | 唯一命中 / 473 | 显式实参（普通、闭包） | 严格同标记 / 可比 |
+|---|---:|---:|---:|
+| 1.96.0 v0，`26acad66` | 450 | 9、4 | 299/323 |
+| 同上，只给客户端类型加默认参数 | 450 | 2、1 | 299/323 |
+| 同上，先调整客户端、帧、请求和订阅 | 455 | 0、0 | 314/338 |
+| 同上，再调整服务端连接实现 | 455 | 0、0 | 321/345 |
+| 1.99.1，`26acad66` | 456 | 9、4 | 305/329 |
+| 同上，先调整客户端、帧、请求和订阅 | 456 | 0、0 | 315/339 |
+| 同上，再调整服务端连接实现 | 456 | 0、0 | 322/346 |
+
+〔观测〕两版最终库保留 §999 最初带额外实参的 **17 个普通方法和 7 个闭包**，含已核的外观页与特效构造器。
+本批考察的 **17 个普通方法** 是另一组。两组只重叠客户端连接器 7 项和帧读写 2 项。
+本批还含请求客户端 `process` 和服务端连接器 7 项。两侧对应的十个闭包是客户端 3、房间订阅 1、服务端 6。
+未独立命中的 18 或 17 个键全是普通方法。两版都没有丢掉基线已能比对的键。
+
+〔观测〕在 Mac Intel、Arm 两片，客户端连接器 `new` 分别在 `0x36df0/0x14d1f8`，
+服务端 `new` 在 `0x52860/0xf5290`，帧 `read_event` 在 `0x1089c0/0xaa97c`。
+两片均有 16 个 `M`，请求客户端 `process` 在 `0xd8250/0x10da5c`，标记 `Ms_`。
+它们的原始名都在方法字段后结束。基线服务端的 7 个解名已不显示类型参数，但原始名仍有 `B4_` 后缀。
+只设默认参数时，客户端 7 个解名也省去类型，七个 `B4_` 仍在。最终 17 项的标记和结尾才都与原件相符。
+房间订阅闭包去掉显式监听器参数。玩家库另见独立订阅方法，原件在此集合只见闭包，单列在交集外。
+
+〔推断〕本仓库在玩家版将连接相关实现和读写方法绑定到 `TcpStream`、`TcpListener`，
+保留结构体的默认类型参数。请求类同类型方法归组，约束留在各方法上。研究构建仍能注入测试对象，
+监听器从装配、订阅到查询保持同一类型。玩家版的这些方法不再接受任意外部测试流。
+[SG-05 校验](../tools/v3_source_gap_audit.py)另查四处监听器查询，漏传研究类型会查到另一份类型标识。
+
+〔裁决范围〕关闭 C-46 对 §999 样本中额外显式实参的疑问。默认类型能隐藏实参，原件可能采用具体字段，
+也可能保留默认泛型而只给具体类型实现方法。这里没有裁决原版声明、可见性或编译属性。若见另一种实参、
+同键多址、任一历史差异键消失，或原件调用者传入不同表示，重开。C-44 仍有 24 个共同键的标记不同。
+
+## 1010. 构造入口和绘制方法的编译对照
+
+〔观测〕[同一份玩家导出](../tools/player_transport_build.sh)依次编基线、控制和候选，固定另外 76 个 Rust 源文件。
+只去掉 `with_transport` 和 `assemble` 的内联提示时用空行保留后续位置。
+1.96.0 v0 中两者都出现独立入口，`GraphwarGameClient::new` 不再独立匹配。
+`game_server_thread` 只剩与目标后 46 项相应的定位，最前 20 项不在该入口内。
+将此库或只改默认参数的库作为最终候选、交换两个阶段，检查均拒绝。
+
+〔观测〕Mac Intel、Arm 原件的 `GraphwarGameClient::new` 在 `0x90e80/0xb9bb4`，
+`game_server_thread` 在 `0x39830/0x14fa14`。候选保留这两个入口及 `GraphwarGameServer::new`。
+[线程位置](../tools/room_worker_sites.py)在 Linux 1.96.0 旧式名、1.99.1，Windows GNU 1.96.0，
+Android 1.96.0、1.99.1 五种配置的改动前后均有 66 项。61 项行列相符，差异仍是
+`366:111→366:114`、`385:131→385:134`、`427:49→447:49`、`428:66→448:69` 和 `429:18→449:18`。
+〔未知〕原版是否有这两个适配方法和相同内联属性。这里的提示是保留可核对入口的工程选择。
+
+〔观测〕1.96.0 v0 第一阶段的严格交集多了 15 项，其中 5 项属于未修改的 `FunctionDrawer`。
+[对象核对](../tools/player_draw_calls.py)分别读取链接库、同次生成的 Rust 归档和成员重定位。
+基线 `GraphwarPlane::draw` 在生成单元 15，长度 `0x1f7d`，直接引用变换、移除、加点、设色和五对取点画圆操作。
+第一阶段和最终库中它在单元 09，长度 `0x1313`，引用单元 11 的
+`update_transform`、`remove_function`、`update_function`、`update_function_fade`、`draw`。
+1.99.1 三阶段均有五项，调用者长度 `0x1319`。
+〔推断〕符合内联选择随编译单元划分变化。区别在链接前已存在，未证由哪一次优化引起，不增记五个源码实现。
+
+## 1011. 连接类型变动后的注册和发射
+
+〔观测〕[客户端注册](../tools/history_registration.py)以 Linux `0x517690`、Android `0x409c70` 为原件入口。
+历史记录器的构造和加入分别见 `0x517e27/0x517e32` 和 `0x40a4e0/0x40a4ec`。
+两份原件、三种 Linux 和两种 Android 配置各自的基线与候选均见 22 个模块、69 个订阅，队列强计数 24、
+注册表弱计数 20。另核 1.96 v0 默认参数库、两版中间库及 Linux 两种工作区玩家库。
+旧式名的负例最初因断言沿用旧报错名而失败。修正后对替换 `RankManager` 的反例核对错误类别、总数和实际重复的条目。
+[符号消费方](../tools/player_transport_names.py)按完整名字区分旧式的泛型与具体实现，不允许把一种 `new` 和另一种 `tick` 拼在一起。
+
+〔逐位，限受测输出〕[Linux 的迟到输入](../tools/campaign_late_input.py)在三种配置各自的基线与候选上分别重跑 21 关。
+每份库各 94 回合、98 发，受控输入有 21 次迟到，13 发机器人由脚本提交。每份的 595 步中所比写出共 3335 帧、213246 字节，
+与对应原件逐步吻合。只有 11 关观察到结局，未判未定胜方的内部标记相同，也未测试机器人自然搜索。
+
+〔逐位，限两端输出〕[Android 的名单发布](../tools/pending_transport.py)在原件和四份 ARM64 库各跑三种场景。
+同时、顺序、超时每端分别有 109 帧 6793 字节、100 帧 6134 字节、184 帧 9554 字节。
+分别按端点与原件比较，每个输出流的字节均相同。另核入队 (tick, 事件号) 和请求 (tick, 连接号, 请求号)
+的序列相符，未比这两类记录的完整载荷。两端由内存连接驱动，未测真机调度。
+
+〔观测〕旧脚本先在处理器位置检查停止。1.96.0 基线、候选的单个注册接收者相对栈位置分别为 `+0x38`、`+0x60`，
+1.99.1 两者均为 `+0x60`。换错位置或两种指令序列均被拒绝。第二次在 1.96.0 候选的入队断言停止。
+同发时只看 `add_event` 为 283 次，实际释放 285 条。`handle_client_remote_event` 在 `0x3ffca0` 直接调
+`VecDeque::push_back_mut`，第 1 tick 的两个请求 4 对应事件 5，连接号 89、90，写前长度 0、1。
+核对了队列身份、借用、分支、参数和调用位置后，再将两次实际观测按原顺序纳入比较。
+两个返回地址减 4 必须相同且位于该处理器的六处直接调用之内。各场分别拒绝了两个位置一起移到范围外、
+只有一个位置换到另一个合法调用点的反例。
+
+〔观测〕三场各三次发布。原件在 `0x4ae4cc` 写容量与指针，`0x4ae4d0` 归还回合借用，`0x4ae4dc` 才写长度。
+四份库均先写容量与指针、长度，再归还，首次写入分别位于 1.96.0 的 `0x41daf4/0x3e62f8` 和
+1.99.1 的 `0x386dd0/0x387108`。归还瞬间原件三场所读长度均为 0，四库在同时、顺序、超时分别为 2、1、2。
+改动前后都见此差异，保留 C-41。此处不替代原有编译器调度矩阵、清理路径和首读时点的单独判定。
+
+## 1012. 玩家连接类型的复跑范围
+
+在含原件和工具链的研究树根目录执行。`B` 下每个配置目录需尚不存在。默认从当前工作树取七份经摘要锁定的源码，
+其他输入从 `26acad66` 干净导出。后续修改源码时，可将 `TRANSPORT_REVISION` 设为收录本节的完整提交号。
+原件、Rust 和 NDK 版本仍按[独立构建记录](18-build.md)配置。实际命令的临时路径可自选。
+
+```bash
+P=.reference/venv/bin/python
+B=$(mktemp -d)
+for p in linux96v0 linux99 linux96 arm96 arm99 win96; do
+  bash re/tools/player_transport_build.sh "$p" "$B/$p" || exit 1
+done
+for p in linux96v0 linux99; do
+  d="$B/$p"
+  extra=()
+  if [[ $p == linux96v0 ]]; then extra+=(--controls "$d"); fi
+  "$P" -B re/tools/player_transport_methods.py --check --profile "$p" --details \
+    --baseline "$d/baseline.so" --client "$d/client.so" --candidate "$d/candidate.so" "${extra[@]}"
+done
+"$P" -B re/tools/player_draw_calls.py --check --linux96v0 "$B/linux96v0" --linux99 "$B/linux99"
+"$P" -B re/tools/room_worker_sites.py --check
+images=()
+for p in linux96v0 linux99 linux96 arm96 arm99 win96; do
+  ext=so
+  if [[ $p == win96 ]]; then ext=dll; fi
+  for stage in baseline candidate; do
+    f="$B/$p/$stage.$ext"
+    if [[ $p != linux96v0 ]]; then "$P" -B re/tools/room_worker_sites.py --player "$p" "$f"; fi
+    if [[ $p != win96 ]]; then images+=(--player "$f"); fi
+    if [[ $p == linux* ]]; then "$P" -B re/tools/campaign_late_input.py --check --player "$f"; fi
+  done
+done
+"$P" -B re/tools/history_registration.py --check --negative "${images[@]}"
+"$P" -B re/tools/history_registration.py --check --negative --player "$B/linux96v0/default.so" \
+  --player "$B/linux96v0/client.so" --player "$B/linux99/client.so"
+"$P" -B re/tools/pending_transport.py --check --negative --arm96 "$B/arm96" --arm99 "$B/arm99"
+```
+
+〔观测〕Linux 1.99.1 的无 `re/` 导出另在 `"$B/linux99/source"` 下直接执行
+`cargo metadata --offline --locked --no-deps --format-version 1` 和 `cargo test --offline --locked --lib`。
+后者构建成功但执行 0 项。用独立构建目录、`GODOT` 指向本地 4.7.2、Python 带 fontTools 4.69.1，
+分别运行 `python3 build_support/player_ci.py player x86_64-unknown-linux-gnu` 和同入口的 `smoke`。
+动态库可加载，占位资源可启动。研究树中 `cargo test --offline --locked -p gw2-rebuild --lib --features player-build`
+与另加 `--no-default-features` 的构建各执行 9 项。独立构建只覆盖 G08 的相应部分。

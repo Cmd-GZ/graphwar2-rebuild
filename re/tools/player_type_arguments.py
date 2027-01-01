@@ -9,6 +9,7 @@ import re
 from collections import Counter, defaultdict
 from pathlib import Path
 from subprocess import check_output
+from typing import NamedTuple
 
 import impl_groups as ig
 import macos_symbols as ms
@@ -54,19 +55,35 @@ def plain_keys(images):
     return keys
 
 
-def symbols(path):
+class SymbolTable(NamedTuple):
+    found: dict
+    raw: dict
+    items: list
+    listing: str
+
+
+def player_table(path, profile):
+    """Keep v0 raw names beside the argument view for strict, independent checks."""
+    require(profile in ("linux96v0", "linux99"), "Linux v0 profile")
     data = path.read_bytes()
-    ig.check_producer("linux96v0", data)
+    ig.check_producer(profile, data)
     require(
         data[:6] == b"\x7fELF\x02\x01" and data[18:20] == b"\x3e\0", "not x86-64 ELF"
     )
     listing = check_output(["llvm-nm", "--defined-only", path], text=True)
+    return symbol_table(listing, "gw2_rebuild")
+
+
+def symbol_table(listing, crate, *, macho=False):
+    """Index inherent paths by §999 key and free functions by full name."""
     entries = re.findall(r"^([0-9a-fA-F]+) [tT] (\S+)$", listing, re.M)
+    if macho:
+        entries = [(addr, raw.removeprefix("_")) for addr, raw in entries]
     counts = Counter(int(addr, 16) for addr, _ in entries)
     items = [
         (int(addr, 16), 0, "FUNC", raw)
         for addr, raw in entries
-        if "gw2_rebuild" in raw and raw.startswith("_R")
+        if crate in raw and raw.startswith("_R")
     ]
     names = []
     offsets = []
@@ -78,16 +95,25 @@ def symbols(path):
         ["llvm-cxxfilt"], text=True, input="".join(row[-1] + "\n" for row in names)
     ).splitlines()
     found = defaultdict(list)
-    for entry, alternative, suffix in zip(
-        demangle(names), decoded, offsets, strict=True
+    by_key = defaultdict(list)
+    for item, entry, alternative, suffix in zip(
+        items, demangle(names), decoded, offsets, strict=True
     ):
         m = SHAPE.fullmatch(entry.name)
-        if not m or m[1] != "gw2_rebuild":
+        if m and m[1] == crate:
+            key = (m[2], m[3], m[5], m[7] or "")
+            found[key].append((m[4], m[6], suffix, counts[entry.addr]))
+        elif entry.name.startswith(crate + "::"):
+            key = entry.name
+        else:
             continue
-        key = (m[2], m[3], m[5], m[7] or "")
         require(ms.normalize_path(alternative) == entry.name, ("demanglers", key))
-        found[key].append((m[4], m[6], suffix, counts[entry.addr]))
-    return found
+        by_key[key].append((entry.addr, item[-1], counts[entry.addr]))
+    return SymbolTable(found, by_key, items, listing)
+
+
+def symbols(path):
+    return player_table(path, "linux96v0").found
 
 
 def compare(keys, found):

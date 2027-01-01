@@ -10,6 +10,7 @@ from history_recording_pair import RoomSymbols, arm_owner
 from linux_oracle import _require as check
 from listener_paths import BORROWED, OWNED, linux_legacy_paths
 from player_machine import player_elf_machines, rustc_196
+from player_transport_names import legacy_listener, v0_names
 from remote_server_lifetime import Room, TCP
 
 IDENT = "::GraphwarIdMaker>::get_unique_id::CURRENT_ID"
@@ -64,7 +65,9 @@ def legacy_sites(m):
         owner, method = key[2:].split(">::", 1)
         sites[key] = m.one(arm_owner(owner) + "::" + method)
     thread = m.one(THREAD)
-    new = called(m, thread, CONNECTION + "<L>::new", 1)
+    owner = legacy_listener(m.symbols)
+    check(owner is not None, "legacy listener")
+    new = called(m, thread, owner + "::new", 1)
     sites[BORROWED], explicit = linux_legacy_paths(m, new)
     if explicit is not None:
         sites[OWNED] = explicit
@@ -76,7 +79,7 @@ def legacy_sites(m):
         sites["::GraphwarEventHandler>::subscribe_to_event"] = m.one(
             arm_owner("GraphwarEventHandler") + "::subscribe_to_event"
         )
-    sites[TICK] = m.one(CONNECTION + "<L>::tick")
+    sites[TICK] = m.one(owner + "::tick")
     sites[HANDLER] = called(
         m,
         sites[TICK],
@@ -87,7 +90,7 @@ def legacy_sites(m):
         m, sites[HANDLER], arm_owner("GraphwarStreamBuffer") + "::write_event", 1
     )
     # Legacy serde also emits a trait impl ending in GraphwarEvent>::serialize.
-    typed = tuple(sites.keys() - {BORROWED, OWNED})
+    typed = tuple(sites.keys() - {BORROWED, OWNED}) + v0_names(WRITE)
     check(
         not any(
             n.startswith("<gw2_rebuild::") and n.endswith(typed) for _, n in m.symbols

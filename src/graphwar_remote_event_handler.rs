@@ -137,9 +137,9 @@ impl GraphwarRemoteEventHandler {
         leader_id == Some(connection_id)
     }
 
-    fn handle_tick_request_event<S>(stream: &mut S, modules: &Modules)
-    where S: std::io::Write,
-    {
+    fn handle_tick_request_event<#[cfg(not(feature = "player-build"))] Stream: std::io::Write>(
+        stream: &mut Stream, modules: &Modules,
+    ) {
         let tick_handler = GraphwarModuleContainer::get_module_wk::<GraphwarTickHandler>(modules).unwrap();
 
         let tick_response = ge::TickReplyEvent { current_tick: tick_handler.borrow_mut().current_tick() };
@@ -952,3 +952,6 @@ use remote_log;
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_remote_event_handler__leader_tests.rs"]
 mod leader_tests;
+
+#[cfg(feature = "player-build")]
+type Stream = std::net::TcpStream;

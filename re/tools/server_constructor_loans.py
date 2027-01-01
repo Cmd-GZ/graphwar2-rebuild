@@ -16,6 +16,7 @@ from capstone.x86_const import X86_OP_MEM, X86_OP_REG, X86_REG_RSP, X86_REG_RDI,
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import UC_X86_REG_RBX as BX
 from listener_paths import linux_legacy_paths
+from player_transport_names import legacy_listener_constructor
 from player_machine import AX, CX, DI, DX, IP, R8, SI, SP, Machine
 from linux_oracle import REF_DIR, REPO_ROOT, _require as check
 from v3_gap_b6_backend_drop import disasm_x64, resolve_x64_call
@@ -49,7 +50,11 @@ def expected_subscriptions():
 
 def constructor(name):
     prefix = f"gw2_rebuild::{MODULE}::GraphwarServerConnectionHandler"
-    return name in (f"<{prefix}>::new", f"{prefix}<L>::new") or name.startswith(f"<{prefix}>::new::<")
+    return (
+        legacy_listener_constructor(name)
+        or name == f"<{prefix}>::new"
+        or name.startswith(f"<{prefix}>::new::<")
+    )
 
 
 def player_entry(m, nonblock):
@@ -69,7 +74,7 @@ def player_entry(m, nonblock):
     )
     # The old tuple result used a hidden return slot. The shorter
     # io::Result uses both return registers, freeing RDI for the handler.
-    if name.endswith("<L>::new"):
+    if legacy_listener_constructor(name):
         compact = linux_legacy_paths(m, pc)[1] is not None
     else:
         compact = name.endswith(">::new")

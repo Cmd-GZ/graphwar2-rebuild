@@ -8,13 +8,11 @@ import capstone
 
 from hashmap_order_static import parse_elf_sections, parse_fdes
 from id_lifetime_analysis import require
+from player_transport_names import client_impl
 
 ORIG = dict(tick=0x459F20, remote=0x3E2830, setter=0x455E30, parser=0x4ED670)
 RET = [0x45A144, 0x3E4082, 0x455EDE]
-CC = "<gw2_rebuild::graphwar_client_connection_handler::GraphwarClientConnectionHandler<std::net::tcp::TcpStream>>::"
 NAMES = {
-    "tick": CC + "tick",
-    "dispatch": CC + "dispatch",
     "remote": "<gw2_rebuild::graphwar_remote_event_handler::GraphwarRemoteEventHandler>::handle_server_remote_event",
     "setter": "<gw2_rebuild::graphwar_function_manager::GraphwarFunctionManager>::set_function",
     "from_text": "<gw2_rebuild::math_function::MathFunction>::from_text",
@@ -34,8 +32,11 @@ def methods(image, orig):
     else:
         tab = subprocess.check_output(["nm", "-C", "-S", "--defined-only", str(image)], text=True)
         spans = {}
-        for key, name in NAMES.items():
-            matches = [line.split()[:2] for line in tab.splitlines() if line.endswith(" " + name)]
+        rows = [parts for line in tab.splitlines() if len(parts := line.split(maxsplit=3)) == 4]
+        owner = client_impl(((a, n) for a, _, _, n in rows), legacy=False)
+        chain = {"tick": owner + "::tick", "dispatch": owner + "::dispatch", **NAMES}
+        for key, name in chain.items():
+            matches = [(a, size) for a, size, _, n in rows if n == name]
             if not matches and key in ("dispatch", "from_text"):
                 continue
             [(addr, size)] = matches

@@ -16,7 +16,7 @@ import json
 import re
 import subprocess
 from collections import Counter, defaultdict
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from struct import pack, unpack
 
@@ -30,6 +30,7 @@ from module_container_oracle import AndroidOracle
 from plane_state_oracle import GodotCalls
 from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT, PlayerRoom
 from player_machine import DX, IP, SI, Machine, dispatch_names, player_elf_machines, rustc_196
+from player_transport_names import client_type
 from replay_reader_oracle import SNAPSHOT, require_snapshot
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 
@@ -42,11 +43,10 @@ def arm_owner(owner):
     return f"gw2_rebuild::{module}::{owner}"
 
 
-def module_type(owner):
-    name = arm_owner(owner)
+def module_type(owner, symbols=()):
     if owner == "GraphwarClientConnectionHandler":
-        name += "<std::net::tcp::TcpStream>"
-    return name
+        return client_type(symbols)
+    return arm_owner(owner)
 
 
 def arm_targets(symbols, suffix):
@@ -86,13 +86,15 @@ def arm_targets(symbols, suffix):
 
 
 class RoomSymbols:
-    def legacy_module_types(self, count=22, *, symbols=None, type_name=module_type):
+    def legacy_module_types(self, count=22, *, symbols=None, type_name=None):
         """Identify concrete registry values without using the expected install order."""
         # Legacy symbols omit the generic argument of add_module and get_module.
         # Destructor aliases use the closure registered on the same allocation.
         drops, callbacks = defaultdict(set), defaultdict(set)
         if symbols is None:
             symbols = self.names
+        if type_name is None:
+            type_name = partial(module_type, symbols=symbols)
         for pc, name in symbols:
             match = re.fullmatch(
                 r"core::ptr::drop_in_place<core::cell::RefCell<(gw2_rebuild::\w+::(\w+)"

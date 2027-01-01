@@ -15,6 +15,7 @@ from campaign_dispatch import calls
 from legacy_room import comparison_images
 from linux_oracle import REF_DIR, _require as check
 from player_machine import DI, TCP_HANDLER, Machine, rustc_196
+from player_transport_names import client_type
 
 SERVER = (
     "gw2_rebuild::graphwar_server_connection_handler::GraphwarServerConnectionHandler"
@@ -34,6 +35,8 @@ def sites(vm, owner, table, type_id, body, got, slow, size):
     if vm.original:
         check(vm.rq(got) == slow and vm.rq(table + 24) == type_id, "Rc dispatch")
     else:
+        if owner == TCP_HANDLER:
+            owner = client_type(vm.symbols)
         cell = f"core::cell::RefCell<{owner}>"
         names = {
             f"core::ptr::{v}<{cell}>"

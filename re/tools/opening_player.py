@@ -108,10 +108,11 @@ def registry(m, path):
         or "drop_glue" in s
         or "subscribe_to_events_event_handler" in s
     ]
-    # The original connection handler is not named as a TCP monomorphization.
-    types = m.legacy_module_types(
-        symbols=symbols, type_name=arm_owner if path is None else module_type
-    )
+    # The reduced table omits tick. Resolve player types from the full list.
+    def type_name(owner):
+        return arm_owner(owner) if path is None else module_type(owner, names)
+
+    types = m.legacy_module_types(symbols=symbols, type_name=type_name)
     return {p + 24: k.removeprefix("Graphwar") for p, k in types.items()}
 
 

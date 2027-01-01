@@ -686,14 +686,24 @@ def verify_backend_drop_source(text: str) -> None:
 
 def verify_server_source(server: str, connection: str, backend: str) -> None:
     """Check the live call chain of SG-05 separately from the historical B5 findings."""
-    def body(text: str, name: str) -> str:
-        code = rust_code(text)
+    def impl_body(code: str, signature: str) -> str:
+        blocks = [m[2] for m in re.finditer(r"(?ms)^((?:#\s*\[[^\]]+\]\s*)*impl\b[^{]*)\{(.*?)^\}", code)
+                  if "".join(m[1].split()) == signature]
+        require(len(blocks) == 1, f"SG-05: missing or ambiguous {signature}")
+        return blocks[0]
+
+    def body(code: str, name: str, signature: Optional[str] = None) -> str:
         matches = list(re.finditer(
-            rf"(?ms)^([ \t]*)(?:pub(?:\(crate\))?\s+)?fn\s+{name}\b[^{{]*\{{(.*?)^\1\}}",
+            rf"(?ms)^([ \t]*)((?:#\s*\[[^\]]+\]\s*)*(?:pub(?:\(crate\))?\s+)?fn\s+{name}\b[^{{]*)\{{(.*?)^\1\}}",
             code,
         ))
         require(len(matches) == 1, f"SG-05: missing or ambiguous {name}")
-        return "".join(matches[0][2].split())
+        if signature is not None:
+            declaration = "".join(matches[0][2].split())
+            declaration = declaration.removeprefix("#[inline(always)]").removeprefix(
+                "#[cfg_attr(feature=PLAYER_BUILD,inline(always))]")
+            require(declaration == signature, f"SG-05: wrong signature or cfg for {name}")
+        return "".join(matches[0][3].split())
 
     def ordered(code: str, *operations: str) -> None:
         offset = 0
@@ -702,50 +712,84 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
             require(pos >= 0, f"SG-05: missing or reordered {op}")
             offset = pos + len(op)
 
-    start = body(server, "start_on")
+    server_code, connection_code = rust_code(server), rust_code(connection)
+    start = body(server_code, "start_on")
     ordered(start, "self.to_server=Some(to_server);", "self.from_server=Some(from_server);",
             "self.port_rx=Some(port_rx);", "self.cached_port=None;", "self.room_info.clone()",
             ".spawn(", "self.thread=Some(handle);")
-    require("game_server_thread(channels)" in body(server, "start"), "SG-05: worker unwired")
-    ordered(body(server, "game_server_thread"),
-            "#[cfg(feature=PLAYER_BUILD)]run_server::<TcpListener>(channels);",
-            "#[cfg(not(feature=PLAYER_BUILD))]run_server(channels,|addr|TcpListener::bind(addr),None);")
-    worker = body(server, "run_server")
+    require("game_server_thread(channels)" in body(server_code, "start"), "SG-05: worker unwired")
+    # The player uses the same concrete type in both modules. Research must
+    # carry the injected listener through every TypeId lookup, including the closure.
+    player = "#[cfg(feature=PLAYER_BUILD)]"
+    research = "#[cfg(not(feature=PLAYER_BUILD))]"
+    listener = f"<{research}L:ServerListener>"
+    probe = f"{research}mutprobe:Option<&mutWorkerProbe<'_>>,"
+    for code in (server_code, connection_code):
+        aliases = re.findall(r"(?ms)^((?:#\s*\[[^\]]+\]\s*)*type\s+L\b[^;]*;)", code)
+        require(["".join(alias.split()) for alias in aliases] == [player + "typeL=TcpListener;"],
+                "SG-05: player listener")
+    data = impl_body(server_code, "implGameServerData")
+    handler = impl_body(connection_code, f"impl{listener}GraphwarServerConnectionHandler<L>")
+    for name in ("new", "get_client_id"):
+        require(len(re.findall(rf"\bfn\s+{name}\b", connection_code)) == 1,
+                f"SG-05: missing or ambiguous connection {name}")
+    ordered("".join(connection_code.split()), "pubstructGraphwarServerConnectionHandler<L:ServerListener=TcpListener>{",
+            "pubtcp_listener:L,"
+            f"{player}pubconnections:HashMap<u32,ConnectionInfo>,"
+            f"{research}pubconnections:HashMap<u32,ConnectionInfo<L::Stream>>,",
+            "pubstructConnectionInfo<S=TcpStream>{")
+    thread = body(server_code, "game_server_thread", "pubfngame_server_thread(channels:ServerThreadChannels)")
+    require(thread == f"{player}run_server(channels);"
+                      f"{research}run_server(channels,|addr|TcpListener::bind(addr),None);",
+            "SG-05: wrong worker dispatch")
+    worker = body(server_code, "run_server",
+                  f"pub(crate)fnrun_server{listener}(channels:ServerThreadChannels,"
+                  f"{research}bind:implFnOnce(&str)->std::io::Result<L>,{probe})")
     ordered(worker, "letmutgame_server_data=GameServerData::new(",
-            "letresult=game_server_data.assemble::<L>(",
-            "#[cfg(feature=PLAYER_BUILD)]channels.requested_port,",
-            "#[cfg(not(feature=PLAYER_BUILD))]||matchchannels.requested_port{",
-            "channels.check_single_connection,)",
+            "letresult=game_server_data.assemble("
+            f"{player}channels.requested_port,{research}||matchchannels.requested_port{{"
+            'Some(port)=>bind(&format!("")),None=>bind(default_addr),},channels.check_single_connection,)',
             "matchresult{", "Ok(_local_addr)=>{",
             "game_server_data.modules.borrow().get_module::<GraphwarServerConnectionHandler<L>>().unwrap().borrow().local_port",
             "channels.port_tx.send(Ok(port))",
-            "game_server_data.run::<L>(channels.inbound,channels.outbound,",
+            f"game_server_data.run::<L>(channels.inbound,channels.outbound,{research}probe,);",
             "Err(error)=>{letdata=game_server_data;",
             "drop((data.modules,data.event_handler,data.event_queue,data.state,data.room_info));",
             "channels.port_tx.send(Err(error))", "drop(channels.outbound);drop(channels.inbound);")
     # On success the loop owns both channel halves. Arguments are dropped
     # in reverse order before returning to the owner of the room and port.
-    data = server.split("impl GameServerData {")[-1]
-    ordered("".join(rust_code(data).split()), "fnrun<L:ServerListener>(&mutself,",
-            "inbound:mpsc::Receiver<RxTxData>,_outbound:mpsc::Sender<RxTxData>,")
-    run = body(data, "run")
-    commands = body(data, "process_commands")
-    tick = body(data, "dispatch_tick")
-    ordered(run, "whileself.running{", "iftick_handler.borrow_mut().should_tick(){",
-            "tick_handler.borrow_mut().tick();", "self.dispatch_tick::<L>(",
-            "}else{self.process_commands::<L>(&inbound,",
-            "ifletSome(t)=tick_handler.borrow_mut().get_time_to_tick(){sleep(t);}",
+    run = body(data, "run", "fnrun<L:ServerListener>(&mutself,inbound:mpsc::Receiver<RxTxData>,"
+               f"_outbound:mpsc::Sender<RxTxData>,{probe})")
+    commands = body(data, "process_commands",
+                    f"fnprocess_commands{listener}(&mutself,inbound:&mpsc::Receiver<RxTxData>,{probe})")
+    tick = body(data, "dispatch_tick", "fndispatch_tick<L:ServerListener>(&mutself,"
+                f"{research}probe:Option<&mutWorkerProbe<'_>>)")
+    ordered(run, "whileself.running{",
+            "iftick_handler.borrow_mut().should_tick(){"
+            f"tick_handler.borrow_mut().tick();self.dispatch_tick::<L>({research}probe.as_deref_mut());"
+            "}else{"
+            f"{player}self.process_commands(&inbound);"
+            f"{research}self.process_commands::<L>(&inbound,probe.as_deref_mut());"
+            f"{research}letsleep=WorkerProbe::prepare_wait(probe.as_deref_mut(),&tick_handler);"
+            "ifletSome(t)=tick_handler.borrow_mut().get_time_to_tick(){sleep(t);}}",
             "room_log!(SERVER_STOP_LOG_MSG.to_owned());",
             "game_state_manager.borrow_mut().remove_all_players();", "self.event_handler.process_events();")
+    require(run.count("self.process_commands") == 2, "SG-05: expected one command drain per build")
+    lookup = "modules.borrow().get_module::<GraphwarServerConnectionHandler<L>>().unwrap();"
     ordered(commands, "loop{matchinbound.try_recv(){Ok(RxTxData(command))=>{",
             "matchcommand.as_str(){SERVER_STOP_CMD=>self.running=false,",
-            "sifs.starts_with(SERVER_LEVEL_PREFIX)", "GraphwarLevelManager::setup_level(",
+            "sifs.starts_with(SERVER_LEVEL_PREFIX)=>{"
+            f"letserver_connection_handler=self.{lookup}"
+            "letclient_id=server_connection_handler.borrow().get_client_id();"
+            "ifletSome(id)=client_id{_started=GraphwarLevelManager::setup_level(&command,id,"
+            "&self.modules,&self.event_queue,&mutself.event_handler);}}",
             "sifs.starts_with(SERVER_NAME_PREFIX)", "s.strip_prefix(SERVER_NAME_PREFIX).unwrap()",
             "self.default_name=name.to_owned();", "set_name(name.to_owned());",
             "SERVER_RESET_MODES_CMD", "Err(_)=>break,")
     ordered(tick, "self.event_handler.process_events();", "current_tick()",
             "current_tick%SERVER_PERIODIC_TICK_MODULO==0", "if!periodic{return;}",
-            "get_num_players()", "ifplayer_count==0{return;}", "server_connection_handler.borrow()",
+            "get_num_players()", "ifplayer_count==0{return;}",
+            f"letserver_connection_handler=self.{lookup}letconnections=server_connection_handler.borrow();",
             "game_state_manager.borrow()")
     require((run + commands + tick).count("self.running=") == 1 and
             commands.count(".try_recv()") == 1 and commands.count("break") == 1 and
@@ -753,31 +797,53 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
             "SG-05: a receive error ends only the drain, stop drains before shutdown")
     ordered(body(data, "new"), "GraphwarEventQueue::new()", "GraphwarEventHandler::new(",
             "GraphwarModuleContainer::new()")
-    ordered(body(data, "assemble"),
-            "letlisten=|handler|{letserver=GraphwarServerConnectionHandler::<L>::new(",
-            "handler,queue.clone(),Rc::downgrade(modules),bind,check_single_connection,)",
-            ".map_err(|error|error.to_string())?;", "Ok::<_,String>(server)",
+    assemble = body(data, "assemble", f"pubfnassemble{listener}(&mutself,{player}bind:Option<u16>,"
+                    f"{research}bind:implFnOnce()->std::io::Result<L>,"
+                    "check_single_connection:bool,)->Result<BoundAddress,String>")
+    ordered(assemble,
+            "letlisten=|handler|{letserver=GraphwarServerConnectionHandler::<L>::new("
+            "handler,queue.clone(),Rc::downgrade(modules),bind,check_single_connection,)"
+            ".map_err(|error|error.to_string())?;"
+            f"{player}letserver=(server,());Ok::<_,String>(server)",
             "GraphwarTickHandler::new(", "GraphwarBanList::new()",
             "modules.borrow_mut().add_module({let(server,addr)=listen(handler)?;local_addr=addr;server})",
-            "self.subscribe_to_room_info_updates::<L>()")
-    ctor = body(connection, "new")
+            "GraphwarRankManager::new(handler,queue.clone(),Rc::downgrade(modules)));"
+            f"{player}self.subscribe_to_room_info_updates();"
+            f"{research}self.subscribe_to_room_info_updates::<L>();Ok(local_addr)")
+    require(assemble.count("self.subscribe_to_room_info_updates") == 2,
+            "SG-05: expected one room subscription per build")
+    subscribe = body(data, "subscribe_to_room_info_updates",
+                     f"fnsubscribe_to_room_info_updates{listener}(&mutself)")
+    ordered(subscribe, "letmodules=self.modules.clone();", "letupdate=Box::new(move|_:&GraphwarEvent|{",
+            f"letserver_connection_handler={lookup}letserver_port=server_connection_handler.borrow().local_port;",
+            'room_info.address=SocketAddr::new("".parse().unwrap(),server_port);',
+            "fornameinROOM_INFO_UPDATE_EVENTS{self.event_handler.subscribe_to_event(name,update.clone());}")
+    for path in (worker, subscribe, tick, commands):
+        require(path.count("get_module::<GraphwarServerConnectionHandler") == 1,
+                "SG-05: duplicate listener lookup")
+    ctor = body(handler, "new",
+                "pubfnnew(handler:&mutGraphwarEventHandler,event_queue:Rc<RefCell<GraphwarEventQueue>>,"
+                "modules:Weak<RefCell<GraphwarModuleContainer>>,"
+                f"{player}requested_port:Option<u16>,{research}bind:implFnOnce()->io::Result<L>,"
+                "check_single_connection:bool,)->io::Result<BoundServer<Self>>")
+    require(body(handler, "get_client_id", "pubfnget_client_id(&self)->Option<u32>") ==
+            "self.connections.keys().next().copied()", "SG-05: expected first connection in map order")
     ordered(ctor,
-            "#[cfg(feature=PLAYER_BUILD)]lettcp_listener=matchrequested_port{",
-            'Some(port)=>L::bind("".to_owned()+&port.to_string()),',
-            "None=>L::bind(crate::graphwar_game_server::SERVER_DEFAULT_BIND_ADDR),}?;",
-            "#[cfg(not(feature=PLAYER_BUILD))]lettcp_listener=bind()?;",
+            f"{player}lettcp_listener=matchrequested_port{{"
+            'Some(port)=>L::bind("".to_owned()+&port.to_string()),'
+            "None=>L::bind(crate::graphwar_game_server::SERVER_DEFAULT_BIND_ADDR),}?;"
+            f"{research}lettcp_listener=bind()?;",
             "letlistening_address=tcp_listener.local_addr().unwrap()", "Rc::new_cyclic(",
             "connections:HashMap::new()", "last_received:HashMap::new()", ".set_nonblocking(true)",
-            "#[cfg(not(feature=PLAYER_BUILD))]letconnection_handler=(connection_handler,listening_address);",
+            f"{research}letconnection_handler=(connection_handler,listening_address);",
             "Ok(connection_handler)")
-    require(".map_err(" not in ctor and ctor.count("L::bind(") == 2 and
-            ")->io::Result<BoundServer<Self>>{" in "".join(rust_code(connection).split()),
+    require(".map_err(" not in ctor and ctor.count("L::bind(") == 2,
             "SG-05: return the bind error intact to the room worker")
     require((worker + ctor).count(".local_addr()") == 1, "SG-05: expected one listener address read")
     # Construct all four owned messages after taking the timestamp.
     template = ('macro_rules!room_log{($message:expr)=>{'
                 'println!(concat!("",line!(),""),Utc::now(),$message)};}')
-    require("".join(rust_code(server).split()).count(template) == 1,
+    require("".join(server_code.split()).count(template) == 1,
             "SG-05: room_log must timestamp before evaluating the message on stdout")
     # The macro emits line!() at its caller. Keep both the real call
     # location and the literal text, which rust_code masks by design.
@@ -801,8 +867,8 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
     require(re.search(r'pub const SERVER_STOP_LOG_MSG: &str\s*=\s*'
                       r'"Game server thread stopping normally \(self\.running set to false\)\.";', message) is not None,
             "SG-05: wrong shutdown message")
-    port = body(server, "get_server_port")
-    stop = body(server, "stop")
+    port = body(server_code, "get_server_port")
+    stop = body(server_code, "stop")
     ordered(port, "self.cached_port.is_none()", "self.port_rx.take()?", "rx.recv()",
             "Ok(Ok(port))=>self.cached_port=Some(port)",
             'Ok(Err(err))=>room_log!(format!(""))', "Err(_)=>room_log!(SERVER_THREAD_DIED.to_owned())")
@@ -812,7 +878,7 @@ def verify_server_source(server: str, connection: str, backend: str) -> None:
             "SG-05: unexpected duplicate room logs or timestamp")
     require(run.count("room_log!(") == 1 and "println!(" not in run and "Utc::now()" not in run,
             "SG-05: duplicate stop log or timestamp")
-    local = body(backend, "start_client_to_local_server")
+    local = body(rust_code(backend), "start_client_to_local_server")
     require(local.count("println!(") == 1 and "eprintln!(" not in local and
             local.count("Utc::now()") == 1, "SG-05: missing UTC stdout in start_client_to_local_server")
 

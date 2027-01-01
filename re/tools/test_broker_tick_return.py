@@ -94,6 +94,24 @@ class PlayerMethods(unittest.TestCase):
         vm = SimpleNamespace(symbols=[(3, f"gw2_rebuild::{CONNECTION}<S>::process")])
         self.assertEqual(method(vm, CONNECTION, "process", legacy_params="<S>"), 3)
 
+    def test_old_and_specialized_transport_methods(self):
+        client = "gw2_rebuild::" + CONNECTION
+        buffer = "graphwar_stream_buffer::GraphwarStreamBuffer"
+        read = f"<gw2_rebuild::{buffer}>::read_event"
+        arg = "::<std::net::tcp::TcpStream>"
+        for owner, operation, flags, names in (
+            (CONNECTION, "process", dict(legacy_params=("<S>", "")),
+             [f"{client}<S>::process", f"{client}::process", f"<{client}>::process"]),
+            (buffer, "read_event", dict(generic=(arg, "")),
+             [read + arg, read, f"gw2_rebuild::{buffer}::read_event"]),
+        ):
+            for name in names:
+                vm = SimpleNamespace(symbols=[(2, name)])
+                self.assertEqual(method(vm, owner, operation, **flags), 2)
+            vm = SimpleNamespace(symbols=[(2, name) for name in names[:2]])
+            with self.assertRaises(AssertionError):
+                method(vm, owner, operation, optional=True, **flags)
+
     def test_foreign_or_ambiguous_symbols(self):
         vm = SimpleNamespace(symbols=[(1, f"<another::{LAN}>::process")])
         with self.assertRaises(AssertionError):

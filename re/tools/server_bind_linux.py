@@ -10,6 +10,7 @@ from legacy_room import RequestRoom, THREAD
 from linux_oracle import _require as check
 from listener_paths import OWNED, BORROWED, linux_legacy_paths
 from player_machine import AX, DI, SI, DX, CX, R8, R9, SP, IP, Machine, rustc_196
+from player_transport_names import legacy_listener_constructor
 from server_constructor_loans import constructor
 
 ERROR = (98 << 32) | 2
@@ -25,7 +26,7 @@ class Worker(Machine):
         super().__init__(path)
         self.old = old
         self.entry = self.one(THREAD)
-        [self.ctor] = {p for p, n in self.symbols if constructor(n)}
+        [(self.ctor, ctor_name)] = {(p, n) for p, n in self.symbols if constructor(n)}
         [after] = [
             next_pc
             for _, next_pc, target in calls(self, self.entry)
@@ -38,7 +39,7 @@ class Worker(Machine):
         )
         closure = THREAD + "::{closure#0}"
         mapping = {}
-        if any(p == self.ctor and n.endswith("<L>::new") for p, n in self.symbols):
+        if legacy_listener_constructor(ctor_name):
             default, requested = linux_legacy_paths(self, self.ctor)
             check((requested is None) == old, "legacy address types")
             mapping[default] = "borrowed"

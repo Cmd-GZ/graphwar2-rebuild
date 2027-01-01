@@ -21,6 +21,7 @@ from linux_oracle import _require as check
 from client_subscriptions import ClientSubscriptions, ROWS, RECORD, ORDER
 from player_client_machine import PLAYER_CLIENT_CTOR, REPLAY_ENDPOINT
 from player_machine import CX, DI, DX, R8, SI, SP, player_elf_machines
+from player_transport_names import HANDLER, TCP_HANDLER
 
 HELPER = "gw2_rebuild::graphwar_game_client::register_game_modules"
 MASK = (1 << 64) - 1
@@ -60,7 +61,7 @@ def check_legacy_names(g, arm):
                 probe()
             except AssertionError as error:
                 check(error.args[0][0] == why, (why, error))
-                return
+                return error.args[0]
         raise AssertionError(("accepted wrong legacy mapping", why))
 
     for spelling in (
@@ -76,11 +77,13 @@ def check_legacy_names(g, arm):
     )
 
     rank, player = (arm_owner(f"Graphwar{x}Manager") for x in ("Rank", "Player"))
-    reject(
+    duplicate = reject(
         [(pc, name.replace(rank, player)) for pc, name in shuffled],
         g.legacy_module_types,
-        "client registry",
+        "registry",
     )
+    expected = sorted("GraphwarPlayerManager" if name == "GraphwarRankManager" else name for name in ORDER)
+    check(duplicate == ("registry", len(ORDER), expected), ("wrong duplicate", duplicate))
     # Keep the drop targets and change only the name of the callback on
     # the very same Rc. Even a shared destructor must not mask that change.
     callback = rank + "::subscribe_to_events_event_handler::{{closure}}"
@@ -97,12 +100,12 @@ def check_legacy_names(g, arm):
         g.legacy_module_types,
         "registry owner",
     )
-    tcp_handler = "GraphwarClientConnectionHandler"
+    # Corrupt the RefCell destructor alone, leaving the tick identity intact.
+    actual = module_type("GraphwarClientConnectionHandler", shuffled)
+    wrong = TCP_HANDLER if actual == HANDLER else HANDLER
+    drop = f"core::ptr::drop_in_place<core::cell::RefCell<{actual}>>"
     reject(
-        [
-            (pc, name.replace(module_type(tcp_handler), arm_owner(tcp_handler)))
-            for pc, name in shuffled
-        ],
+        [(pc, name.replace(actual, wrong) if name == drop else name) for pc, name in shuffled],
         g.legacy_module_types,
         "registry owner",
     )
@@ -167,7 +170,7 @@ class Installation:
                 match = re.search(r"::add_module::<gw2_rebuild::\w+::(\w+)", name)
                 if match and match[1] in ORDER:
                     check(
-                        name == f"<{REGISTRY}>::add_module::<{module_type(match[1])}>",
+                        name == f"<{REGISTRY}>::add_module::<{module_type(match[1], names)}>",
                         ("wrong registration owner", name),
                     )
                     adds[pc] = match[1]

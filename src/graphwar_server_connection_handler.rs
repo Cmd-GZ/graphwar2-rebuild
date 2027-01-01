@@ -31,7 +31,7 @@ pub struct GraphwarServerConnectionHandler<L: ServerListener = TcpListener> {
     pub check_single_connection: bool,
 }
 
-impl<L: ServerListener> GraphwarServerConnectionHandler<L> {
+impl<#[cfg(not(feature = "player-build"))] L: ServerListener> GraphwarServerConnectionHandler<L> {
     pub fn new(
         handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -364,6 +364,9 @@ pub struct ConnectionInfo<S = TcpStream> {
     pub address: SocketAddr,
     pub stream: S,
 }
+
+#[cfg(feature = "player-build")]
+type L = TcpListener;
 
 // Keep the complete bound address for scripted clocks only.
 #[cfg(feature = "player-build")]

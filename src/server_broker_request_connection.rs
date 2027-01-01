@@ -8,6 +8,9 @@ use crate::graphwar_event::GraphwarEvent;
 use crate::graphwar_server_connection_handler::ServerStream;
 use crate::graphwar_stream_buffer::{GraphwarStreamBuffer, PeekRead};
 
+#[cfg(feature = "player-build")]
+type Stream = TcpStream;
+
 /// TCP connection timeout in seconds when dialing the global room broker.
 pub const CONNECT_TIMEOUT_SECS: u64 = 60;
 
@@ -26,8 +29,10 @@ pub struct ServerBrokerRequestConnectionServer<S = TcpStream> {
     pub connected_at: Instant,
 }
 
-impl<S: ServerStream> ServerBrokerRequestConnectionServer<S> {
-    pub fn new(stream: S, peer_addr: SocketAddr) -> Self {
+impl<#[cfg(not(feature = "player-build"))] Stream> ServerBrokerRequestConnectionServer<Stream> {
+    pub fn new(stream: Stream, peer_addr: SocketAddr) -> Self
+    where Stream: ServerStream,
+    {
         stream.set_nonblocking(true).expect(MSG_NONBLOCKING);
         Self {
             peer_addr,
@@ -35,16 +40,16 @@ impl<S: ServerStream> ServerBrokerRequestConnectionServer<S> {
             connected_at: Instant::now(),
         }
     }
-}
 
-impl<S: Write> ServerBrokerRequestConnectionServer<S> {
-    pub fn send_event(&mut self, event: &GraphwarEvent) -> io::Result<()> {
+    pub fn send_event(&mut self, event: &GraphwarEvent) -> io::Result<()>
+    where Stream: Write,
+    {
         GraphwarStreamBuffer::write_event(&mut self.stream, event)
     }
-}
 
-impl<S: PeekRead> ServerBrokerRequestConnectionServer<S> {
-    pub fn read_event(&mut self) -> Option<Option<GraphwarEvent>> {
+    pub fn read_event(&mut self) -> Option<Option<GraphwarEvent>>
+    where Stream: PeekRead,
+    {
         match GraphwarStreamBuffer::read_event(&mut self.stream) {
             Ok(event) => Some(event),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Some(None),
@@ -72,9 +77,11 @@ pub struct ServerBrokerRequestConnectionClient<S = TcpStream> {
     pub connected_at: Instant,
 }
 
-impl<S: ServerStream> ServerBrokerRequestConnectionClient<S> {
+impl<#[cfg(not(feature = "player-build"))] Stream> ServerBrokerRequestConnectionClient<Stream> {
     /// Wraps an established stream in non-blocking mode and records its peer address and timestamp.
-    pub fn new(stream: S, peer_addr: SocketAddr) -> Self {
+    pub fn new(stream: Stream, peer_addr: SocketAddr) -> Self
+    where Stream: ServerStream,
+    {
         stream.set_nonblocking(true).expect(MSG_NONBLOCKING);
         Self {
             connected_at: Instant::now(),
@@ -82,21 +89,21 @@ impl<S: ServerStream> ServerBrokerRequestConnectionClient<S> {
             stream,
         }
     }
-}
 
-impl<S: Write> ServerBrokerRequestConnectionClient<S> {
     /// Writes a single framed event to the broker stream.
-    pub fn send_event(&mut self, event: &GraphwarEvent) -> io::Result<()> {
+    pub fn send_event(&mut self, event: &GraphwarEvent) -> io::Result<()>
+    where Stream: Write,
+    {
         GraphwarStreamBuffer::write_event(&mut self.stream, event)
     }
-}
 
-impl<S: PeekRead> ServerBrokerRequestConnectionClient<S> {
     /// Drains all complete events currently buffered on the socket.
     ///
     /// Partial frames, deserialization skips, or `WouldBlock` return the events collected so far.
     /// Hard read errors (including EOF) log to stdout and discard the entire batch by returning `None`.
-    pub fn process(&mut self) -> Option<Vec<GraphwarEvent>> {
+    pub fn process(&mut self) -> Option<Vec<GraphwarEvent>>
+    where Stream: PeekRead,
+    {
         let mut events = Vec::new();
         loop {
             match GraphwarStreamBuffer::read_event(&mut self.stream) {

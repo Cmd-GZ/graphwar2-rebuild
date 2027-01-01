@@ -27,6 +27,7 @@ from match_late_input import FD, PLAYERS, edit, phase, submit, values
 from module_registration import INSERT, RECORDER
 from remote_route import decode
 from player_machine import DI, SI, IP, DX, TCP_HANDLER, player_elf_machines, rustc_196
+from player_transport_names import client_impl
 from replay_storage_pair import linux_sites, player_sites
 from result_authority import frames
 from result_authority_player import BuiltPeer, BuiltRoom, OriginalPeer, OriginalRoom
@@ -112,7 +113,7 @@ class RecorderSymbols:
         if not self.legacy:
             return super().pick(key)
         if key == "::GraphwarClientConnectionHandler<std::net::tcp::TcpStream>>::tick":
-            return self.one(arm_owner("GraphwarClientConnectionHandler") + "<S>::tick")
+            return self.one(client_impl(self.symbols, legacy=True) + "::tick")
         if key == (HANDLER, HANDLER.replace("<std::", "<&mut std::")):
             key = HANDLER
         return RoomSymbols.pick(self, key)

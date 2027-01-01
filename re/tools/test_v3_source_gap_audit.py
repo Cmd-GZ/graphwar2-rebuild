@@ -500,6 +500,68 @@ class TestV3SourceGapAudit(unittest.TestCase):
                 with self.assertRaises(sga.GapAuditError):
                     sga.verify_backend_drop_source(before + marker + body.replace(original, replacement, 1))
 
+    def test_server_listener_dispatch_and_lookups(self) -> None:
+        server, connection, backend = (
+            (REPO_ROOT / "src" / f"graphwar_{name}.rs").read_text(encoding="utf-8")
+            for name in ("game_server", "server_connection_handler", "backend")
+        )
+        sga.verify_server_source(server, connection, backend)
+        player = '#[cfg(feature = "player-build")]'
+        research = '#[cfg(not(feature = "player-build"))]'
+        generic = f"<{research} L: ServerListener>"
+        drain = f"{player} self.process_commands(&inbound);"
+        injected = f"{research} self.process_commands::<L>(&inbound, probe.as_deref_mut());"
+        for name in ("run_server", "assemble", "subscribe_to_room_info_updates", "process_commands"):
+            old, new = f"fn {name}{generic}", f"fn {name}<L: ServerListener>"
+            with self.subTest(signature=old):
+                self.assertEqual(server.count(old), 1)
+                with self.assertRaisesRegex(sga.GapAuditError, "SG-05: wrong signature"):
+                    sga.verify_server_source(server.replace(old, new), connection, backend)
+
+        # Losing <L> still works for TcpListener. Mutate one site at a time
+        # so no other lookup can satisfy the check on its behalf.
+        lookup = "get_module::<GraphwarServerConnectionHandler<L>>()"
+        for name in ("subscribe_to_room_info_updates", "dispatch_tick", "process_commands", "run_server"):
+            with self.subTest(lookup=name):
+                before, marker, tail = server.partition(f"fn {name}<")
+                self.assertTrue(marker)
+                self.assertIn(lookup, tail.partition("\n    }" if name != "run_server" else "\n}")[0])
+                changed = tail.replace(lookup, "get_module::<GraphwarServerConnectionHandler>()", 1)
+                with self.assertRaisesRegex(sga.GapAuditError, "SG-05: missing or reordered"):
+                    sga.verify_server_source(before + marker + changed, connection, backend)
+
+        pair = f"{drain}\n                {injected}"
+        room_lookup = f"let server_connection_handler = modules.borrow().{lookup}.unwrap();"
+        for old, new in (
+            (drain, drain.replace(player, research)),
+            (injected, injected.replace(research, player)),
+            (injected, injected.replace("::<L>", "::<TcpListener>")),
+            (injected, injected.replace("probe.as_deref_mut()", "None")),
+            (injected, injected + " " + drain),
+            (pair, f"{injected}\n                {drain}"),
+            (room_lookup, f"{research} " + room_lookup.replace("<L>", "") + f" {player} {room_lookup}"),
+            ("self.subscribe_to_room_info_updates::<L>();", "self.subscribe_to_room_info_updates::<TcpListener>();"),
+            ("server_connection_handler.borrow().get_client_id()", "Some(0)"),
+            ("GraphwarLevelManager::setup_level(&command, id,", "GraphwarLevelManager::setup_level(&command, 0,"),
+        ):
+            with self.subTest(server_change=new):
+                self.assertEqual(server.count(old), 1)
+                with self.assertRaisesRegex(sga.GapAuditError, "SG-05:"):
+                    sga.verify_server_source(server.replace(old, new), connection, backend)
+
+        for old, new in (
+            ("type L = TcpListener;", "type L = Other;"),
+            (f"{player}\ntype L =", f"{research}\ntype L ="),
+            (f"impl{generic}", "impl<L: ServerListener>"),
+            ("ConnectionInfo<L::Stream>>,", "ConnectionInfo>,"),
+            ("pub fn get_client_id(", f"{research} pub fn get_client_id("),
+            ("self.connections.keys().next().copied()", "self.connections.keys().min().copied()"),
+        ):
+            with self.subTest(connection_change=new):
+                self.assertEqual(connection.count(old), 1)
+                with self.assertRaisesRegex(sga.GapAuditError, "SG-05:"):
+                    sga.verify_server_source(server, connection.replace(old, new), backend)
+
     def test_live_source_drift_triggers_registry_alert(self) -> None:
         # Regress closed items or fix open items in a sandboxed copy.
         fix_cases = [
@@ -556,7 +618,10 @@ class TestV3SourceGapAudit(unittest.TestCase):
             ("SG-05", "src/graphwar_game_server.rs", 'SERVER_THREAD_DIED.to_owned()', 'SERVER_THREAD_DIED'),
             ("SG-05", "src/graphwar_game_server.rs", 'room_log!(format!(', 'room_log!(format_args!('),
             ("SG-05", "src/graphwar_game_server.rs", 'self.cached_port = None;', '// self.cached_port = None;'),
-            ("SG-05", "src/graphwar_game_server.rs", 'run_server::<TcpListener>(channels)', 'run_server::<Other>(channels)'),
+            ("SG-05", "src/graphwar_game_server.rs", 'run_server(channels)', 'run_server::<Other>(channels)'),
+            ("SG-05", "src/graphwar_game_server.rs", 'type L = TcpListener;', 'type L = Other;'),
+            ("SG-05", "src/graphwar_game_server.rs", 'self.subscribe_to_room_info_updates();', 'self.other();'),
+            ("SG-05", "src/graphwar_game_server.rs", 'game_server_data.assemble(', 'game_server_data.other('),
             ("SG-05", "src/graphwar_game_server.rs", 'SERVER_DEFAULT_BIND_ADDR: &str = "[::]:0"', 'SERVER_DEFAULT_BIND_ADDR: &str = "[::]:1"'),
             ("SG-05", "src/graphwar_game_server.rs", '.map_err(|error| error.to_string())?', '.map_err(|_| String::new())?'),
             ("SG-05", "src/graphwar_server_connection_handler.rs", 'L::bind("[::]:".to_owned()', 'L::bind("127.0.0.1:".to_owned()'),

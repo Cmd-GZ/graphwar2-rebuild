@@ -8,6 +8,7 @@ import subprocess
 
 from godot_pair import AUDIO_CLEANUP, REPO_ROOT, pair
 from play_endgame_scene import run
+from player_transport_names import debug_container_getter
 from remote_output_scene import COMMON, ROOM_SETUP
 from replay_start_scene import debug_layout
 
@@ -140,12 +141,17 @@ def source(client=None):
     if client:
         library = "libgw2_rebuild.so"
         path = client / library
+        # DWARF retains the default type argument even when v0 omits it.
         connection = "GraphwarClientConnectionHandler<std::net::tcp::TcpStream>"
         layout = debug_layout(path, {
             "gw2_rebuild::graphwar_setup_control::GraphwarSetupControl": ("ip_dirty",),
             "gw2_rebuild::graphwar_client_connection_handler::" + connection: ("addr",),
         })
         rows = subprocess.check_output(["nm", "-C", "--defined-only", path], text=True).splitlines()
+
+        handler = debug_container_getter(
+            (int(parts[0], 16), parts[2]) for row in rows if len(parts := row.split(None, 2)) == 3
+        )
 
         def site(suffix, owner=""):
             hits = {int(r.split()[0], 16) for r in rows if owner in r and r.endswith(suffix)}
@@ -156,7 +162,7 @@ def source(client=None):
         process, = [int(row.split()[0], 16) for row in rows if re.search(pat, row)]
         backend = site("GraphwarRootNode>::get_graphwar_backend")
         sites = dict(find=site("::Label>", "GraphwarNodes>::get_node_by_name::<"),
-                     handler=site(connection + ">", "GraphwarModuleContainer>::get_module::<"),
+                     handler=handler,
                      label=site("::Label>::set_text::<&alloc::string::String>"),
                      open=site("::FileAccess>::open::<&str>"), store=site("::FileAccess>::store_string::<&str>"),
                      read=site("::FileAccess>::get_as_text"), close=site("::FileAccess>::close"),

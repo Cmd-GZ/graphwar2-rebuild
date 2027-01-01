@@ -137,8 +137,11 @@ class Probe:
             buffer = f"gw2_rebuild::{BUFFER}"
             self.stream_type = f"{buffer}<{TCP}>" if previous else TCP
             for name, callback in [("read_event", self.read_event), ("write_event", self.write_event)]:
-                method = f"<{self.stream_type}>::{name}" if previous else f"<{buffer}>::{name}::<{TCP}>"
-                self.trace(m.one(method), callback)
+                if previous:
+                    pc = m.one(f"<{self.stream_type}>::{name}")
+                else:
+                    pc = m.pick(f"::GraphwarStreamBuffer>::{name}::<{TCP}>")
+                self.trace(pc, callback)
             self.trace(m.remote, self.dispatch)
         modules = m.modules if self.original else m.rq(m.modules)
         [vt] = [

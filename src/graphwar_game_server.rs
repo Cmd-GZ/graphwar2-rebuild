@@ -196,12 +196,12 @@ impl GraphwarGameServer {
 
 /// Report the room port through the dedicated channel before the first poll.
 pub fn game_server_thread(channels: ServerThreadChannels) {
-    #[cfg(feature = "player-build")] run_server::<TcpListener>(channels);
+    #[cfg(feature = "player-build")] run_server(channels);
     #[cfg(not(feature = "player-build"))] run_server(channels, |addr| TcpListener::bind(addr), None);
 }
-
 impl GameServerData {
-    pub fn assemble<L: ServerListener>(
+    #[cfg_attr(feature = "player-build", inline(always))]
+    pub fn assemble<#[cfg(not(feature = "player-build"))] L: ServerListener>(
         &mut self,
         #[cfg(feature = "player-build")] bind: Option<u16>,
         #[cfg(not(feature = "player-build"))] bind: impl FnOnce() -> std::io::Result<L>,
@@ -236,8 +236,8 @@ impl GameServerData {
         modules.borrow_mut().add_module(GraphwarNameManager::new(handler, queue.clone(), Rc::downgrade(modules)));
         modules.borrow_mut().add_module(GraphwarColorManager::new(handler, queue.clone(), Rc::downgrade(modules)));
         modules.borrow_mut().add_module(GraphwarRankManager::new(handler, queue.clone(), Rc::downgrade(modules)));
-
-        self.subscribe_to_room_info_updates::<L>();
+        #[cfg(feature = "player-build")] self.subscribe_to_room_info_updates();
+        #[cfg(not(feature = "player-build"))] self.subscribe_to_room_info_updates::<L>();
         Ok(local_addr)
     }
 
@@ -255,7 +255,7 @@ impl GameServerData {
         }
     }
 
-    fn subscribe_to_room_info_updates<L: ServerListener>(&mut self) {
+    fn subscribe_to_room_info_updates<#[cfg(not(feature = "player-build"))] L: ServerListener>(&mut self) {
         let modules = self.modules.clone();
         let (room_info, room_info_updated) = (self.room_info.clone(), self.state.clone());
         let (room_info_updated, room_info) = (room_info_updated.clone(), room_info.clone());
@@ -323,8 +323,8 @@ impl GameServerData {
                 tick_handler.borrow_mut().tick();
                 self.dispatch_tick::<L>(#[cfg(not(feature = "player-build"))] probe.as_deref_mut());
             } else {
-                self.process_commands::<L>(&inbound, #[cfg(not(feature = "player-build"))] probe.as_deref_mut());
-
+                #[cfg(feature = "player-build")] self.process_commands(&inbound);
+                #[cfg(not(feature = "player-build"))] self.process_commands::<L>(&inbound, probe.as_deref_mut());
                 #[cfg(not(feature = "player-build"))]
                 let sleep = WorkerProbe::prepare_wait(probe.as_deref_mut(), &tick_handler);
                 if let Some(t) = tick_handler.borrow_mut().get_time_to_tick() { sleep(t); }
@@ -370,7 +370,7 @@ impl GameServerData {
         let _state_ref = game_state_manager.borrow();
     }
 
-    fn process_commands<L: ServerListener>(&mut self, inbound: &mpsc::Receiver<RxTxData>,
+    fn process_commands<#[cfg(not(feature = "player-build"))] L: ServerListener>(&mut self, inbound: &mpsc::Receiver<RxTxData>,
         #[cfg(not(feature = "player-build"))] mut probe: Option<&mut WorkerProbe<'_>>,
     ) {
         loop {
@@ -422,7 +422,7 @@ impl GameServerData {
 }
 
 #[inline(always)]
-pub(crate) fn run_server<L: ServerListener>(
+pub(crate) fn run_server<#[cfg(not(feature = "player-build"))] L: ServerListener>(
     channels: ServerThreadChannels,
     #[cfg(not(feature = "player-build"))] bind: impl FnOnce(&str) -> std::io::Result<L>,
     #[cfg(not(feature = "player-build"))] mut probe: Option<&mut WorkerProbe<'_>>,
@@ -431,7 +431,7 @@ pub(crate) fn run_server<L: ServerListener>(
     let default_addr = probe.as_ref()
         .map_or(SERVER_DEFAULT_BIND_ADDR, |p| p.config.bind_addr.as_str());
     let mut game_server_data = GameServerData::new(channels.room_state, channels.room_info);
-    let result = game_server_data.assemble::<L>(
+    let result = game_server_data.assemble(
         #[cfg(feature = "player-build")] channels.requested_port,
         #[cfg(not(feature = "player-build"))]
         || match channels.requested_port {
@@ -470,6 +470,8 @@ pub(crate) fn run_server<L: ServerListener>(
 type BoundAddress = ();
 #[cfg(not(feature = "player-build"))]
 type BoundAddress = SocketAddr;
+#[cfg(feature = "player-build")]
+type L = TcpListener;
 
 /// Thread-local server state holding the 20-manager container, event queue, and shared room snapshot handles.
 pub struct GameServerData {

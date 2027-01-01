@@ -5,7 +5,7 @@ import re
 
 from pending_manifest import check_matrix
 
-# Only the matrix accepts the extra instruction spans.
+# The compiler matrices and the transport controls use separate profiles.
 SCHEDULES = ("B", "B-no-pre", "C-no-post", "C-neither")
 LEGACY_SCHEDULES = ("legacy-plain", "legacy-no-pre", "legacy-no-post", "legacy-neither")
 NO_PRE = ("B-no-pre", "C-neither")
@@ -13,6 +13,8 @@ ORDER = {
     "A": "cap ptr release len drop",
     "B": "len cap ptr release drop",
     "B-no-pre": "len cap ptr release drop",
+    "C-1.96": "cap ptr len release drop",
+    "C-1.99": "cap ptr len release drop",
     "C-no-post": "cap ptr len release drop",
     "C-neither": "cap ptr len release drop",
     "legacy-plain": "cap ptr release len drop",
@@ -24,6 +26,8 @@ SPAN = {
     "A": "str str ldr ldr str subs str",
     "B": "str sub subs str str str",
     "B-no-pre": "str ldr str sub str ldr subs str",
+    "C-1.96": "str str ldr sub str ldr subs str",
+    "C-1.99": "str str ldr ldr sub subs str str",
     "C-no-post": "str str sub subs str str",
     "C-neither": "str ldr str ldr sub str ldr subs str",
     "legacy-plain": "str str ldr ldr str subs str",

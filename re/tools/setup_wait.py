@@ -8,7 +8,8 @@ from capstone.x86_const import X86_OP_MEM, X86_REG_RIP
 from legacy_manager_sites import legacy_manager
 from legacy_room import called
 from module_registration import INSERT
-from player_machine import CX, Machine, TCP_HANDLER, rustc_196
+from player_machine import CX, Machine, rustc_196
+from player_transport_names import client_impl, client_type
 from result_authority_player import port_payload_register
 import struct
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_READ, arm64_const as a, x86_const as x
@@ -121,14 +122,14 @@ def tcp_sites(e, game, wait, cname, legacy):
         ]
         return start, end, target
 
+    tcp = client_impl(e.symbols, legacy=legacy)
     if legacy:
-        tcp = TCP_HANDLER.replace("<std::net::tcp::TcpStream>", "<S>")
         insert_name = "hashbrown::map::HashMap<K,V,S,A>::insert"
         add_name, getter = reg + "::add_module", reg + "::get_module"
         wrapper = game + "get_module"
         hasher = "core::hash::BuildHasher::hash_one"
     else:
-        tcp, cname = f"<{TCP_HANDLER}>", f"<{cname}>"
+        cname = f"<{cname}>"
         insert_name = INSERT
         add_name = f"<{reg}>::add_module::{cname}"
         getter = f"<{reg}>::get_module::{cname}"
@@ -228,16 +229,18 @@ def player(path, require_setup, mutant):
             and s.endswith("::from_iter")
         ]
 
+    connection = client_type(e.symbols, legacy=legacy)
+
     def index(method):
         return {
             k: e.one(
                 f"<gw2_rebuild::graphwar_module_container::GraphwarModuleContainer>::{method}::<{v}>"
             )
-            for k, v in [(HANDLER, TCP_HANDLER), (PLAYERS, cname)]
+            for k, v in [(HANDLER, connection), (PLAYERS, cname)]
         }
 
     if legacy or (
-        old and any(n == game + f"get_module::<{TCP_HANDLER}>" for _, n in e.symbols)
+        old and any(n == game + f"get_module::<{connection}>" for _, n in e.symbols)
     ):
         add, get = tcp_sites(e, game, wait, cname, legacy)
     else:

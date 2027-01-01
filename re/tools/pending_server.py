@@ -34,6 +34,7 @@ from crossarch_emu import MAGIC, STACK, STACK_SZ
 from history_recording_pair import ArmRoom
 from linux_oracle import LinuxOracle, _require as check
 from player_machine import player_elf_machines, rustc_196
+from player_transport_names import legacy_listener
 from listener_paths import BORROWED, listener_paths
 from pending_schedule import (
     LEGACY_SCHEDULES,
@@ -137,15 +138,17 @@ class LegacyQueue:
 
 
 class Host(ArmRoom):
-    def legacy_calls(self, caller, name):
+    def legacy_edges(self, caller, name):
         matches = {p for p, n in self.names if n == name}
         size = min(p for p, _ in self.names if p > caller) - caller
-        targets = [
-            int(operand.removeprefix("#"), 0)
-            for _, _, op, operand in self.disasm.disasm_lite(self.rd(caller, size), caller)
-            if op == "bl"
+        return [
+            (site, target)
+            for site, _, op, operand in self.disasm.disasm_lite(self.rd(caller, size), caller)
+            if op == "bl" and (target := int(operand.removeprefix("#"), 0)) in matches
         ]
-        return [p for p in targets if p in matches]
+
+    def legacy_calls(self, caller, name):
+        return [target for _, target in self.legacy_edges(caller, name)]
 
     def legacy_call(self, caller, name, count):
         hits = self.legacy_calls(caller, name)
@@ -190,18 +193,12 @@ class Host(ArmRoom):
         if order in LEGACY_SCHEDULES:
             check(path and self.port_high, "expected a 1.96 player")
             self.legacy = LegacyQueue(self, path)
-        if path and self.port_high and any(
-            n == "gw2_rebuild::graphwar_server_connection_handler::GraphwarServerConnectionHandler<L>::new"
-            for _, n in self.names
-        ):
+        owner = legacy_listener(self.names) if path and self.port_high else None
+        if owner is not None:
             # Old symbols omit the generic type. Resolve both calls to the
             # port sender and both bind attempts from their respective owners.
             self.port = self.legacy_call(self.thread, "std::sync::mpmc::Sender<T>::send", 2)
-            connection = self.legacy_call(
-                self.thread,
-                "gw2_rebuild::graphwar_server_connection_handler::GraphwarServerConnectionHandler<L>::new",
-                1,
-            )
+            connection = self.legacy_call(self.thread, owner + "::new", 1)
             self.bind, _ = listener_paths(connection, self.legacy_calls)
         else:
             self.port = symbol(
@@ -653,6 +650,8 @@ class Host(ArmRoom):
         reads = {
             "A": [(12, -24, 8)],
             "B-no-pre": [(4, -8, 8), (20, -24, 8)],
+            "C-1.96": [(8, -8, 8), (20, -24, 8)],
+            "C-1.99": [(8, -8, 8), (12, -24, 8)],
             "C-neither": [(12, -8, 8), (24, -24, 8)],
             "legacy-plain": [(12, -24, 8)],
             "legacy-no-pre": [(4, -8, 8), (24, -24, 8)],

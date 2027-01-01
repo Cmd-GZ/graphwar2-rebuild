@@ -27,7 +27,7 @@ pub enum ConnectionState {
 }
 
 #[repr(C)]
-pub struct GraphwarClientConnectionHandler<S: Send> {
+pub struct GraphwarClientConnectionHandler<S: Send = TcpStream> {
     pub connection_id: Option<u32>,
     pub addr: SocketAddr,
     pub weak_self: Weak<RefCell<Self>>,
@@ -40,7 +40,7 @@ pub struct GraphwarClientConnectionHandler<S: Send> {
     pub latched: bool,
 }
 
-impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
+impl<#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))] Stream: Transport + Send + 'static> GraphwarClientConnectionHandler<Stream> {
     pub fn new(
         event_handler: &mut GraphwarEventHandler,
         event_queue: Rc<RefCell<GraphwarEventQueue>>,
@@ -130,9 +130,9 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
 
         self.join_handle = Some(std::thread::spawn(move || {
             let timeout = Duration::from_secs(CONNECT_TIMEOUT_SECS);
-            match S::connect_timeout(&addr, timeout) {
+            match Stream::connect_timeout(&addr, timeout) {
                 Ok(mut client_tcp_stream) => {
-                    client_tcp_stream.set_nonblocking(true).expect(MSG_SET_NONBLOCKING);
+                    Transport::set_nonblocking(&mut client_tcp_stream, true).expect(MSG_SET_NONBLOCKING);
                     *tcp_stream.lock().unwrap() = Some(client_tcp_stream);
                     *connection_state.lock().unwrap() = ConnectionState::Connected;
                 }
@@ -207,7 +207,7 @@ impl<S: Transport + Send + 'static> GraphwarClientConnectionHandler<S> {
         }
     }
 
-    fn receive_events(&self, tcp_stream: &mut S) {
+    fn receive_events(&self, tcp_stream: &mut Stream) {
         loop {
             match GraphwarStreamBuffer::read_event(tcp_stream) {
                 Ok(Some(event)) => self.dispatch(event),
@@ -295,6 +295,9 @@ pub const EVENT_CONNECTED_TO_SERVER_NAME: &str = "connected_to_server_event";
 
 pub const FORWARDED_REQUEST_EVENTS: [&str; 24] = GraphwarClientConnectionHandler::<TcpStream>::REQUESTS;
 pub const SUBSCRIBED_EVENT_COUNT: usize = FORWARDED_REQUEST_EVENTS.len() + 2;
+
+#[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
+type Stream = TcpStream;
 
 /// Stream abstraction supporting timed connection establishment and non-blocking reads/writes.
 pub trait Transport: PeekRead + Write {

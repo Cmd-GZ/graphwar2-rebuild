@@ -34,13 +34,13 @@ pub struct GraphwarGameClient {
 
 impl GraphwarGameClient {
     pub fn new(addr: SocketAddr, config: Option<Rc<RefCell<GraphwarPlayerConfig>>>) -> Self {
-        Self::with_transport::<TcpStream>(
-            addr, config,
-            #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))] None,
-        )
+        #[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
+        { Self::with_transport(addr, config) }
+        #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
+        { Self::with_transport::<TcpStream>(addr, config, None) }
     }
-
-    pub fn with_transport<S: Transport + Send + 'static>(
+    #[cfg_attr(all(feature = "player-build", any(not(test), feature = "standalone")), inline(always))]
+    pub fn with_transport<#[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))] Stream: Transport + Send + 'static>(
         addr: SocketAddr,
         config: Option<Rc<RefCell<GraphwarPlayerConfig>>>,
         #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))]
@@ -51,7 +51,7 @@ impl GraphwarGameClient {
         let modules = Rc::new(RefCell::new(GraphwarModuleContainer::new()));
         let weak_modules = || Rc::downgrade(&modules);
         modules.borrow_mut().add_module(GraphwarTickHandler::new(&mut handler, queue.clone()));
-        modules.borrow_mut().add_module(GraphwarClientConnectionHandler::<S>::new(&mut handler, queue.clone(), weak_modules(), addr));
+        modules.borrow_mut().add_module(GraphwarClientConnectionHandler::<Stream>::new(&mut handler, queue.clone(), weak_modules(), addr));
         modules.borrow_mut().add_module(GraphwarLocalPlayerManager::new(&mut handler, queue.clone(), weak_modules(), config.clone(), #[cfg(any(not(feature = "player-build"), all(test, not(feature = "standalone"))))] level_override));
         modules.borrow_mut().add_module(GraphwarPlayerManager::new(&mut handler, queue.clone(), weak_modules()));
         modules.borrow_mut().add_module(SoldierTable::new(&mut handler, queue.clone(), weak_modules()));
@@ -275,6 +275,9 @@ use crate::_scaffold::function_probe::{record_button, ButtonRequest};
 pub const CMD_START_GAME: &str = "start_game";
 /// Command key forwarded from the UI button bus to fire the current function.
 pub const CMD_FIRE: &str = "fire";
+
+#[cfg(all(feature = "player-build", any(not(test), feature = "standalone")))]
+type Stream = TcpStream;
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/graphwar_game_client__conn_facade_tests.rs"]

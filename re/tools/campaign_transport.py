@@ -16,6 +16,7 @@ from legacy_room import called
 from linux_oracle import _require as check
 from player_client_machine import PlayerRoom
 from player_machine import CX, DI, DX, TCP_HANDLER
+from player_transport_names import client_impl
 from result_authority import frames
 from result_authority_player import OriginalPeer
 from room_recorder_pair import files, RecorderPeer
@@ -64,10 +65,9 @@ def player_worker(m):
     nb = m.one("<std::net::tcp::TcpStream>::set_nonblocking")
     spawn_prefix = "std::thread::lifecycle::spawn_unchecked"
     start = "std::sys::backtrace::__rust_begin_short_backtrace"
-    owner = arm_owner("GraphwarClientConnectionHandler")
+    handler = client_impl(m.symbols, legacy=m.legacy)
     if m.legacy:
         game = m.one(arm_owner("GraphwarGameClient") + "::connect")
-        handler = owner + "<S>"
         launch = called(m, m.one(handler + "::connect"), spawn_prefix, 1)
         # The broker wrapper also calls both TCP routines but resolves its own
         # endpoint first. No broker entry is executed.
@@ -80,7 +80,6 @@ def player_worker(m):
         join_name = "std::thread::lifecycle::JoinInner<T>::join"
     else:
         game = m.pick("::GraphwarGameClient>::connect")
-        handler = f"<{owner}<std::net::tcp::TcpStream>>"
         job = f"::<{handler}::connect::{{closure#0}}, ()>"
         launch = m.one(spawn_prefix + job)
         entry = m.one(start + job)

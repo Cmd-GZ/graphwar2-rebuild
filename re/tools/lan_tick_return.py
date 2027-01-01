@@ -129,13 +129,16 @@ BROKER = "graphwar_server_broker_handler::GraphwarServerBrokerHandler"
 
 def method(vm, owner, name, *, generic="", legacy_params="", optional=False):
     """Resolve one inherent method across Rust v0 and legacy symbol mangling."""
-    v0 = f"<gw2_rebuild::{owner}>::{name}{generic}"
-    legacy = f"gw2_rebuild::{owner}{legacy_params}::{name}"
-    pcs = {pc for pc, symbol in vm.symbols if symbol == v0 or symbol == legacy}
-    if not pcs and optional:
+    def forms(arg):
+        return arg if isinstance(arg, tuple) else (arg,)
+
+    names = {f"<gw2_rebuild::{owner}>::{name}{arg}" for arg in forms(generic)}
+    names.update(f"gw2_rebuild::{owner}{arg}::{name}" for arg in forms(legacy_params))
+    hits = {(pc, symbol) for pc, symbol in vm.symbols if symbol in names}
+    if not hits and optional:
         return None
-    check(len(pcs) == 1, ("ambiguous or missing method", owner, name, sorted(pcs)))
-    return pcs.pop()
+    check(len(hits) == 1, ("ambiguous or missing method", owner, name, sorted(hits)))
+    return hits.pop()[0]
 
 
 def inline_guard(code, call, video):

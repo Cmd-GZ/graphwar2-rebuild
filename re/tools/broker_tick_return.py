@@ -244,7 +244,7 @@ class Poll(PlayerRoom):
                 self.trace(self.one("core::panicking::panic"), self.unexpected)
             events = method(self, BROKER, "process_events", optional=inline_events)
             apply = method(self, BROKER, "apply", optional=inline_events)
-            drain = method(self, CONNECTION, "process", legacy_params="<S>", optional=True)
+            drain = method(self, CONNECTION, "process", legacy_params=("<S>", ""), optional=True)
             if inline_events:
                 check(events is None and apply is None, "expected inlined batch and event loop")
                 instructions = body(self, process)
@@ -331,7 +331,7 @@ class Poll(PlayerRoom):
         """Locate the stream setup before the loop and the batch passed after unlock."""
         code = body(self, process)
         decoder = method(self, "graphwar_stream_buffer::GraphwarStreamBuffer", "read_event",
-                         generic="::<std::net::tcp::TcpStream>")
+                         generic=("::<std::net::tcp::TcpStream>", ""))
         read = edge(self, code, decoder)
         [stream] = [i for i in code[:code.index(read)] if i.mnemonic == "lea"
                     and i.operands[1].mem.disp == 72 and not i.operands[1].mem.index]
