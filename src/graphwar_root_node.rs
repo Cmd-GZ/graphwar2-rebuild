@@ -2119,15 +2119,6 @@ impl GraphwarRootNode {
         self.replay_events_rx = Some(events_rx);
     }
 
-    /// Handle one button before receiving the next command.
-    pub fn process_button_pressed(&mut self, cmd: &str) {
-        let matched = process_button_pressed(self, cmd);
-        #[cfg(not(feature = "player-build"))]
-        self.diag_set_last_command(button_command_tag(matched));
-        #[cfg(feature = "player-build")]
-        let _ = matched;
-    }
-
     /// Shows `queried` exclusively while hiding all other screens and scheduling deferred ad-view transitions.
     fn show_screen(
         screens: &mut ScreenMap,
@@ -2362,6 +2353,19 @@ impl GraphwarRootNode {
         let winner = manager.borrow().winner;
         (winner == Some(GraphwarGameResult::Team1)).then_some(level)
     }
+}
+
+#[cfg_attr(feature = "gdext-bindings", godot_api)]
+impl GraphwarRootNode {
+    #[cfg(feature = "gdext-bindings")]
+    /// Handle one button before receiving the next command.
+    pub fn process_button_pressed(&mut self, cmd: &str) {
+        let matched = process_button_pressed(self, cmd);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_set_last_command(button_command_tag(matched));
+        #[cfg(feature = "player-build")]
+        let _ = matched;
+    }
 
     #[cfg(feature = "gdext-bindings")]
     fn check_save_level(&self) {
@@ -2372,11 +2376,8 @@ impl GraphwarRootNode {
             control.borrow_mut().save_current_level(level);
         }
     }
-}
 
-#[cfg(feature = "gdext-bindings")]
-#[godot_api]
-impl GraphwarRootNode {
+    #[cfg(feature = "gdext-bindings")]
     /// Callback invoked by `MainLoop.on_request_permissions_result`.
     #[func]
     pub fn request_permissions_result(&mut self, permission: GString, granted: bool) {
@@ -2388,12 +2389,7 @@ impl GraphwarRootNode {
         self.waiting_for_permissions = false;
     }
 
-    /// Appends `message` to the global debug logger without re-borrowing `GraphwarRootNode`.
-    #[func(gd_self)]
-    fn log(_this: Gd<Self>, message: String) {
-        crate::graphwar_logger::log_global(message);
-    }
-
+    #[cfg(feature = "gdext-bindings")]
     /// Unlocks cosmetic items, persists unlock state, updates `GraphwarAdSwitch`, and destroys active ad views.
     #[func]
     fn purchase_confirmed(&mut self) {
@@ -2413,6 +2409,7 @@ impl GraphwarRootNode {
         }
     }
 
+    #[cfg(feature = "gdext-bindings")]
     /// Displays `PendingBlock` on the player customization screen and locks cosmetic submission.
     #[func]
     fn purchase_pending(&mut self) {
@@ -2426,6 +2423,7 @@ impl GraphwarRootNode {
         self.player_config.borrow_mut().lock();
     }
 
+    #[cfg(feature = "gdext-bindings")]
     /// Locks cosmetic items, persists locked state, and clears `GraphwarAdSwitch`.
     #[func]
     fn purchase_denied(&mut self) {
@@ -2439,6 +2437,36 @@ impl GraphwarRootNode {
         self.player_config.borrow_mut().lock();
         if let Some(switch) = &mut self.ad_switch {
             switch.bind_mut().write_owned(false);
+        }
+    }
+
+    #[cfg(feature = "gdext-bindings")]
+    /// Appends `message` to the global debug logger without re-borrowing `GraphwarRootNode`.
+    #[func(gd_self)]
+    fn log(_this: Gd<Self>, message: String) {
+        crate::graphwar_logger::log_global(message);
+    }
+
+    /// Collects process arguments located after the first `"--"` separator.
+    pub fn user_args() -> Vec<String> {
+        user_args_from(std::env::args())
+    }
+
+    /// Prints CLI `--help` or `--version` output and terminates immediately during GDExtension core init.
+    pub fn print_help_and_exit_if_requested() {
+        use clap::{error::ErrorKind, Parser};
+        use std::io::Write;
+        if let Err(error) = Args::try_parse_from(Self::user_args()) {
+            if matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
+                let _ = error.print();
+                let _ = std::io::stdout().flush();
+                // SAFETY: Flushes all C stdio streams and exits immediately at Core init stage
+                // before any engine scene nodes or worker threads are spawned.
+                unsafe {
+                    libc::fflush(std::ptr::null_mut());
+                    libc::_exit(0);
+                }
+            }
         }
     }
 }
@@ -2783,31 +2811,6 @@ impl Args {
             logger_port: args.logger_port,
             server_port: args.server_port,
             crash_report_address: socket(1234, "crash_report_address", args.crash_report_address),
-        }
-    }
-}
-
-impl GraphwarRootNode {
-    /// Collects process arguments located after the first `"--"` separator.
-    pub fn user_args() -> Vec<String> {
-        user_args_from(std::env::args())
-    }
-
-    /// Prints CLI `--help` or `--version` output and terminates immediately during GDExtension core init.
-    pub fn print_help_and_exit_if_requested() {
-        use clap::{error::ErrorKind, Parser};
-        use std::io::Write;
-        if let Err(error) = Args::try_parse_from(Self::user_args()) {
-            if matches!(error.kind(), ErrorKind::DisplayHelp | ErrorKind::DisplayVersion) {
-                let _ = error.print();
-                let _ = std::io::stdout().flush();
-                // SAFETY: Flushes all C stdio streams and exits immediately at Core init stage
-                // before any engine scene nodes or worker threads are spawned.
-                unsafe {
-                    libc::fflush(std::ptr::null_mut());
-                    libc::_exit(0);
-                }
-            }
         }
     }
 }

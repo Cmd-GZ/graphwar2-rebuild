@@ -299,8 +299,9 @@ pub struct GraphwarSetupControl {
     chat_icon_state: ChatIconState,
 }
 
-#[cfg(feature = "gdext-bindings")]
+#[cfg_attr(feature = "gdext-bindings", godot_api)]
 impl GraphwarSetupControl {
+    #[cfg(feature = "gdext-bindings")]
     /// Missing names leave the label untouched. An empty name clears it.
     fn update_name(player_id: u32, row: Gd<Control>, client: &GraphwarGameClient) {
         let names = client.get_module::<GraphwarNameManager>();
@@ -313,6 +314,7 @@ impl GraphwarSetupControl {
         }
     }
 
+    #[cfg(feature = "gdext-bindings")]
     /// Missing ranks and ranks without a loaded icon share the empty texture.
     fn update_rank(
         player_id: u32,
@@ -336,6 +338,7 @@ impl GraphwarSetupControl {
         }
     }
 
+    #[cfg(feature = "gdext-bindings")]
     /// Each slot keeps its previous textures until the new graphics are available.
     fn update_soldiers(
         player_id: u32,
@@ -398,6 +401,7 @@ impl GraphwarSetupControl {
         }
     }
 
+    #[cfg(feature = "gdext-bindings")]
     /// Bind each row action to the player and the backend present at registration.
     pub fn connect_entry_buttons(&mut self, player_id: u32, row: Gd<Control>) {
         let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
@@ -454,6 +458,7 @@ impl GraphwarSetupControl {
         self.prev_is_leader_local = None;
     }
 
+    #[cfg(feature = "gdext-bindings")]
     /// Queue stale rows for deletion before pruning each team's map.
     fn remove_old_players(&mut self, client: &GraphwarGameClient) {
         let players = client.get_module::<GraphwarPlayerManager>();
@@ -478,6 +483,7 @@ impl GraphwarSetupControl {
         });
     }
 
+    #[cfg(feature = "gdext-bindings")]
     /// Clear the displayed history without discarding messages or player rows.
     pub fn clear_state(&mut self, loader: &GraphwarTextureLoader) {
         if let Some(chat_box) = self.chat_box.as_mut() {
@@ -495,9 +501,7 @@ impl GraphwarSetupControl {
             popup.set_visible(false);
         }
     }
-}
 
-impl GraphwarSetupControl {
     /// Returns `true` if the first player on the lowest active `connection_id` belongs to the local client.
     pub fn is_leader_local(client: &GraphwarGameClient) -> bool {
         let players = client.get_module::<GraphwarPlayerManager>();
@@ -512,40 +516,29 @@ impl GraphwarSetupControl {
             .first()
             .is_some_and(|player| local.is_local_player(*player))
     }
-}
 
-#[cfg(feature = "gdext-bindings")]
-#[godot_api]
-impl GraphwarSetupControl {
     /// Emitted in diagnostic builds when any of the four room mode options changes.
-    #[cfg(not(feature = "player-build"))]
+    #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
     #[signal]
     fn options_changed(axis: i64, function: i64, turns: i64, time: i64);
 
     /// Emitted in diagnostic builds when a standalone match start succeeds.
-    #[cfg(not(feature = "player-build"))]
+    #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
     #[signal]
     fn start_requested();
 
     /// Emitted in diagnostic builds when exiting setup.
-    #[cfg(not(feature = "player-build"))]
+    #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
     #[signal]
     fn exit_requested();
 
     /// Emitted in diagnostic builds when a chat message is submitted.
-    #[cfg(not(feature = "player-build"))]
+    #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
     #[signal]
     fn chat_message(text: GString);
 
-    /// Handles `GraphwarSetupControl.visibility_changed` by deferring `force_title_update` to the next idle frame.
-    #[func]
-    fn on_visibility_change(&mut self) {
-        #[cfg(not(feature = "player-build"))]
-        self.diag_inc_visibility_change();
-        self.base_mut().call_deferred(DEFERRED_FORCE_TITLE_UPDATE, &[]);
-    }
-
     /// Enables or disables `ChatButtonPlay` (`set_disabled(!enabled)`).
+    #[cfg(feature = "gdext-bindings")]
     pub fn enable_play_chat_button(&mut self, enabled: bool) {
         if let Some(button) = self.chat_button_play.as_mut() {
             button
@@ -555,6 +548,7 @@ impl GraphwarSetupControl {
     }
 
     /// Handles `RoomNameLineEdit.text_changed`.
+    #[cfg(feature = "gdext-bindings")]
     #[func]
     fn on_text_change(&mut self, text: GString) {
         #[cfg(not(feature = "player-build"))]
@@ -574,7 +568,17 @@ impl GraphwarSetupControl {
         backend.borrow_mut().set_game_name(text.to_string());
     }
 
+    /// Handles `GraphwarSetupControl.visibility_changed` by deferring `force_title_update` to the next idle frame.
+    #[cfg(feature = "gdext-bindings")]
+    #[func]
+    fn on_visibility_change(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_visibility_change();
+        self.base_mut().call_deferred(DEFERRED_FORCE_TITLE_UPDATE, &[]);
+    }
+
     /// Refreshes the room title / `RoomNameLineEdit` text from the active client room state.
+    #[cfg(feature = "gdext-bindings")]
     #[func]
     pub(crate) fn force_title_update(&mut self) {
         #[cfg(not(feature = "player-build"))]
@@ -598,6 +602,7 @@ impl GraphwarSetupControl {
     }
 
     /// Handles `ChatLineEdit.text_submitted`, sending the message over the active client and clearing the input.
+    #[cfg(feature = "gdext-bindings")]
     #[func]
     fn on_chat_submitted(&mut self, text: GString) {
         #[cfg(not(feature = "player-build"))]

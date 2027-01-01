@@ -73,16 +73,6 @@ impl GraphwarButton {
     fn input_selected(text: GString);
 
     #[func]
-    fn button_down(&mut self) {
-        #[cfg(not(feature = "player-build"))]
-        self.diag_inc_button_down();
-        self.pressed_at = Some(Instant::now());
-        if let Some(animation) = &mut self.long_press_animation {
-            animation.bind_mut().start();
-        }
-    }
-
-    #[func]
     fn pressed(&mut self) {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_pressed();
@@ -100,6 +90,16 @@ impl GraphwarButton {
         self.pressed_at = None;
         if let Some(animation) = &mut self.long_press_animation {
             animation.bind_mut().stop();
+        }
+    }
+
+    #[func]
+    fn button_down(&mut self) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_button_down();
+        self.pressed_at = Some(Instant::now());
+        if let Some(animation) = &mut self.long_press_animation {
+            animation.bind_mut().start();
         }
     }
 }

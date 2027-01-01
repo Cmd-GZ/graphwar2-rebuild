@@ -26391,3 +26391,99 @@ done
 分别运行 `python3 build_support/player_ci.py player x86_64-unknown-linux-gnu` 和同入口的 `smoke`。
 动态库可加载，占位资源可启动。研究树中 `cargo test --offline --locked -p gw2-rebuild --lib --features player-build`
 与另加 `--no-default-features` 的构建各执行 9 项。独立构建只覆盖 G08 的相应部分。
+
+## 1013. 三个控制器的方法注册顺序
+
+〔观测〕从 Linux 2.0.60 的方法向量追到注册回调。以准备页为阳性对照，写入者 `0x4bce80`
+在 `0x4bcee9` 取回调 `0x4d98d0`，四次注册依次在 `0x4d9942/0x4d99b4/0x4d9a26/0x4d9a99`。
+[注册表核对](../tools/godot_registration_order.py)再按类名、方法名和调用形式交叉核对两种包装。
+12 个类共 21 个普通方法、4 个属性访问器、2 个属性、50 个互不重复的包装入口。
+旧 [ClassDB 清单](../fixtures/classdb_truth.jsonl)按名字排序，只用来核对成员集合。
+
+| 类 | Linux 注册回调 | 沿注册路径读到的普通方法 | 基线首个差异，序号从 1 开始 |
+|---|---|---|---|
+| GraphwarButton | `0x5009f0` | `pressed`、`button_up`、`button_down` | 1，原先先登记 `button_down` |
+| GraphwarRootNode | `0x3b7150` | `request_permissions_result`、`purchase_confirmed`、`purchase_pending`、`purchase_denied`、`log` | 2，原先在此登记 `log` |
+| GraphwarSetupControl | `0x4d98d0` | `on_text_change`、`on_visibility_change`、`force_title_update`、`on_chat_submitted` | 1，原先先登记可见性变化 |
+
+〔观测〕[其他平台的三个回调](../tools/gdext_method_order.py)按上表的类序排列。
+每片均核对 12 次登记、24 个调用包装内的字符串与角色。四片的普通方法顺序都与上表相同。
+Windows 取映像 VA，Android 取 ELF VA，Mac 取各片 vmaddr。不据此判定设备上的信号时序。
+
+| 原件 | 普通按钮 | 根节点 | 准备页 |
+|---|---|---|---|
+| Windows x64 | `0x180045670` | `0x1801d9130` | `0x1800e3ef0` |
+| Android ARM64 | `0x457b8c` | `0x3acb98` | `0x4d6450` |
+| Mac x86_64 | `0xa4bd0` | `0x132d00` | `0x1606c0` |
+| Mac arm64 | `0xcb934` | `0x17347c` | `0x13a6a0` |
+
+〔观测〕两种 Linux 干净构建在改动后均符合原件的全表次序。1.99.1 的包装器内两处字面量比 1.96.0 早六字节，
+部分注册信息直接写到栈上。核对传入的结构体起点和字段偏移，并检查冷分支调用类初始化后回接。
+交换同集合的两个方法能识别次序变化。重复、缺项、错包装、选错回调向量、交换前后产物均使检查失败。
+
+## 1014. 根节点和准备页的实现块
+
+〔观测〕[声明重排核对](../tools/godot_joint_source.py)用两版 rustc 的未展开语法树划分成员，按目标顺序重放剪切和属性变动。
+根节点将普通按钮命令、两项命令行方法和注册方法并入同一个固有块，准备页把普通方法和注册方法合在一起，
+普通按钮仅调序。三个文件的固有块数依次为 8→7、3→1、2→2，保留 51、16、7 个成员，含仅声明的信号。
+〔逐位，限本仓库改动〕按上述规则得到的三个文件与候选相同。对涉及的 31 项，分别按
+`gdext-bindings` 和 `player-build` 的四种布尔组合复算外层条件，生效的成员多重集相符。
+这一步没有用宏展开后的行为代替源码比较。
+
+〔观测〕[类内相对序号](../tools/godot_method_groups.py)沿用 §979 的严格方法键。每套 Linux 库取改动前后与
+Mac 2.0.60 双架构的交集。只有 8 个类提供了 42 个共同普通方法。按方法标记序号减本类 `CLASS_ID` 序号，
+两组均从 33/42 变为 42/42。其中根节点 6 项均为 +9，准备页 10 项均为 +11，按钮 3 项均为 +13。
+
+| 新对齐的相对位置 | 基线 | 目标及候选 |
+|---|---:|---:|
+| 根节点 `process_button_pressed` | −49 | +9 |
+| 根节点 `user_args`、`print_help_and_exit_if_requested` | −45 | +9 |
+| 准备页 `is_leader_local` | −8 | +11 |
+| 准备页 `clear_state`、`connect_entry_buttons`、`update_name`、`update_rank`、`update_soldiers` | −9 | +11 |
+
+〔观测〕直接比较原始标记，改动前后 Linux 1.96.0 v0 均为 321/345，1.99.1 均为 322/346。
+六份库同时保留的严格键有 344 项。24 项仍异，分布为根 6、准备页 10、实体绘制器 7、特效绘制器 1。
+这些项与其类标记同步偏移。〔推断〕注册路径和相对标记支持此次调整。类之前的声明、宏展开及条件编译
+仍可能有多种解释。没有共同普通方法的类还需检查独立锚点。C-44 保持开放。
+
+## 1015. 按钮登记与实际松开
+
+〔观测〕[空工程复测](../tools/godot_method_scene.py)在 Godot 4.7.2 内分别载入原件与四份玩家库。
+每份启动八个独立进程。资源加载器提供 118 个贴图占位和 2 个场景占位，只有按钮入树。
+每次类表与实例的方法名、顺序及编号一致。三类自身无新信号。两组候选与原件在各类内部的顺序相同。
+三类的全局方法编号组合在同一库八次启动中观察到 7 或 8 种，不能用一次启动的编号判定类间先后。
+两轮独立复测都观察到这一变化。
+
+〔观测〕默认释放触发模式下向视口投递鼠标移动、按下和松开。原件、两份基线、两份候选在按钮内按下时
+均发 `button_down`，在内部松开依次发 `pressed` 和 `button_up`，移到外部松开只发 `button_up`。
+两个手势最后均未保持按下。未覆盖触屏、长按计时或整屏的所有信号连接。另跑整端的 24 个场景检查、
+34 组 783 个断言，严格检查通过。三轴按[交接命令](HANDOVER.md) §2 复跑，冻结 401 份回放，
+`fire/default`、`batch/default`、`batch_conv/batch/strict` 内容各 652/1080，死亡集合分别 368/380、368/380、348/380，
+挖洞点各 207/294。回放结果仅作回归。
+
+## 1016. 控制器验证复跑
+
+使用含本次调整的提交。脚本从 `2f21dc8d` 导出无 `re/` 的基线，使用内容摘要限定三份变动文件。
+若工作树后来又变动，先签出本次提交的独立副本，或设置 `GODOT_METHOD_REVISION` 为本次完整提交号。
+命令中 `d` 指向全新工作目录，`p` 使用带 Capstone 的本地 Python。原件和两套编译器均不可缺。
+
+```bash
+set -eu
+p="$PWD/.reference/venv/bin/python"
+d=$(mktemp -d)
+"$p" -B re/tools/gdext_method_order.py --check
+for r in linux96v0 linux99; do
+    bash re/tools/godot_group_build.sh "$r" "$d/$r"
+    "$p" -B re/tools/godot_registration_order.py --check --details --profile "$r" \
+        --baseline "$d/$r/baseline.so" --player "$d/$r/candidate.so"
+done
+git archive 2f21dc8d src | tar -x -C "$d"
+for t in .reference/rust-1.96-comparison/rustup/toolchains/1.96.0-x86_64-unknown-linux-gnu \
+         .reference/rustup/toolchains/stable-x86_64-unknown-linux-gnu; do
+    "$p" -B re/tools/godot_joint_source.py --negative --rustc "$t/bin/rustc" \
+        "$d/src" "$d/linux96v0/source/src"
+done
+args=(--check --linux96v0 "$d/linux96v0" --linux99 "$d/linux99")
+"$p" -B re/tools/godot_method_groups.py "${args[@]}" --details
+unshare --user --map-root-user --net "$p" -B re/tools/godot_method_scene.py "${args[@]}" --runs 8
+```

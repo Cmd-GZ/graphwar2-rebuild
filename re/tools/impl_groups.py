@@ -185,9 +185,9 @@ def summarize(refs):
     return "".join("\t".join(row) + "\n" for row in lines)
 
 
-def player(path, *, constructor=None):
+def player(path, *, constructor=None, profile="linux96v0"):
     data = path.read_bytes()
-    check_producer("linux96v0", data)
+    check_producer(profile, data)
     require(
         data.startswith(b"\x7fELF\x02\x01") and data[18:20] == b"\x3e\0", "ELF64 x86-64"
     )
