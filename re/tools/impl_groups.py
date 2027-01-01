@@ -81,7 +81,46 @@ def methods(items, listing, crate):
     return kept
 
 
-def reference():
+# This generic symbol exposes the constructor even when the method itself
+# has no stand-alone body. Keep it outside the direct-method denominator.
+CTOR = re.compile(
+    r"13new_cyclic_inNCNv(M(?:s[0-9A-Za-z]*_)?)B[0-9A-Za-z]+_B[0-9A-Za-z]+_3new0EB[0-9A-Za-z]+_$"
+)
+
+
+def check_constructor(listing, crate, expected):
+    owner = f"{crate}::graphwar_function_manager::GraphwarFunctionManager"
+    name = (
+        f"<alloc::rc::Rc<core::cell::RefCell<{owner}>>>::new_cyclic_in::"
+        f"<<{owner}>::new::{{closure#0}}>"
+    )
+    items = re.findall(
+        r"^[0-9a-fA-F]+ [tT] _?(_R\S*25graphwar_function_manager\S*13new_cyclic_in\S*)$",
+        listing,
+        re.M,
+    )
+    require(len(items) == 1, ("constructor count", len(items)))
+    raw = items[0]
+    decoded = subprocess.check_output(["llvm-cxxfilt", raw], text=True).strip()
+    require(decoded == name, ("constructor name", decoded))
+    m = CTOR.search(raw)
+    require(m is not None and m[1] == expected, ("constructor mark", expected, raw))
+
+
+def ios_constructors():
+    import ios_history_names as ios
+
+    for version in (54, 56, 57, 60):
+        image, ranges = ios.metadata(version)
+        ios.names(version, ranges)
+        listing = subprocess.check_output(
+            ["llvm-nm", "--defined-only", "-"], input=image
+        ).decode()
+        check_constructor(listing, "graphwarrust", "Ms0_")
+    print("4 iOS symbol tables contain the manager constructor mark Ms0_")
+
+
+def reference(*, constructors=False):
     refs = {}
     table = releases()
     for tag in TAGS:
@@ -97,6 +136,8 @@ def reference():
             listing = subprocess.check_output(
                 ["llvm-nm", "--defined-only", "-"], input=blob
             )
+            if constructors:
+                check_constructor(listing.decode(), "graphwarrust", "Ms0_")
             refs[tag, arch] = methods(raw, listing.decode(), "graphwarrust")
     return refs
 
@@ -144,13 +185,15 @@ def summarize(refs):
     return "".join("\t".join(row) + "\n" for row in lines)
 
 
-def player(path):
+def player(path, *, constructor=None):
     data = path.read_bytes()
     check_producer("linux96v0", data)
     require(
         data.startswith(b"\x7fELF\x02\x01") and data[18:20] == b"\x3e\0", "ELF64 x86-64"
     )
     listing = subprocess.check_output(["llvm-nm", "--defined-only", path], text=True)
+    if constructor:
+        check_constructor(listing, "gw2_rebuild", constructor)
     raw = re.findall(r"^([0-9a-fA-F]+) [tT] (\S*gw2_rebuild\S*)$", listing, re.M)
     entries = [(int(a, 16), 0, "FUNC", name) for a, name in raw]
     return methods(entries, listing, "gw2_rebuild")
@@ -245,6 +288,27 @@ BATCH3 = Comparison(
     },
     243,
     39,
+    direct=373,
+    shared=320,
+)
+
+BATCH4 = Comparison(
+    {
+        ("EffectAudioData", "Ms_", "Ms1_"): 1,
+        ("GraphwarEffectManager", "M", "Ms_"): 2,
+        ("GraphwarFunctionData", "M", "Ms_"): 3,
+        ("GraphwarFunctionManager", "Ms_", "Ms0_"): 6,
+        ("GraphwarPathCalculator", "M", "Ms_"): 1,
+        ("MathFunction", "Ms0_", "M"): 1,
+        ("PlayerShowcase", "Ms9_", "Msa_"): 1,
+    },
+    {
+        ("GraphwarEffectManager", "M", "Ms_"): {"add_effect"},
+        ("GraphwarFunctionManager", "Ms_", "Ms0_"): {"get_active_functions_on_tick"},
+        ("PlayerShowcase", "Ms9_", "M"): {"live_root"},
+    },
+    281,
+    24,
     direct=373,
     shared=320,
 )
@@ -435,21 +499,41 @@ def main():
     trial.add_argument(
         "--batch3", type=Path, help="Linux 1.96 v0 output from impl_batch3_build.sh"
     )
+    trial.add_argument(
+        "--batch4", type=Path, help="Linux 1.96 v0 output from impl_batch4_build.sh"
+    )
+    parser.add_argument(
+        "--ios-constructors",
+        action="store_true",
+        help="also check the readable constructor symbols in four local iOS packages",
+    )
     args = parser.parse_args()
-    refs = reference()
+    refs = reference(constructors=bool(args.batch4))
+    if args.ios_constructors:
+        ios_constructors()
     actual = summarize(refs).encode()
     if args.recorder:
         recorder_pair(refs, args.recorder)
-    elif path := args.pair or args.managers or args.batch3:
-        plan = FIRST if args.pair else (MANAGERS if args.managers else BATCH3)
-        before = player(path / "baseline.so")
-        after = player(path / "candidate.so")
+    comparisons = (
+        (args.pair, FIRST),
+        (args.managers, MANAGERS),
+        (args.batch3, BATCH3),
+        (args.batch4, BATCH4),
+    )
+    for path, plan in comparisons:
+        if not path:
+            continue
+        check_new = plan is BATCH4
+        before = player(path / "baseline.so", constructor="Ms_" if check_new else None)
+        after = player(path / "candidate.so", constructor="Ms0_" if check_new else None)
+        if check_new:
+            print("Manager constructor Ms_ -> Ms0_ matches 12 Mac slices")
         aligned, status = compare(refs, before, after, plan)
         for group, n in sorted(aligned.items()):
             print(*group, n)
         print("Matched before/after versus both 2.0.60 slices", status)
         controls(refs, before, after, plan)
-    else:
+    if not args.recorder and not any(path for path, _ in comparisons):
         print("NOT RUN: player comparison")
     if args.write:
         LEDGER.write_bytes(actual)

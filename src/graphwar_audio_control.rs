@@ -211,31 +211,6 @@ pub struct EffectAudioData {
 }
 
 #[cfg(feature = "gdext-bindings")]
-impl EffectAudioData {
-    fn new(parent: Gd<Node>, stream: Gd<AudioStreamMp3>, gain: f32, value: u32) -> Self {
-        let mut parent = parent.clone();
-        let mut player = AudioStreamPlayer::new_alloc();
-        parent.add_child(&player);
-        player.set_stream(&stream);
-        player.set_volume_db(gain);
-        Self {
-            player,
-            value,
-            started: false,
-        }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl Drop for EffectAudioData {
-    fn drop(&mut self) {
-        if self.player.is_instance_valid() {
-            self.player.queue_free();
-        }
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
 /// Per-trajectory `AudioStreamGenerator` player and phase state.
 #[repr(C)]
 struct FunctionAudioData {
@@ -244,6 +219,31 @@ struct FunctionAudioData {
     player: Gd<AudioStreamPlayer>,
     base_tick: f32,
     sample_tick_offset: f32,
+}
+
+// Debug gdext bindings may add tracking fields to Gd<T>; release layout assumes 16-byte handles.
+#[cfg(feature = "gdext-bindings")]
+/// Owns players and keeps the shared streams alive through player teardown.
+pub struct GraphwarAudioControl {
+    weak_self: Weak<RefCell<Self>>,
+    loader: Rc<RefCell<GraphwarTextureLoader>>,
+    humm_players: HashMap<u32, FunctionAudioData>,
+    pub queue: Vec<EffectAudioData>,
+    parent: Gd<Node>,
+    mute_button: Gd<Button>,
+    slot_streams: [Gd<AudioStreamMp3>; 5],
+    humm_pcm: Rc<Vec<i16>>,
+    pub muted: bool,
+    pub hidden_muted: bool,
+}
+
+#[cfg(feature = "gdext-bindings")]
+impl Drop for FunctionAudioData {
+    fn drop(&mut self) {
+        if self.player.is_instance_valid() {
+            self.player.queue_free();
+        }
+    }
 }
 
 #[cfg(feature = "gdext-bindings")]
@@ -288,7 +288,23 @@ impl FunctionAudioData {
 }
 
 #[cfg(feature = "gdext-bindings")]
-impl Drop for FunctionAudioData {
+impl EffectAudioData {
+    fn new(parent: Gd<Node>, stream: Gd<AudioStreamMp3>, gain: f32, value: u32) -> Self {
+        let mut parent = parent.clone();
+        let mut player = AudioStreamPlayer::new_alloc();
+        parent.add_child(&player);
+        player.set_stream(&stream);
+        player.set_volume_db(gain);
+        Self {
+            player,
+            value,
+            started: false,
+        }
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+impl Drop for EffectAudioData {
     fn drop(&mut self) {
         if self.player.is_instance_valid() {
             self.player.queue_free();
@@ -296,22 +312,6 @@ impl Drop for FunctionAudioData {
     }
 }
 
-#[cfg(feature = "gdext-bindings")]
-/// Owns players and keeps the shared streams alive through player teardown.
-pub struct GraphwarAudioControl {
-    weak_self: Weak<RefCell<Self>>,
-    loader: Rc<RefCell<GraphwarTextureLoader>>,
-    humm_players: HashMap<u32, FunctionAudioData>,
-    pub queue: Vec<EffectAudioData>,
-    parent: Gd<Node>,
-    mute_button: Gd<Button>,
-    slot_streams: [Gd<AudioStreamMp3>; 5],
-    humm_pcm: Rc<Vec<i16>>,
-    pub muted: bool,
-    pub hidden_muted: bool,
-}
-
-// Debug gdext bindings may add tracking fields to Gd<T>; release layout assumes 16-byte handles.
 #[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
 const _: () = {
     use std::mem::{offset_of, size_of};

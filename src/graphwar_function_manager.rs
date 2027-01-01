@@ -6,13 +6,11 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 use vector2d::Vector2D;
-
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_queue::GraphwarEventQueue;
 use crate::graphwar_module_container::GraphwarModuleContainer;
 use crate::graphwar_tick_handler::GraphwarTickHandler;
 use crate::math_function::MathFunction;
-
 
 /// Per-soldier function record stored inside [`GraphwarFunctionData`].
 #[repr(C)]
@@ -38,7 +36,9 @@ impl GraphwarFunctionData {
     pub fn new() -> Self {
         Self::default()
     }
+}
 
+impl GraphwarFunctionData {
     /// Replaces `owner_id`'s parsed function and clears text, trajectory points, and tick timestamps.
     pub fn set_function(&mut self, owner_id: u32, function: MathFunction) {
         self.functions.insert(

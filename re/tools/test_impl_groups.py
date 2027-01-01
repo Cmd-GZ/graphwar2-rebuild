@@ -53,42 +53,83 @@ class DirectMethods(unittest.TestCase):
             self.parse([self.name], "20 T other\n")
 
 
-class Batch3Plan(unittest.TestCase):
-    def build_tables(self):
+class Constructors(unittest.TestCase):
+    def test_valid_method_and_marker_required(self):
+        row = "10 t __Rsample25graphwar_function_manager13new_cyclic_inNCNvMs0_B1_B2_3new0EB3_\n"
+        owner = "sample::graphwar_function_manager::GraphwarFunctionManager"
+        expected = (
+            f"<alloc::rc::Rc<core::cell::RefCell<{owner}>>>::new_cyclic_in::"
+            f"<<{owner}>::new::{{closure#0}}>"
+        )
+        with patch.object(
+            ig.subprocess, "check_output", return_value=expected
+        ) as demangle:
+            ig.check_constructor(row, "sample", "Ms0_")
+            for bad in (
+                "",
+                row + row,
+                row.replace(" t ", " d "),
+                row.replace("Ms0_", "Ms_"),
+                row.rstrip() + ".llvm.1",
+            ):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    ig.check_constructor(bad, "sample", "Ms0_")
+            demangle.return_value = expected.replace("closure#0", "closure#1")
+            with self.assertRaisesRegex(ValueError, "constructor name"):
+                ig.check_constructor(row, "sample", "Ms0_")
+
+
+class BatchPlans(unittest.TestCase):
+    def build_tables(self, plan=ig.BATCH3):
         before, after, mac = {}, {}, {}
         idx = 1
-        for _ in range(ig.BATCH3.retained):
+        for _ in range(plan.retained):
             key = ("kept_mod", "Kept", f"m{idx}")
             before[key] = after[key] = mac[key] = ("M", idx)
             idx += 1
-        for _ in range(ig.BATCH3.unmatched):
+        for _ in range(plan.unmatched):
             key = ("rem_mod", "Rem", f"m{idx}")
             before[key] = after[key] = ("Ms_", idx)
             mac[key] = ("M", idx)
             idx += 1
-        for (owner, old, new), count in sorted(ig.BATCH3.changes.items()):
+        for (owner, old, new), count in sorted(plan.changes.items()):
             for j in range(count):
                 key = ("chg_mod", owner, f"m{idx}_{j}")
                 before[key] = (old, idx)
                 after[key] = mac[key] = (new, idx)
                 idx += 1
-        for (owner, old, new), methods in sorted(ig.BATCH3.extra.items()):
+        for (owner, old, new), methods in sorted(plan.extra.items()):
             for method in sorted(methods):
                 key = ("ext_mod", owner, method)
                 before[key] = (old, idx)
                 after[key] = (new, idx)
                 idx += 1
-        while len(before) < ig.BATCH3.direct:
+        while len(before) < plan.direct:
             key = ("only_mod", "Only", f"m{idx}")
             before[key] = after[key] = ("M", idx)
             idx += 1
         return {("m60", "x86_64"): mac, ("m60", "arm64"): dict(mac)}, before, after
 
+    def test_batch4_compare_and_negative_controls(self):
+        refs, before, after = self.build_tables(ig.BATCH4)
+        aligned, status = ig.compare(refs, before, after, ig.BATCH4)
+        self.assertEqual(aligned, ig.BATCH4.changes)
+        self.assertEqual(
+            status, {(True, True): 281, (False, True): 15, (False, False): 24}
+        )
+        ig.controls(refs, before, after, ig.BATCH4)
+        key = ("ext_mod", "PlayerShowcase", "live_root")
+        after[key] = before[key]
+        with self.assertRaisesRegex(ValueError, "changed groups"):
+            ig.compare(refs, before, after, ig.BATCH4)
+
     def test_batch3_compare_and_negative_controls(self):
         refs, before, after = self.build_tables()
         aligned, status = ig.compare(refs, before, after, ig.BATCH3)
         self.assertEqual(aligned, ig.BATCH3.changes)
-        self.assertEqual(status, {(True, True): 243, (False, True): 38, (False, False): 39})
+        self.assertEqual(
+            status, {(True, True): 243, (False, True): 38, (False, False): 39}
+        )
         ig.controls(refs, before, after, ig.BATCH3)
 
     def test_batch3_rejects_extra_drift_and_wrong_totals(self):

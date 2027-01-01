@@ -1,4 +1,4 @@
-"""Check GodotClass method offsets in the Linux 1.96 v0 pair from impl_batch3_build.sh."""
+"""Check GodotClass method offsets in the Linux 1.96 v0 pair from the third or fourth impl layout trial."""
 
 import argparse
 from collections import Counter
@@ -67,7 +67,9 @@ def class_marks(listing, crate):
 
 
 def reject_duplicates(listing):
-    line = next(s for s in listing.splitlines() if "13effect_drawer" in s and "8CLASS_ID" in s)
+    line = next(
+        s for s in listing.splitlines() if "13effect_drawer" in s and "8CLASS_ID" in s
+    )
     wrong = line.replace("Xsr_NtCs", "Xsq_NtCs")
     require(wrong != line, "missing EffectDrawer class mark")
     for altered in (wrong + "\n" + listing, listing + "\n" + wrong):
@@ -79,7 +81,7 @@ def reject_duplicates(listing):
             raise ValueError("accepted contradictory EffectDrawer class marks")
 
 
-def check(pair, mac):
+def check(pair, mac, plan=ig.BATCH3):
     row = ig.releases()["m60"]
     data = (mac or ig.release_path(row, ig.RUST)).read_bytes()
     require(sha256(data).hexdigest() == row["rust_sha256"], "Mac 2.0.60 digest")
@@ -96,14 +98,29 @@ def check(pair, mac):
         listing = check_output(["llvm-nm", "--defined-only", path], text=True)
         anchors.append(class_marks(listing, "gw2_rebuild"))
     reject_duplicates(listing)
-    ig.compare(refs, *players, ig.BATCH3)
+    ig.compare(refs, *players, plan)
     require(anchors[0] == anchors[1], "different Mac class anchors")
-    require(all(a.keys() == anchors[0].keys() for a in anchors), "different class names")
+    require(
+        all(a.keys() == anchors[0].keys() for a in anchors), "different class names"
+    )
+    if plan is ig.BATCH4:
+        key = "player_showcase", "PlayerShowcase"
+        require(
+            [a[key] for a in anchors]
+            == [("Xs_", "Msc_")] * 2 + [("X", "Msb_"), ("Xs_", "Msc_")],
+            "PlayerShowcase class anchors",
+        )
+        require(
+            anchors[2] | {key: anchors[3][key]} == anchors[3],
+            "unexpected class movement",
+        )
     methods = [*refs.values(), *players]
     keys = set.intersection(*(set(table) for table in methods))
     counts = {module: Counter() for module, _ in anchors[0]}
     require({STEP, CARET} <= keys, "missing step_effect or move_caret_end")
-    print("module/method, CLASS_ID/STORAGE/method=offset in Mac x64, arm64, baseline, candidate")
+    print(
+        "module/method, CLASS_ID/STORAGE/method=offset in Mac x64, arm64, baseline, candidate"
+    )
     for key in sorted(keys):
         if key[:2] not in anchors[0]:
             continue
@@ -115,7 +132,7 @@ def check(pair, mac):
                 ("step_effect anchors", rows),
             )
         require(
-            delta[2] == (12 if key == CARET else delta[3]),
+            delta[2] == (12 if plan is ig.BATCH3 and key == CARET else delta[3]),
             ("unexpected baseline offset", key, delta),
         )
         counts[key[0]][delta[0], delta[3]] += 1
@@ -125,17 +142,28 @@ def check(pair, mac):
     totals = Counter()
     for c in counts.values():
         for (a, b), n in c.items():
-            totals["different" if a != b else "positive" if a > 0 else "nonpositive"] += n
+            totals[
+                "different" if a != b else "positive" if a > 0 else "nonpositive"
+            ] += n
     print(
-        len(counts), "classes,", sum(map(bool, counts.values())), "with common methods,",
-        len(positive), "with positive matches,", totals.total(), "methods", totals,
+        len(counts),
+        "classes,",
+        sum(map(bool, counts.values())),
+        "with common methods,",
+        len(positive),
+        "with positive matches,",
+        totals.total(),
+        "methods",
+        totals,
     )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", required=True)
-    parser.add_argument("--batch3", type=Path, required=True)
+    pair = parser.add_mutually_exclusive_group(required=True)
+    pair.add_argument("--batch3", type=Path)
+    pair.add_argument("--batch4", type=Path)
     parser.add_argument("--mac", type=Path, help="2.0.60 universal Rust dylib")
     args = parser.parse_args()
-    check(args.batch3, args.mac)
+    check(args.batch3 or args.batch4, args.mac, ig.BATCH3 if args.batch3 else ig.BATCH4)

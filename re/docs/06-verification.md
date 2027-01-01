@@ -25805,3 +25805,63 @@ cargo test --offline --test c13_cross_round_truncation_truth
 〔观测〕按[现状 §3](00-status.md) 的三轴命令重算冻结的 401 份回放，
 `fire/default`、`batch/default`、`batch_conv/batch/strict` 的内容各 652/1080，
 挖洞点各 207/294。按已知爆炸横坐标重算的 1290/1290 是另一种给定输入的检查。
+
+## 998. 六个模块的分组与数学方法次序
+
+〔逐位，限原始方法标记〕沿用 §991 的筛选。在 `ba41fda7` 与只换六个模块的 Linux 1.96 v0
+玩家库中，373 个直接方法键完全相同。与 macOS 2.0.60 双架构取交集仍为 320 键。原有
+281 个命中保留，另 15 个吻合，合计 296 个。24 个仍异，均在两种绘制器、房间设置和根节点中。
+四组反例均拒绝。表内只数交集，表外另有 `add_effect`、`get_active_functions_on_tick`
+和 `live_root` 的标记变化。不能从未入选推定函数不存在。
+
+| 类型 | 前 → 后 | 新增吻合 | 改动 |
+|---|---|---:|---|
+| `EffectAudioData` | `Ms_ → Ms1_` | 1 | 调整音频类型的构造和析构声明次序 |
+| `GraphwarEffectManager` | `M → Ms_` | 2 | `EffectType` 的实现先于管理器 |
+| `GraphwarFunctionData` | `M → Ms_` | 3 | 构造与其余数据方法分组 |
+| `GraphwarFunctionManager` | `Ms_ → Ms0_` | 6 | 随数据块后移 |
+| `GraphwarPathCalculator` | `M → Ms_` | 1 | 独立网格查询在公开路径计算之前 |
+| `MathFunction` | `Ms0_ → M` | 1 | 转文本回到计算方法所在块 |
+| `PlayerShowcase` | `Ms9_ → Msa_` | 1 | 未导出的 `live_root` 移出 `godot_api` |
+
+〔观测〕`Rc::new_cyclic_in` 的实参另给出 `GraphwarFunctionManager::new::{closure#0}`。
+新玩家库由 `Ms_` 变为 `Ms0_`，与 12 个 Mac 切片及 iOS .54、.56、.57、.60 四份可读符号表相符。
+不计入上述 15 个，也未据此推断 iOS 运行行为。`PlayerShowcase` 的类、注册存储和改名回调
+从 `X/Msb_/Ms9_` 到 `Xs_/Msc_/Msa_`，三者与两片相符。回调相对类的偏移前后均为 +11。
+其余 11 类的两种数据标记未动。〔未知〕宏展开前的块数及函数数据首块归属仍不唯一。
+
+〔观测〕Linux 2.0.60 六个文件的定位分别为数学 15、音频 16、特效 3、函数 12、路径 9、
+预览 18 处。12 个 Mac 切片除 .57、.60 特效另有 `64:24` 外均相同。按 §259、§512–514 的两次移除、
+解析解包、求值、转文本和十处微调排列数学操作，玩家源码两两逆序从 12 对降至 0 对。
+首个玩家定位在移除前的下标读取，和移除语句相隔三行。两者分开检查。两版与 Linux 原件
+完全同坐标的仍只有特效的 `87:26`、`103:105`、`104:41`。〔推断〕相对顺序约束了声明位置，
+绝对源码行列与参数类型仍需独立复核。C-44 保持开放。
+
+〔观测，限玩家对照〕解析宏展开前的 224 个语法项，含 80 个显式方法。逐文件比较声明、
+有效 `cfg` 和实现体，只允许上述私有助手改变宏归属。两套 v0 编译的四份库另核对预览初始化、
+编辑与绘制、音频释放、特效寿命及可见曲线。旧式符号的 1.96 构建在 `showcase_ready`
+缺少所需的 v0 类型拼写，仅计编译。后续复算可把 `IMPL_BATCH4_REVISION` 设为本节提交的完整哈希。
+`P` 和 `OUT` 约定见 §991。材料不齐时分别标为未执行。
+
+```bash
+set -e
+for p in linux96v0 linux96 linux99 win96 arm96 arm99; do
+  bash re/tools/impl_batch4_build.sh "$p" "$OUT/$p"
+done
+"$P" -B re/tools/impl_groups.py --check --batch4 "$OUT/linux96v0" --ios-constructors
+"$P" -B re/tools/impl_godot_ordinals.py --check --batch4 "$OUT/linux96v0"
+"$P" -B re/tools/impl_batch4_sites.py --check --batch4 "$OUT/linux96v0"
+"$P" -B re/tools/parser_boundaries.py --check
+args=()
+for p in linux96v0 linux99; do
+  for role in baseline candidate; do
+    lib="$OUT/$p/$role.so"
+    args+=(--player "$lib")
+    for tool in showcase_lifetime effect_base effect_group_lifetime; do
+      "$P" -B "re/tools/$tool.py" --check --player "$lib"
+    done
+  done
+done
+for tool in showcase_ready audio_drop_sites; do "$P" -B "re/tools/$tool.py" --check "${args[@]}"; done
+"$P" -B re/tools/function_active_room.py --check --negative "${args[@]}"
+```

@@ -118,6 +118,28 @@ fn is_leaf_tag(tag: Token) -> bool {
 }
 
 impl MathFunction {
+    /// Repeatedly strip outer `(+ <expr> <const>)` and `(- <expr> <const>)` vertical offsets.
+    pub fn remove_offset(&mut self) {
+        let mut len = self.tokens.len();
+        while len != 0 {
+            let first = self.tokens[0];
+            if !matches!(first, ADD | SUBTRACT) {
+                return;
+            }
+            let mut n = 1usize;
+            self.evaluate_recursive(0.0, 0.0, 0.0, &mut n);
+            if n != len - 1 {
+                return;
+            }
+            if !matches!(self.tokens[n], CONST(_)) {
+                return;
+            }
+            self.tokens.remove(n);
+            self.tokens.remove(0);
+            len = self.tokens.len();
+        }
+    }
+
     /// Parse `text` into infix tokens, rewrite unary minus and implicit multiplication,
     /// and convert to Polish prefix notation.
     pub fn new(text: String) -> Self {
@@ -204,28 +226,6 @@ impl MathFunction {
         Self::evaluate_token(token, x, y, dy, left, right)
     }
 
-    /// Repeatedly strip outer `(+ <expr> <const>)` and `(- <expr> <const>)` vertical offsets.
-    pub fn remove_offset(&mut self) {
-        let mut len = self.tokens.len();
-        while len != 0 {
-            let first = self.tokens[0];
-            if !matches!(first, ADD | SUBTRACT) {
-                return;
-            }
-            let mut n = 1usize;
-            self.evaluate_recursive(0.0, 0.0, 0.0, &mut n);
-            if n != len - 1 {
-                return;
-            }
-            if !matches!(self.tokens[n], CONST(_)) {
-                return;
-            }
-            self.tokens.remove(n);
-            self.tokens.remove(0);
-            len = self.tokens.len();
-        }
-    }
-
     /// Evaluate one token at the given coordinates with its operands already evaluated.
     #[inline]
     pub fn evaluate_token(t: &Token, x: f64, y: f64, dy: f64, a: f64, b: f64) -> f64 {
@@ -288,6 +288,55 @@ impl MathFunction {
         out.push(t);
         out.extend_from_slice(&left);
         out.extend_from_slice(&right);
+        out
+    }
+
+    #[allow(clippy::inherent_to_string)]
+    pub fn to_string(&self) -> String {
+        self.to_string_recursive(&mut 0)
+    }
+
+    pub fn to_string_recursive(&self, pos: &mut usize) -> String {
+        // Keep recursive frames small when compiling without optimizations.
+        #[cfg_attr(not(debug_assertions), inline(always))]
+        fn binary(f: &MathFunction, op: &str, pos: &mut usize) -> String {
+            "(".to_owned() + &f.to_string_recursive(pos) + op + &f.to_string_recursive(pos) + ")"
+        }
+
+        #[cfg_attr(not(debug_assertions), inline(always))]
+        fn unary(f: &MathFunction, name: &str, pos: &mut usize) -> String {
+            name.to_owned() + &f.to_string_recursive(pos) + ")"
+        }
+
+        let start = *pos;
+        let out = if let Some(token) = self.tokens.get(start) {
+            *pos += 1;
+            match token {
+                VAR_X => "x".to_owned(),
+                VAR_Y => "y".to_owned(),
+                VAR_DY => "y'".to_owned(),
+                CONST(value) => format!("{value:.2}"),
+                UNARY_MINUS => "-".to_owned() + &self.to_string_recursive(pos),
+                LEFT_BRACKET | RIGHT_BRACKET => panic!("Invalid token {token:?}"),
+                ADD => binary(self, "+", pos),
+                SUBTRACT => binary(self, "-", pos),
+                MULTIPLY => binary(self, "*", pos),
+                DIVIDE => binary(self, "/", pos),
+                POW => binary(self, "^", pos),
+                SQRT => unary(self, "sqrt(", pos),
+                LOG => unary(self, "log(", pos),
+                LN => unary(self, "ln(", pos),
+                EXP => unary(self, "exp(", pos),
+                ABS => unary(self, "abs(", pos),
+                SIN => unary(self, "sin(", pos),
+                COS => unary(self, "cos(", pos),
+                TAN => unary(self, "tan(", pos),
+            }
+        } else {
+            String::new()
+        };
+        #[cfg(all(test, not(feature = "player-build")))]
+        crate::_scaffold::token::truth::returned(start, *pos, &out);
         out
     }
 }
@@ -466,57 +515,6 @@ mod simplify_tests;
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/math_function__randomizer_region_tests.rs"]
 mod randomizer_region_tests;
-
-impl MathFunction {
-    #[allow(clippy::inherent_to_string)]
-    pub fn to_string(&self) -> String {
-        self.to_string_recursive(&mut 0)
-    }
-
-    pub fn to_string_recursive(&self, pos: &mut usize) -> String {
-        // Keep recursive frames small when compiling without optimizations.
-        #[cfg_attr(not(debug_assertions), inline(always))]
-        fn binary(f: &MathFunction, op: &str, pos: &mut usize) -> String {
-            "(".to_owned() + &f.to_string_recursive(pos) + op + &f.to_string_recursive(pos) + ")"
-        }
-
-        #[cfg_attr(not(debug_assertions), inline(always))]
-        fn unary(f: &MathFunction, name: &str, pos: &mut usize) -> String {
-            name.to_owned() + &f.to_string_recursive(pos) + ")"
-        }
-
-        let start = *pos;
-        let out = if let Some(token) = self.tokens.get(start) {
-            *pos += 1;
-            match token {
-                VAR_X => "x".to_owned(),
-                VAR_Y => "y".to_owned(),
-                VAR_DY => "y'".to_owned(),
-                CONST(value) => format!("{value:.2}"),
-                UNARY_MINUS => "-".to_owned() + &self.to_string_recursive(pos),
-                LEFT_BRACKET | RIGHT_BRACKET => panic!("Invalid token {token:?}"),
-                ADD => binary(self, "+", pos),
-                SUBTRACT => binary(self, "-", pos),
-                MULTIPLY => binary(self, "*", pos),
-                DIVIDE => binary(self, "/", pos),
-                POW => binary(self, "^", pos),
-                SQRT => unary(self, "sqrt(", pos),
-                LOG => unary(self, "log(", pos),
-                LN => unary(self, "ln(", pos),
-                EXP => unary(self, "exp(", pos),
-                ABS => unary(self, "abs(", pos),
-                SIN => unary(self, "sin(", pos),
-                COS => unary(self, "cos(", pos),
-                TAN => unary(self, "tan(", pos),
-            }
-        } else {
-            String::new()
-        };
-        #[cfg(all(test, not(feature = "player-build")))]
-        crate::_scaffold::token::truth::returned(start, *pos, &out);
-        out
-    }
-}
 
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/math_function__to_text_tests.rs"]

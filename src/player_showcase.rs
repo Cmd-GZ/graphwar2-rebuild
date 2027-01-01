@@ -50,7 +50,6 @@ const _: () = {
 };
 
 #[cfg(feature = "gdext-bindings")]
-#[godot_api]
 impl PlayerShowcase {
     /// Looks up the active `GraphwarRootNode` when attached to the scene tree.
     fn live_root(&self) -> Option<Gd<GraphwarRootNode>> {
@@ -63,7 +62,11 @@ impl PlayerShowcase {
             ps::NODE_ROOT,
         )
     }
+}
 
+#[cfg(feature = "gdext-bindings")]
+#[godot_api]
+impl PlayerShowcase {
     /// Persists the edited player name and increments the profile change counter.
     #[func]
     fn on_text_change(&mut self, text: GString) {

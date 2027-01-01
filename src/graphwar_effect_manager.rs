@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
-
 use crate::graphwar_event::{self as ge, GraphwarEvent};
 use crate::graphwar_event_handler::GraphwarEventHandler;
 use crate::graphwar_event_queue::GraphwarEventQueue;
@@ -15,25 +14,26 @@ use crate::weak_caller::WeakCaller;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum EffectType {
-    #[serde(rename = "ExplosionEffect")]
-    Explosion = 0,
-    #[serde(rename = "DeathEffect")]
-    Death = 1,
-    #[serde(rename = "SparkEffect")]
-    Spark = 2,
-    #[serde(rename = "AshEffect")]
-    Ash = 3,
+    #[serde(rename = "ExplosionEffect")] Explosion = 0,
+    #[serde(rename = "DeathEffect")] Death = 1,
+    #[serde(rename = "SparkEffect")] Spark = 2,
+    #[serde(rename = "AshEffect")] Ash = 3,
 }
 
-/// Lifetime of a registered effect entry in ticks (60 seconds at 60 Hz).
-pub const EFFECT_LIFETIME_TICKS: u32 = 3600;
+impl EffectType {
+    /// Return the `u8` discriminant matching declaration order.
+    pub const fn code(self) -> u8 { self as u8 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EffectState {
-    pub pos_x: f64,
-    pub pos_y: f64,
-    pub effect_type: EffectType,
-    pub start_tick: u32,
+    /// Look up [`EffectType`] from its `u8` discriminant (`0..=3`).
+    pub const fn from_code(code: u8) -> Option<EffectType> {
+        match code {
+            0 => Some(EffectType::Explosion),
+            1 => Some(EffectType::Death),
+            2 => Some(EffectType::Spark),
+            3 => Some(EffectType::Ash),
+            _ => None,
+        }
+    }
 }
 
 /// Stores active transient effects and purges expired entries on each tick.
@@ -116,22 +116,15 @@ impl GraphwarEffectManager {
     }
 }
 
-impl EffectType {
-    /// Return the `u8` discriminant matching declaration order.
-    pub const fn code(self) -> u8 {
-        self as u8
-    }
+/// Lifetime of a registered effect entry in ticks (60 seconds at 60 Hz).
+pub const EFFECT_LIFETIME_TICKS: u32 = 3600;
 
-    /// Look up [`EffectType`] from its `u8` discriminant (`0..=3`).
-    pub const fn from_code(code: u8) -> Option<EffectType> {
-        match code {
-            0 => Some(EffectType::Explosion),
-            1 => Some(EffectType::Death),
-            2 => Some(EffectType::Spark),
-            3 => Some(EffectType::Ash),
-            _ => None,
-        }
-    }
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EffectState {
+    pub pos_x: f64,
+    pub pos_y: f64,
+    pub effect_type: EffectType,
+    pub start_tick: u32,
 }
 
 const _: () = {

@@ -20,6 +20,13 @@ pub struct GraphwarPathCalculator {
 }
 
 impl GraphwarPathCalculator {
+    fn is_obstacle(V32(x, y): V32, obstacle_manager: &GraphwarObstacleManager) -> bool {
+        let center = Vector2D::new(x as f64 * 0.5 + 0.25, y as f64 * 0.5 + 0.25);
+        obstacle_manager.is_obstacle(&center)
+    }
+}
+
+impl GraphwarPathCalculator {
     /// Returns the occupants reachable from each positioned entity.
     pub fn calculate_paths(&self) -> HashMap<u32, Vec<u32>> {
         let pos_manager = GraphwarModuleContainer::get_module_wk::<GraphwarPlanePosManager>(&self.modules).unwrap();
@@ -94,11 +101,6 @@ impl GraphwarPathCalculator {
             }
         }
         reachable
-    }
-
-    fn is_obstacle(V32(x, y): V32, obstacle_manager: &GraphwarObstacleManager) -> bool {
-        let center = Vector2D::new(x as f64 * 0.5 + 0.25, y as f64 * 0.5 + 0.25);
-        obstacle_manager.is_obstacle(&center)
     }
 }
 
