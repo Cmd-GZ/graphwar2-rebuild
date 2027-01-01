@@ -119,11 +119,12 @@ def player_sites(path):
         redraw=one("::CanvasItem>::queue_redraw"),
         texture=many("::GraphwarTextureLoader>::get_skin_texture"),
         text_lookup=many("::BuildHasher>::hash_one::<&str>"),
+        finish_write=many("::GodotPlayerConfigFile as ", "::PlayerConfigFile>::finish_write"),
         open_write=many("::GodotPlayerConfigFile as ", "::PlayerConfigFile>::open_write"),
     )
 
 
-def load_arguments(before, after, *, inlined=False):
+def load_arguments(before, after, *, inlined=False, by_ref=False):
     """Identify weak_self and the host across the first vbox lookup.
 
     The old aggregate result occupied RDI. With a unit result the controller
@@ -132,7 +133,7 @@ def load_arguments(before, after, *, inlined=False):
     Node words directly and can spill the host over the first lookup.
     """
     origins = {X86_REG_RDI: 0, X86_REG_RSI: 1, X86_REG_RDX: 2}
-    controllers, loaders, node, stack = [], [], [], {}
+    controllers, loaders, node, stack, tables = [], [], [], {}, []
     preserved = (X86_REG_RBX, X86_REG_RBP, X86_REG_R12, X86_REG_R13, X86_REG_R14, X86_REG_R15)
     for i, ins in enumerate(before + after):
         if i == len(before) and not inlined:
@@ -142,10 +143,21 @@ def load_arguments(before, after, *, inlined=False):
             origins = {reg: value for reg, value in origins.items() if reg in preserved}
             if i < len(before):
                 continue
+        if inlined and i < len(before) and ins.mnemonic == "jmp":
+            # A direct Gd clone rejoins at the lookup argument setup.
+            require(i + 3 < len(before) and ins.operands[0].type == X86_OP_IMM
+                    and ins.operands[0].imm == before[i+3].address
+                    and [(op.mnemonic, op.op_str) for op in before[i+1:i+3]]
+                    == [("xor", "ebx, ebx"), ("xor", "esi, esi")], "unexpected Node join")
+            continue
         if ins.mnemonic in ("call", "jmp", "ret"):
             require(i >= len(before), "unexpected transfer before vbox", hex(ins.address))
             break
         ops = ins.operands
+        if (by_ref and ins.mnemonic == "cmp" and ops[0].type == X86_OP_MEM
+                and not ops[0].mem.index and ops[0].mem.disp == 0x168
+                and ops[0].size == 8 and ops[1].type == X86_OP_IMM and ops[1].imm == 0):
+            tables.append(origins.get(ops[0].mem.base))
         copied = None
         if (inlined and ins.mnemonic == "mov" and ops[0].type == X86_OP_MEM and
                 ops[0].mem.base == X86_REG_RSP and not ops[0].mem.index):
@@ -169,6 +181,10 @@ def load_arguments(before, after, *, inlined=False):
             origins[ops[0].reg] = copied
     if inlined:
         require(after and sorted(node) == [(0, 16), (0, 24)], "unexpected inlined Node reads", node)
+    if by_ref:
+        require(inlined and (controllers, loaders, tables) == ([0], [], [1]),
+                "unexpected direct loader", controllers, loaders, tables)
+        return controllers[0], tables[0]
     if after:
         require((controllers, loaders) == ([0], [1]), "unexpected controller/loader reads", controllers, loaders)
         return controllers[0], loaders[0]
@@ -212,8 +228,23 @@ def loader_field(before, reg=X86_REG_RSI):
     raise ValueError("Cannot recover refresh host loader field")
 
 
-def skin_lookup(prefix):
+def skin_lookup(prefix, *, by_ref=False):
     """The inlined lookup passes (skin table state, name pointer, byte length)."""
+    if by_ref:
+        # update_buttons_background(self, name, loader) forwards the name
+        # unchanged. The loader in RCX is already the object, not a host.
+        guard, = [i for i, ins in enumerate(prefix)
+                  if (ins.mnemonic, ins.op_str) == ("cmp", "qword ptr [rcx + 0x168], 0")]
+        table, = [i for i, ins in enumerate(prefix)
+                  if (ins.mnemonic, ins.op_str) == ("lea", "rdi, [rcx + 0x170]")]
+        require(guard + 1 < table and prefix[guard+1].mnemonic == "je"
+                and all(ins.mnemonic in ("push", "sub", "cmp", "je", "mov", "lea")
+                        and ins.operands[0].size == 8
+                        and not {X86_REG_RSI, X86_REG_RDX, X86_REG_RCX}.intersection(ins.regs_access()[1])
+                        for ins in prefix)
+                and all(X86_REG_RDI not in ins.regs_access()[1] for ins in prefix[table+1:]),
+                "unexpected direct skin lookup")
+        return 3, None
     lea, data, length = prefix[-3:]
     require(lea.mnemonic == "lea" and lea.operands[0].reg == X86_REG_RDI
             and lea.operands[1].type == X86_OP_MEM and not lea.operands[1].mem.index
@@ -402,6 +433,11 @@ def sites(path):
         edge(f"{part}->setter", handlers[i], [at["setter"][i]])
         edge(f"set_{part}->save", at["setter"][i], at["save"])
     if original:
+        prefix, at["texture"] = edge("refresh->skin map", at["refresh"], [0x47DAA0])
+        call = ops(at["refresh"])[len(prefix)]
+        require(call.mnemonic == "call" and call.address == 0x4F8081, "unexpected Linux skin lookup")
+        at["refresh_host"], at["loader"] = skin_lookup(prefix, by_ref=True)
+        at["texture_return"] = call.address + call.size
         edge("skin->node", at["pressed"][0], at["node"])
         for key in ("root", "refresh"):
             edge("skin->" + key, at["pressed"][0], [at[key]])
@@ -429,7 +465,17 @@ def sites(path):
             for j, save in enumerate(at["save"]):
                 edge(f"save[{j}]->finish", save, [finish["write"]])
         open_write = at.pop("open_write")
-        for i, method in enumerate(("open",) if finish else ("open", "store")):
+        finish_write = at.pop("finish_write")
+        outlined = not finish and not wrappers and any(
+            target(ins) in finish_write for save in at["save"] for ins in ops(save))
+        if outlined:
+            write, = finish_write
+            for j, save in enumerate(at["save"]):
+                edge(f"save[{j}]->finish", save, [write])
+                require(not any(target(ins) == at["store"] for ins in ops(save)), "extra direct store")
+            edge("finish->store", write, [at["store"]])
+            edge("finish->close", write, [at["close"]])
+        for i, method in enumerate(("open",) if finish or outlined else ("open", "store")):
             caller = method
             pc = at[method]
             if wrappers:
@@ -448,12 +494,13 @@ def sites(path):
             for j, save in enumerate(at["save"]):
                 edge(f"save[{j}]->{caller}", save, [pc])
         direct = at["root_loader"] is None
+        by_ref = direct and not at["selection"]
         inlined = at["vbox"] is None
         lookup = at["lookup"] if inlined else at["vbox"]
         before, _ = edge("load->vbox", at["load"], [lookup], 3)
         after = ops(at["load"])[len(before)+1:] if direct else []
         if "load_end" not in at:
-            at["load_ctrl"], at["load_host"] = load_arguments(before, after, inlined=inlined)
+            at["load_ctrl"], at["load_host"] = load_arguments(before, after, inlined=inlined, by_ref=by_ref)
         edge("refresh->vbox", at["refresh"], [lookup], 2)
         if inlined:
             # Pair each Node check and typed lookup by the return addresses
@@ -473,7 +520,8 @@ def sites(path):
             edge("vbox->node", at["vbox"], at["node"])
         for part, pc in zip(PARTS, handlers, strict=True):
             checks = [hex(ins.address) for ins in ops(pc) if target(ins) in at["node"]]
-            require(len(checks) == int(not at["selection"]), "unexpected direct Node checks", part, checks)
+            expected = part == "skin" if by_ref else not at["selection"]
+            require(len(checks) == int(expected), "unexpected direct Node checks", part, checks)
             edges[f"{part}->node (direct)"] = checks
         skin = handlers[0]
         if at["selection"]:
@@ -485,9 +533,11 @@ def sites(path):
                 edge("selection->root_loader", selection, [at["root_loader"]])
             edge("selection->refresh", selection, [at["refresh"]])
         else:
-            require(not direct, "missing skin selection and root_loader")
             edge("skin->node", skin, at["node"])
-            edge("skin->root_loader", skin, [at["root_loader"]])
+            if by_ref:
+                edge("skin->root", skin, [at["root"]])
+            else:
+                edge("skin->root_loader", skin, [at["root_loader"]])
             edge("skin->refresh", skin, [at["refresh"]])
         if not direct:
             edge("root_loader->root", at["root_loader"], [at["root"]])
@@ -502,7 +552,7 @@ def sites(path):
             before, at["texture"] = edge("refresh->skin map", at["refresh"], lookups)
             call = refresh[len(before)]
             require(call.mnemonic == "call", "missing skin lookup return")
-            at["refresh_host"], at["loader"] = skin_lookup(before)
+            at["refresh_host"], at["loader"] = skin_lookup(before, by_ref=by_ref)
             at["texture_return"] = call.address + call.size
             # Check the three tables independently in the initial grids.
             body = ops(at["load"])
@@ -527,12 +577,15 @@ def sites(path):
                             and (gap == 1 or body[index-1].mnemonic == "je"), "wrong grid loader slot")
                 require(guard.operands[0].mem.disp == offset and guard.operands[1].type == X86_OP_IMM
                         and guard.operands[1].imm == 0, "wrong grid map", guard.op_str)
-        if direct:
+        if by_ref:
+            require((at.get("load_ctrl"), at.get("load_host"), at["refresh_host"], at["loader"])
+                    == (0, 1, 3, None), "unexpected direct loader arguments")
+        elif direct:
             require((at["refresh_host"], at["loader"]) == (1, [0, 0]), "unexpected loader-only host")
     return at, edges
 
 
-def scene_source():
+def scene_source(*, normal_only=False):
     """Reuse the profile seed, real button lookup and audio drain from the editor probe."""
     header, split, _ = SCENE.partition("func click(cmd):")
     require(split and "func button(cmd):" in header, "unexpected player_profile_scene format")
@@ -600,7 +653,9 @@ func start():
         return
     var actions := __ACTIONS__
     for i in actions.size():
-        if i == 4:
+'''
+    if not normal_only:
+        body += r'''        if i == 4:
             if (DirAccess.rename_absolute(PROFILE, "user://keep") != OK
                     or DirAccess.make_dir_absolute(PROFILE) != OK):
                 quit(5)
@@ -611,8 +666,18 @@ func start():
                 return
         if i == 13:
             scene.call("purchase_pending")
-        await one(actions[i][0], actions[i][1], actions[i][2])
-    print("TRACE ", JSON.stringify(rows))
+'''
+    body += r'''        await one(actions[i][0], actions[i][1], actions[i][2])
+'''
+    if normal_only:
+        body += r'''    button("exit_player_settings").emit_signal("pressed")
+    await process_frame
+    await process_frame
+    if field.is_visible_in_tree() or not button("player_settings").is_visible_in_tree() or disk() != rows[-1][-1]:
+        quit(7)
+        return
+'''
+    body += r'''    print("TRACE ", JSON.stringify(rows))
     await finish_audio(scene, active_generators(scene))
 '''
     handshake = r'''    var go := OS.get_environment("GW2_GO")
@@ -620,14 +685,17 @@ func start():
     while not FileAccess.file_exists(go + ".quit"):
         await process_frame
     print("DONE")'''
-    return header + body.replace("__ACTIONS__", json.dumps(ACTIONS, ensure_ascii=False)) + drain + handshake + tail
+    actions = ACTIONS[:4] if normal_only else ACTIONS
+    if normal_only:
+        require(len(actions) == 4 and all(row[0] == "ok" for row in actions), "expected normal profile actions")
+    return header + body.replace("__ACTIONS__", json.dumps(actions, ensure_ascii=False)) + drain + handshake + tail
 
 
 JS = r'''
 const base = Process.getModuleByName(library).base;
 const hook = (pc, fn) => Interceptor.attach(base.add(pc), fn);
 const borrowed = p => p.sub(8).readS64().toNumber();
-const hostLoader = host => host.add(at.loader[0]).readPointer().add(at.loader[1]);
+const hostLoader = host => at.loader === null ? host : host.add(at.loader[0]).readPointer().add(at.loader[1]);
 let ctrl, config, loader, active, ui, last, entering, tid, textures, skin;
 const actions = [];
 function need(ok, msg) { if (!ok) throw Error(msg); }
@@ -771,19 +839,19 @@ for (const pc of at.node) hook(pc, function() {
 });
 hook(at.refresh, {
     onEnter(a) {
-        if (!original && at.root_loader === null) need(a[0].equals(ctrl), "refresh receiver");
-        need((original ? a[3] : hostLoader(a[at.refresh_host])).equals(loader), "different loader on refresh");
+        if (original || at.root_loader === null) need(a[0].equals(ctrl), "refresh receiver");
+        need(hostLoader(a[at.refresh_host]).equals(loader), "different loader on refresh");
         if (at.grid) {
             need(gridChecks === null && gridIndex === (active.k === "load" ? 3 : null), "load grid order");
             gridIndex = 3;
         }
-        if (at.texture_return) skin = [a[2], a[3]];
+        if (at.texture_return) skin = at.loader === null ? [a[1], a[2]] : [a[2], a[3]];
         textures = 0;
         ui = true;
         state("refresh");
     },
     onLeave() {
-        if (!original) need(textures === 1, "missing skin lookup");
+        need(textures === 1, "missing skin lookup");
         if (at.grid) {
             const boxes = active.events.filter(row => row[0] === "box").length;
             need(gridChecks === null && gridIndex === 3 + boxes, "refresh grid order");
@@ -793,7 +861,7 @@ hook(at.refresh, {
         ui = false;
     }
 });
-if (!original) hook(at.texture, function() {
+hook(at.texture, function() {
     if (ui && this.threadId === tid) {
         const c = this.context;
         if (at.texture_return) {
@@ -865,6 +933,7 @@ def main():
     mode.add_argument("--static", action="store_true", help="resolve addresses and parse JS only")
     mode.add_argument("--check", action="store_true", help="check real callbacks on both sides")
     parser.add_argument("--client", type=Path, required=True, help="unstripped optimized player project")
+    parser.add_argument("--normal-only", action="store_true", help="edit name, skin, face and hat, then return")
     parser.add_argument("--previous", action="store_true", help="require the pinned pre-fix negative control")
     args = parser.parse_args()
     if not __debug__:
@@ -874,7 +943,7 @@ def main():
     if args.previous:
         require(target in PREVIOUS, "wrong previous library SHA-256", target)
     require(digest(gp.GODOT) == ENGINE, "expected Godot 4.7.2")
-    scene = scene_source()
+    scene = scene_source(normal_only=args.normal_only)
     if args.static:
         require(digest(gp.GAME / "Graphwar.pck") == gp.FILES["Graphwar.pck"], "PCK SHA-256")
         for path, sha in ((gp.GAME / ORIGINAL, gp.FILES[ORIGINAL]), (lib, target)):
@@ -892,8 +961,11 @@ def main():
         a = source(work / ORIGINAL, gp.FILES[ORIGINAL])
         b = source(player[-1] / PLAYER, target)
         result = validate(run(work, original, "original", a), run(work, player, "player", b),
-                          previous=args.previous)
-        print(result + ". 15 actions, 10 writes, 4 failed opens, 1 preview without a save.")
+                          previous=args.previous, normal_only=args.normal_only)
+        if args.normal_only:
+            print(result + ". 4 actions, 4 writes and return to menu. Other 11 actions not run.")
+        else:
+            print(result + ". 15 actions, 10 writes, 4 failed opens, 1 preview without a save.")
 
 
 if __name__ == "__main__":

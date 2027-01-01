@@ -7,7 +7,8 @@ lookup results supplied here. Stop at panic_fmt before unwinding. No engine,
 resource files or fixture writes.
 
 .reference/venv/bin/python re/tools/grid_item_lookups.py --check [--previous OLD] [--player NEW]
-Use --player-host shared to require the borrowed loader and retained scenes.
+Use --player-host shared for a host argument containing a borrowed loader.
+Use --player-host direct for the loader contents pointer itself.
 Use --player-abi unit to require a standalone call without a report output.
 Use --player-abi inline for ready with no standalone call or observable return ABI.
 """
@@ -177,6 +178,19 @@ def reg(name):
     return getattr(x86_const, "UC_X86_REG_" + name.upper())
 
 
+def root_reload(previous, name):
+    """The root may be reloaded from the stack just before the field read."""
+    _, _, op, arg = previous
+    if op != "mov":
+        return None
+    match = re.fullmatch(rf"{name}, qword ptr \[rsp \+ (0x[0-9a-f]+)\]", arg)
+    if match is None:
+        return None
+    slot = int(match[1], 16)
+    eq(0 <= slot <= 0x1000 - 8, True)
+    return slot
+
+
 def inline_items(m, ops):
     """Find both borrows and their releases around the three inlined VBox queries."""
     def sites(part, suffix):
@@ -244,10 +258,10 @@ def inline_items(m, ops):
 
 
 class Loader(Player):
-    def __init__(self, path, expected_abi=None, expected_host=None):
+    def __init__(self, path, expected_abi=None, expected_host=None, *, registration=False):
         super().__init__(path)
         self.load = self.method("load_items")
-        self.capture = Capture(self)
+        self.capture = None if registration else Capture(self)
         self.expected_abi, self.expected_host = expected_abi, expected_host
         self.ctrl, self.loader = self.alloc(512) + 24, self.alloc(512)
         self.locate_ready()
@@ -416,7 +430,7 @@ class Loader(Player):
         # Enter ready immediately after storing the new controller. Resolve
         # both live registers and the loader field from this build's caller.
         ready = self.find("::GraphwarRootNode as ", "::INode>::ready")
-        self.inline = self.root_spill = None
+        self.inline = None
         self.stack_end = self.stack
         if ready == self.load:
             ops, j = next(calls(self, ready, self.wrappers["VBoxContainer"]))
@@ -440,12 +454,11 @@ class Loader(Player):
         )
         self.ctrl_reg = reg(ctrl)
         self.root_reg = reg(root)
+        self.root_spill = root_reload(ops[index - 1], root)
         if self.inline:
             eq((self.start, self.ctrl_reg), (self.inline.start, self.inline.ctrl))
             if self.inline.spill is not None:
-                eq(ops[index - 1][2], "mov")
-                (slot,) = re.fullmatch(rf"{root}, qword ptr \[rsp \+ (0x\w+)\]", ops[index - 1][3]).groups()
-                self.root_spill = int(slot, 16)
+                eq(self.root_spill is not None and self.root_spill != self.inline.spill, True)
         offset = int(offset, 16)
         self.root = self.alloc(offset + 8)
         self.wq(self.root + offset, self.loader)
@@ -457,7 +470,8 @@ class Loader(Player):
         if self.root_spill is None:
             self.uc.reg_write(self.root_reg, self.root)
         else:
-            self.wq(self.stack + self.inline.spill, self.ctrl - 24)
+            if self.inline and self.inline.spill is not None:
+                self.wq(self.stack + self.inline.spill, self.ctrl - 24)
             self.wq(self.stack + self.root_spill, self.root)
         self.uc.emu_start(self.start, self.after, timeout=30_000_000)
 
@@ -481,24 +495,32 @@ class Loader(Player):
                 eq(si, self.ctrl)
                 eq(self.stack <= di < self.stack + 0x1000, True)
             self.host_ptr = si if abi == "unit" else dx
-        eq(self.stack <= self.host_ptr < self.stack + 0x1000, True)
-        # A loader-only host has no Node or FileAccess. Rust can leave the
-        # unused receiver registers undefined in methods with no host reads.
-        self.direct = abi != "report" and self.rq(self.host_ptr) == self.loader + 24
-        if self.direct:
-            loader = self.rq(self.host_ptr)
+        # Direct players pass RcBox + 24 itself. Earlier builds pass a pointer
+        # to a stack slot containing it, or to a host with a node and a loader.
+        self.direct_loader = abi == "unit" and self.host_ptr == self.loader + 24
+        if self.direct_loader:
+            loader = self.host_ptr
+            self.direct = True
+            host = "direct"
         else:
-            eq(self.rd(self.host_ptr + 24, 16), words(6, 1006))
-            loader = self.rq(self.host_ptr + 40)
-        eq(loader in (self.loader, self.loader + 24), True)
+            eq(self.stack <= self.host_ptr < self.stack + 0x1000, True)
+            # A loader-only host has no node, even if passed by reference.
+            self.direct = abi != "report" and self.rq(self.host_ptr) == self.loader + 24
+            if self.direct:
+                loader = self.rq(self.host_ptr)
+            else:
+                eq(self.rd(self.host_ptr + 24, 16), words(6, 1006))
+                loader = self.rq(self.host_ptr + 40)
+            eq(loader in (self.loader, self.loader + 24), True)
+            host = "shared" if loader == self.loader + 24 else "owned"
         self.shared = loader == self.loader + 24
-        host = "shared" if self.shared else "owned"
+        self.observed_host = host
         if self.expected_abi:
             eq(abi, self.expected_abi)
         if self.expected_host:
             eq(host, self.expected_host)
         if abi != "report":
-            eq(host, "shared")
+            eq(self.shared, True)
         if self.missing == next(iter(CASES)):
             entry = self.inline.entry if self.inline else self.load
             print("ready", hex(self.start), "load_items", hex(entry), abi, host)
@@ -729,7 +751,7 @@ def main():
     ap.add_argument("--previous", type=Path, help="unstripped optimized Linux player with named expect errors")
     ap.add_argument("--player", type=Path, help="unstripped optimized Linux player matching the original")
     ap.add_argument("--player-abi", choices=("report", "unit", "inline"), help="require this load_items form")
-    ap.add_argument("--player-host", choices=("owned", "shared"), help="require this detected loader ABI")
+    ap.add_argument("--player-host", choices=("owned", "shared", "direct"), help="require this detected loader ABI")
     args = ap.parse_args()
     if (args.player_abi or args.player_host) and not args.player:
         ap.error("--player-abi and --player-host require --player")

@@ -50,6 +50,7 @@ pub trait CosmeticSelection {
 }
 
 /// Resolves the skin preview after the profile write has completed.
+#[cfg(not(feature = "player-build"))]
 pub trait SkinSelection: CosmeticSelection {
     fn refresh(&mut self, target: &mut GraphwarPlayerScreenControl, value: &str);
 }
@@ -200,8 +201,11 @@ pub const HAT_ITEMS: &[&str] = &[
     "crown",
 ];
 
-#[cfg(feature = "gdext-bindings")]
-type RawNode =
+#[cfg(feature = "player-build")]
+type ScreenNode = godot::prelude::Gd<godot::classes::Node>;
+// An offline controller can be constructed without a mounted scene.
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+type ScreenNode =
     <Option<godot::prelude::Gd<godot::classes::Node>> as godot::meta::GodotType>::Ffi;
 
 /// Controller managing the player customization screen and its shared `GraphwarPlayerConfig`.
@@ -210,7 +214,7 @@ pub struct GraphwarPlayerScreenControl {
     pub config: Rc<RefCell<GraphwarPlayerConfig>>,
     weak_self: std::rc::Weak<RefCell<Self>>,
     #[cfg(feature = "gdext-bindings")]
-    node: RawNode,
+    node: ScreenNode,
 }
 
 #[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
@@ -244,7 +248,7 @@ impl GraphwarPlayerScreenControl {
                 offset_of!(Self, weak_self),
                 size_of::<std::rc::Weak<RefCell<Self>>>(),
             ),
-            ("node", offset_of!(Self, node), size_of::<RawNode>()),
+            ("node", offset_of!(Self, node), size_of::<ScreenNode>()),
         ]
     }
 
@@ -257,6 +261,9 @@ impl GraphwarPlayerScreenControl {
             RefCell::new(Self {
                 config,
                 weak_self: weak.clone(),
+                #[cfg(feature = "player-build")]
+                node,
+                #[cfg(not(feature = "player-build"))]
                 node: godot::meta::GodotType::into_ffi(Some(node)),
             })
         });
@@ -271,26 +278,57 @@ impl GraphwarPlayerScreenControl {
 
     #[cfg(feature = "gdext-bindings")]
     pub(crate) fn node(&self) -> Option<godot::prelude::Gd<godot::classes::Node>> {
-        godot::meta::GodotType::from_ffi(self.node.clone())
+        #[cfg(feature = "player-build")]
+        {
+            Some(self.node.clone())
+        }
+        #[cfg(not(feature = "player-build"))]
+        {
+            godot::meta::GodotType::from_ffi(self.node.clone())
+        }
     }
 
-    /// Populates the skin, face, and hat grids and refreshes face/hat backgrounds using `saved_skin`.
+    /// Populate the three grids and apply the saved skin to the previews.
     pub fn load_items<
         #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
-    >(&mut self, host: &mut GridHost) {
+    >(
+        &mut self,
+        #[cfg(not(feature = "player-build"))] host: &mut GridHost,
+        #[cfg(feature = "player-build")] loader: &crate::graphwar_texture_loader::GraphwarTextureLoader,
+    ) {
+        #[cfg(feature = "player-build")]
+        let host = &mut GridHost::new(Some(loader));
         self.load_skins(host);
         self.load_faces(host);
         self.load_hats(host);
         let skin = self.config.borrow().saved_skin.clone();
+        #[cfg(feature = "player-build")]
+        self.update_buttons_background(&skin, loader);
+        #[cfg(not(feature = "player-build"))]
         self.update_buttons_background(host, &skin);
     }
 
     /// Writes the selection before looking up the scene and refreshing its previews.
     #[cfg(feature = "gdext-bindings")]
     pub fn skin_button_pressed(&mut self, value: &str) {
+        #[cfg(feature = "player-build")]
+        {
+            use crate::graphwar_nodes::GraphwarNodes;
+            use crate::graphwar_root_node::GraphwarRootNode;
+
+            self.config.borrow_mut().set_skin(value.to_owned());
+            let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(
+                self.node.clone(), ROOT_NODE,
+            ).unwrap();
+            let loader = root.bind().texture_loader();
+            let loader = loader.borrow();
+            self.update_buttons_background(value, &loader);
+        }
+        #[cfg(not(feature = "player-build"))]
         self.select_skin(&mut GodotPlayerScreenHost::new(None), value);
     }
 
+    #[cfg(not(feature = "player-build"))]
     #[inline]
     pub fn select_skin<S: SkinSelection + ?Sized>(&mut self, source: &mut S, value: &str) {
         source.choose_skin(&mut self.config.borrow_mut(), value.to_owned());
@@ -324,9 +362,12 @@ impl GraphwarPlayerScreenControl {
         #[cfg(not(feature = "player-build"))] GridHost: PlayerScreenHost + ?Sized,
     >(
         &mut self,
-        host: &mut GridHost,
+        #[cfg(not(feature = "player-build"))] host: &mut GridHost,
         skin: &str,
+        #[cfg(feature = "player-build")] loader: &crate::graphwar_texture_loader::GraphwarTextureLoader,
     ) {
+        #[cfg(feature = "player-build")]
+        let host = &mut GridHost::new(Some(loader));
         let Some(tex) = host.texture(ConfigField::Skin, skin) else {
             return;
         };
@@ -461,6 +502,7 @@ impl BlockState {
     }
 }
 
+#[cfg(not(feature = "player-build"))]
 impl Default for GraphwarPlayerScreenControl {
     fn default() -> Self {
         Self {
@@ -482,6 +524,7 @@ mod live {
     use super::*;
     use crate::graphwar_button::GraphwarButton;
     use crate::graphwar_nodes::GraphwarNodes;
+    #[cfg(not(feature = "player-build"))]
     use crate::graphwar_root_node::GraphwarRootNode;
     use crate::graphwar_texture_loader::GraphwarTextureLoader;
     use godot::classes::control::MouseFilter;
@@ -512,6 +555,7 @@ mod live {
         }
     }
 
+    #[cfg(not(feature = "player-build"))]
     impl SkinSelection for GodotPlayerScreenHost<'_> {
         fn refresh(&mut self, target: &mut GraphwarPlayerScreenControl, value: &str) {
             let node = target.node().expect("mounted player screen");

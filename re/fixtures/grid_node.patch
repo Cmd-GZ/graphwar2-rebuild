@@ -1,0 +1,32 @@
+--- a/src/graphwar_player_screen_control.rs
++++ b/src/graphwar_player_screen_control.rs
+@@ -203,2 +203,5 @@
+-#[cfg(feature = "gdext-bindings")]
+-type RawNode =
++#[cfg(feature = "player-build")]
++type ScreenNode = godot::prelude::Gd<godot::classes::Node>;
++// An offline controller can be constructed without a mounted scene.
++#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
++type ScreenNode =
+@@ -213 +216 @@
+-    node: RawNode,
++    node: ScreenNode,
+@@ -247 +250 @@
+-            ("node", offset_of!(Self, node), size_of::<RawNode>()),
++            ("node", offset_of!(Self, node), size_of::<ScreenNode>()),
+@@ -259,0 +263,3 @@
++                #[cfg(feature = "player-build")]
++                node,
++                #[cfg(not(feature = "player-build"))]
+@@ -274 +280,8 @@
+-        godot::meta::GodotType::from_ffi(self.node.clone())
++        #[cfg(feature = "player-build")]
++        {
++            Some(self.node.clone())
++        }
++        #[cfg(not(feature = "player-build"))]
++        {
++            godot::meta::GodotType::from_ffi(self.node.clone())
++        }
+@@ -463,0 +477 @@
++#[cfg(not(feature = "player-build"))]

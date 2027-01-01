@@ -99,12 +99,14 @@ def equal(where, actual, want):
         raise ValueError(f"{where}: got {actual!r}, expected {want!r}")
 
 
-def validate(original, player, previous=False):
+def validate(original, player, previous=False, *, normal_only=False):
     for label, actual, old in (("original", original, False), ("player", player, previous)):
         rows, actions = actual
         samples, plan = expected(old)
-        equal(f"{label} UI count", len(rows), 15)
-        equal(f"{label} callback count", len(actions), 16)
+        if normal_only:
+            samples, plan = samples[:4], plan[:5]
+        equal(f"{label} UI count", len(rows), 4 if normal_only else 15)
+        equal(f"{label} callback count", len(actions), 5 if normal_only else 16)
         for i, (row, want) in enumerate(zip(rows, samples, strict=True), 1):
             equal(f"{label} UI {i}", row, want)
         for i, (action, want) in enumerate(zip(actions, plan, strict=True)):
@@ -126,7 +128,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("original", type=Path)
     parser.add_argument("player", type=Path)
+    parser.add_argument("--normal-only", action="store_true", help="expect just the four normal profile changes")
     parser.add_argument("--previous", action="store_true", help="expect both known differences")
     args = parser.parse_args()
     print(validate(*(json.loads(p.read_text(encoding="utf-8")) for p in (args.original, args.player)),
-                   previous=args.previous))
+                   previous=args.previous, normal_only=args.normal_only))

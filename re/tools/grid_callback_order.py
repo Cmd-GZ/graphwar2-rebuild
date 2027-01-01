@@ -2,6 +2,7 @@
 """Trace load_items button registration on Linux x86-64 under Unicorn.
 
 --previous requires the specific early Weak + Box regression on every button. --player requires the original order. No game or fixture writes.
+Use --normal-only for ordinary clicks. --player-host direct checks the loader pointer itself.
 """
 import argparse
 import json
@@ -90,7 +91,7 @@ class Audit:
         self.icon_pc, self.bind_pc, self.text_pc, self.end_pc = targets
         for pc, fn in zip(targets, (self.icon, self.bind, self.text, self.release)):
             m.hook(pc, fn)
-        m.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=base, end=base + size - 1)
+        self.registration = m.uc.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=base, end=base + size - 1)
 
     def allocating(self, u, pc):
         eq((u.reg_read(DI), u.reg_read(SI), self.box), (8, 8, None))
@@ -206,8 +207,8 @@ class LiveLoader(Loader):
         if pc != "::PlayerScreenHost>::configure":
             super().hook(pc, fn)
 
-    def __init__(self, path, fixture):
-        super().__init__(path, expected_host="shared")
+    def __init__(self, path, fixture, host="shared"):
+        super().__init__(path, expected_host=host, registration=True)
         self.expected_abi = "inline" if self.inline else "unit"
         self.guard = self.alloc(32)
         self.typed_events = []
@@ -251,6 +252,7 @@ class LiveLoader(Loader):
         self.wr(self.ctrl - 24, words(1, 2, 0, 0, self.ctrl - 24, 6, 1006))
         self.wr(self.loader, words(1, 1, 0))
         self.execute()
+        print("load_items", hex(self.load), self.expected_abi, self.observed_host)
         eq(self.lookups, self.audit.items)
         eq(self.inserted, self.audit.items)
         return self.audit.check(previous)
@@ -274,7 +276,7 @@ class Click(Grid):
         return super().borrow_root(u)
 
 
-def check_clicks():
+def check_clicks(normal_only=False):
     skin = ["save", "root", "refresh"]
     for item, value, mode, calls, count in (
         ("pink", "unknown_skin", "", skin, 0),
@@ -285,6 +287,8 @@ def check_clicks():
         ("cat_eyes", "cat_eyes", "no_root", ["save"], 0),
         ("crown", "crown", "no_root", ["save"], 0),
     ):
+        if normal_only and (mode or value != item):
+            continue
         m = Click()
         m.load_grid()
         m.wr(m.config + 172, b"\x01")
@@ -312,6 +316,8 @@ def main():
     ap.add_argument("--check", action="store_true", required=True)
     for label in ("previous", "player"):
         ap.add_argument("--" + label, type=Path, action="append", default=[])
+    ap.add_argument("--player-host", choices=("shared", "direct"), default="shared")
+    ap.add_argument("--normal-only", action="store_true")
     args = ap.parse_args()
     if not __debug__:
         ap.error("run without -O")
@@ -321,11 +327,12 @@ def main():
     audit = Audit(m, fixture)
     eq(m.load_grid(), fixture)
     original = audit.check()
-    check_clicks()
+    check_clicks(args.normal_only)
     for previous, paths in ((True, args.previous), (False, args.player)):
         for path in paths:
             print("previous" if previous else "player", path)
-            rows = LiveLoader(path.resolve(), fixture).probe(previous)
+            host = "shared" if previous else args.player_host
+            rows = LiveLoader(path.resolve(), fixture, host).probe(previous)
             eq(rows == original, not previous)
             print("Confirmed early Weak + Box" if previous else "Matched reference order", "on all 57 buttons")
 

@@ -19,7 +19,7 @@ from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
 from unicorn import UC_HOOK_CODE, arm64_const as arm
 from crossarch_emu import A64, STACK, STACK_SZ, TRAP, elf_dynsyms
 from gdext_layout import cast_location, player_layout
-from player_grid_methods import matches
+from player_grid_methods import LLVM, OWNER, matches
 
 ROOT = Path(__file__).resolve().parents[2]
 REF = ROOT / ".reference/steam/android-2.0.60/libgraphwarrust.so"
@@ -441,6 +441,28 @@ def host_control_site(code, start, rtti):
     return start + 0x44
 
 
+def direct_control_site(code, start, rtti):
+    """The direct Gd cast may preserve the output slot instead of the button."""
+    if code[0x48][0] == "bl":
+        return start + 0x48
+    eq(code[0x10], ("ldr", "q0, [x0]"))
+    eq(code[0x14], ("mov", "x19, x8"))
+    eq(code[0x18], ("ldr", "x8, [x0, #0x10]"))
+    eq(code[0x1C], ("str", "q0, [sp, #0x60]"))
+    eq(code[0x20], ("ldr", "x9, [sp, #0x60]"))
+    eq(code[0x24], ("str", "x8, [sp, #0x70]"))
+    eq(code[0x28], ("cbz", f"x9, #{start + 0xB0:#x}"))
+    eq(code[0x2C], ("ldr", "x8, [sp, #0x68]"))
+    eq(code[0x30], ("cbz", f"x8, #{start + 0xB0:#x}"))
+    eq(code[0x3C], ("mov", "w2, #4"))
+    eq(code[0x40] in {("bl", f"#{pc:#x}") for pc in rtti}, True)
+    eq(code[0x48], ("mov", "w1, w0"))
+    eq(code[0x4C], ("add", "x0, sp, #0x60"))
+    eq(code[0x54], ("ldp", "x9, x8, [sp, #0x60]"))
+    eq(code[0x58], ("tbz", f"w0, #0, #{start + 0x7C:#x}"))
+    return start + 0x44
+
+
 def lazy_button_sites(vm, code, sizes, one, text, paint):
     """Follow each 477501f call through its host wrapper or directly into Gd."""
     if vm.inline_load:
@@ -576,16 +598,14 @@ def lazy_button_sites(vm, code, sizes, one, text, paint):
     eq(ctor[site + 4], ("cbz", f"x0, #{fail:#x}"))
     eq(ctor[site + 8], ("mov", "x20, x0"))
     eq(ctor[fail], ("mov", "w8, #0xa"))
-    control = cast + 0x48
-    if vm.cast_host:
-        body = {
-            pc - cast: (op, args)
-            for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
-                vm.rd(cast, min(sizes[cast], 0x60)), cast
-            )
-        }
-        checks = {p for p, _, name in text if name.endswith("::GraphwarButton>>::check_rtti")}
-        control = host_control_site(body, cast, checks)
+    body = {
+        pc - cast: (op, args)
+        for pc, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(
+            vm.rd(cast, min(sizes[cast], 0x60)), cast
+        )
+    }
+    checks = {p for p, _, name in text if name.endswith("::GraphwarButton>>::check_rtti")}
+    control = (host_control_site if vm.cast_host else direct_control_site)(body, cast, checks)
     branch(control, class_id("Control"))
     branch(control + 12, one("::GraphwarButton>>::is_dynamic_class"))
     branch(one("::Control>>::owned_cast::<", "::Node>") + 0x40, class_id("Node"))
@@ -766,6 +786,53 @@ def release_tag(vm, release):
     return tag
 
 
+def loader_setup(code, call):
+    """Locate the ready preamble with and without the two host-slot instructions."""
+    for reg in (19, 21):
+        if code[call - 8] == ("add", f"x1, x{reg}, #0x18"):
+            eq(code[call - 12], ("str", f"x8, [x{reg}, #0x10]"))
+            eq(code[call - 4], ("mov", "x0, x23"))
+            eq(code[call + 4], ("ldr", f"x8, [x{reg}, #0x10]"))
+            return call + 8, True
+    return call, False
+
+
+def check_skin_arguments(code, call):
+    eq(code[call - 40], ("ldr", "x8, [x22, #0x10]"))
+    eq(code[call - 24], ("add", "x8, x8, #1"))
+    eq(code[call - 20], ("str", "x8, [x22, #0x10]"))
+    eq(code[call - 16], ("add", "x3, x22, #0x18"))
+    eq(code[call - 12], ("mov", "x0, x20"))
+    eq(code[call - 8], ("mov", "x1, x21"))
+    eq(code[call - 4], ("mov", "x2, x19"))
+    eq(code[call + 4], ("ldr", "x8, [x22, #0x10]"))
+    eq(code[call + 12], ("sub", "x8, x8, #1"))
+    eq(code[call + 16], ("str", "x8, [x22, #0x10]"))
+
+
+def direct_skin_click(vm, text):
+    """Static only. Check the other caller of update, outside the ready trace."""
+    owner = OWNER if vm.player else (
+        "graphwarrust::graphwar_player_screen_control::GraphwarPlayerScreenControl::"
+    )
+    ((start, size),) = [
+        (p, n) for p, n, name in text if LLVM.sub("", name) == owner + "skin_button_pressed"
+    ]
+    code = {
+        p: (op, args)
+        for p, _, op, args in Cs(CS_ARCH_ARM64, CS_MODE_ARM).disasm_lite(vm.rd(start, size), start)
+    }
+    (call,) = [p for p, ins in code.items() if ins == ("bl", f"#{vm.update:#x}")]
+    eq(code[start + 0x30], ("tbz", f"x2, #0x3f, #{start + 0x48:#x}"))
+    for delta, dest, src in ((0x24, 19, 2), (0x48, 20, 0), (0x4C, 21, 1)):
+        eq(code[start + delta], ("mov", f"x{dest}, x{src}"))
+        check_preserved(vm, start + delta + 4, call, dest)
+    eq(code[call - 72], ("ldr", f"x22, [x1, #{vm.cfg - 8:#x}]"))
+    check_preserved(vm, call - 68, call, 22)
+    check_skin_arguments(code, call)
+    return call
+
+
 def player_sites(vm, text):
     eq(vm.data[:6], b"\x7fELF\x02\x01")
     eq(struct.unpack_from("<HH", vm.data, 16), (3, 183))
@@ -804,25 +871,26 @@ def player_sites(vm, text):
         inline_load_sites(vm, code, ready, sizes, one)
     else:
         (call,) = [i for i, (op, a) in code.items() if op == "bl" and int(a[1:], 0) == vm.load]
+        anchor, vm.direct_loader = loader_setup(code, call)
         # The flag is reloaded from the frame or held across load_items.
         # In the x24-root layout the spill at -64 is a pointer, not the flag.
-        root24 = code[call - 60] == ("str", "x22, [x24, #0x1e0]")
-        early = code[call - 64] == ("ldr", "w20, [sp, #0x64]")
+        root24 = code[anchor - 60] == ("str", "x22, [x24, #0x1e0]")
+        early = code[anchor - 64] == ("ldr", "w20, [sp, #0x64]")
         shifted = early or root24
-        vm.start, vm.end = call - (0xBC if shifted else 0xB8), call + 28
-        eq(code[call - (68 if shifted else 64)], ("ldr", "x8, [x22, #0x10]"))
+        vm.start, vm.end = anchor - (0xBC if shifted else 0xB8), call + 28
+        eq(code[anchor - (68 if shifted else 64)], ("ldr", "x8, [x22, #0x10]"))
         test = vm.end
         if root24:
-            eq(code[call - 64], ("ldr", "x20, [sp, #0x30]"))
-            eq(code[call - 0x2A0], ("ldr", "w26, [sp, #0x3c]"))
-            eq(code[call - 0xE8], ("tbz", f"w26, #0, #{call - 0xD8:#x}"))
-            check_preserved(vm, call - 0x29C, test, 26)
+            eq(code[anchor - 64], ("ldr", "x20, [sp, #0x30]"))
+            eq(code[anchor - 0x2A0], ("ldr", "w26, [sp, #0x3c]"))
+            eq(code[anchor - 0xE8], ("tbz", f"w26, #0, #{anchor - 0xD8:#x}"))
+            check_preserved(vm, anchor - 0x29C, test, 26)
             flag = "w26"
         elif early:
             flag = "w20"
-        elif code[call - 0x29C] == ("ldr", "w27, [sp, #0x14]"):
-            eq(code[call - 0xE4], ("tbz", f"w27, #0, #{call - 0xD4:#x}"))
-            check_preserved(vm, call - 0x298, test, 27)
+        elif code[anchor - 0x29C] == ("ldr", "w27, [sp, #0x14]"):
+            eq(code[anchor - 0xE4], ("tbz", f"w27, #0, #{anchor - 0xD4:#x}"))
+            check_preserved(vm, anchor - 0x298, test, 27)
             flag = "w27"
         else:
             eq(code[vm.end], ("ldr", "w8, [sp, #0x44]"))
@@ -832,7 +900,7 @@ def player_sites(vm, text):
         if root24:
             eq(code[vm.start - 8], ("mov", "x19, x25"))
             eq(code[vm.start - 4], ("mov", "x20, x21"))
-            eq(code[call - 48], ("ldr", "x19, [x24, #0x1a0]"))
+            eq(code[anchor - 48], ("ldr", "x19, [x24, #0x1a0]"))
         else:
             eq(code[vm.start - 8], ("mov", "x20, x25"))
             eq(code[vm.start - 4], ("mov", "x24, x26"))
@@ -840,7 +908,7 @@ def player_sites(vm, text):
         root = vm.setup_regs[0]
         eq(code[vm.start], ("ldr", f"x8, [x{root}, #0x1a8]"))
         eq(code[vm.start + 44], ("bl", f"#{one('__rustc::__rust_alloc'):#x}"))
-        eq(code[call - 60], ("str", f"x22, [x{root}, #0x1e0]"))
+        eq(code[anchor - 60], ("str", f"x22, [x{root}, #0x1e0]"))
         eq(code[call + 24], ("str", "x8, [x22, #0x10]"))
         vm.ranges = [(vm.start, vm.end)]
     if vm.old_lazy:
@@ -954,6 +1022,7 @@ class Grid(A64):
         self.player = path is not None
         self.prev = previous
         self.inline_load = False
+        self.direct_loader = not self.player
         self.setup_regs = (24, 20, 19)  # root, node, instance ID
         self.split_buttons = None
         self.host_read = None
@@ -989,7 +1058,10 @@ class Grid(A64):
             ),
             digest,
             f"ready={self.start:#x}..{self.end:#x} load={self.load:#x} update={self.update:#x}",
+            f"loader={self.loader_mode}",
         )
+        if self.direct_loader:
+            print(f"  skin click to update (static only) {direct_skin_click(self, text):#x}")
         self.release_tag = MASK if self.player else 3
         if self.old_lazy:
             (release,) = [p for p, kind in self.ops.items() if kind == "release"]
@@ -1022,7 +1094,17 @@ class Grid(A64):
         site = self.load if key == "load" and self.inline_load else self.lr - 4
         self.sites.setdefault(key, set()).add(site)
 
+    @property
+    def loader_mode(self):
+        return "direct" if self.direct_loader else "inline" if self.inline_load else "shared"
+
+    @property
+    def optional_loader(self):
+        return self.loader_mode == "shared" and bool(self.split_buttons or self.texture_maps)
+
     def run(self, fail=None, old=None):
+        if fail == "no_loader" and not self.optional_loader:
+            raise ValueError("no optional loader entry in this build")
         self.heap_ptr = self.base
         self.wr(self.base, b"\0" * 0x20000)
         self.wr(STACK + STACK_SZ - 0x4000, b"\0" * 0x4000)
@@ -1123,16 +1205,19 @@ class Grid(A64):
                     eq(self.rq(sp + self.owner_spill), self.rc)
                     eq(self.rq(sp + self.loader_spill), self.loader)
             else:
-                eq((x, self.rq(y) if self.player else y), (self.rc + 24, self.loader + 24))
+                eq(x, self.rc + 24)
+                if self.direct_loader:
+                    eq(y, self.loader + 24)
+                else:
+                    self.host = y
+                    eq(self.rq(y), self.loader + 24)
             eq(self.rd(self.rc, 56), pack(1, 2, MASK, self.config, self.rc, 6, 1006))
             eq(
                 (self.rq(self.slot), self.rq(self.config), self.rq(self.loader + 16)),
                 (self.rc, 2, 1),
             )
-            if self.split_buttons or self.texture_maps:
-                self.host = y
-                if self.fail == "no_loader":
-                    self.wq(self.host, 0)
+            if self.fail == "no_loader":
+                self.wq(self.host, 0)
             self.event("load")
         elif pc == self.update:
             if self.inline_load and self.owner_reg is not None:
@@ -1144,12 +1229,19 @@ class Grid(A64):
                     eq(g(self.loader_reg), self.loader)
                 else:
                     eq((g(22), g(self.owner_reg)), (self.loader, self.rc))
-                eq(y, u.reg_read(arm.UC_ARM64_REG_SP) + self.loader_slot)
-                eq(self.rq(y), self.loader + 24)
             eq(x, self.rc + 24)
             eq(self.rq(self.config + 16), 0)
-            eq(self.word(2 if self.player else 1), "yellow")
-            eq(g(2 if self.player else 1), self.copy)
+            if self.direct_loader:
+                eq((y, z, w), (self.copy, 6, self.loader + 24))
+            else:
+                host = (
+                    u.reg_read(arm.UC_ARM64_REG_SP) + self.loader_slot
+                    if self.inline_load
+                    else self.host
+                )
+                eq((y, z, w), (host, self.copy, 6))
+                eq(self.rq(y), self.loader + 24)
+            eq(self.word(1 if self.direct_loader else 2), "yellow")
             self.active = True
             self.event("update")
         if pc in (self.load, self.update):
@@ -1247,6 +1339,8 @@ class Grid(A64):
                     self.icon = gd(300 + self.count)
                 else:
                     eq((op, self.name), ("skin", "yellow"))
+                    if self.direct_loader:
+                        eq((y, z), (self.copy, 6))
                     self.icon = gd(499)
                 self.event("lookup", op, self.name)
                 found = int(
@@ -1521,11 +1615,14 @@ def run(vm, expected_locs):
                 ),
             )
             print("  FnMut entries", *(hex(vm.callbacks[j]) for j in range(3)))
-            for k in ("query", "button_entry_cast", "control_node", "insert", "paint", "ref_check"):
+            for k in (
+                "load", "update", "query", "button_entry_cast", "control_node", "insert",
+                "paint", "ref_check",
+            ):
                 if k in vm.sites:
                     print(" ", k, *map(hex, sorted(vm.sites[k])))
         traces.append(vm.events)
-    if vm.split_buttons or vm.texture_maps:
+    if vm.optional_loader:
         result = vm.run("no_loader")
         eq(result, missing_skin)
         if vm.split_buttons:
@@ -1548,6 +1645,11 @@ def main():
         required=True,
         help="Android player, detect 477501f lazy or 0.5.5 eager from the library",
     )
+    ap.add_argument(
+        "--expect-loader",
+        choices=("shared", "direct", "inline"),
+        help="require this loader passing convention for each --player",
+    )
     ap.add_argument("--previous", type=Path, help="optional 7e141799 counterexample")
     ap.add_argument(
         "--old-lazy", type=Path, help="compare 477501f lazy with a 0.5.5 eager --player"
@@ -1567,6 +1669,8 @@ def main():
         jobs.append((args.old_lazy, False, True))
     for path, previous, old_lazy in jobs:
         vm = Grid(path, previous, old_lazy)
+        if args.expect_loader and not previous and path in args.player:
+            eq(vm.loader_mode, args.expect_loader)
         old_lazy = vm.old_lazy
         locs = (
             [

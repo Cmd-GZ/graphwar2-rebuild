@@ -20,6 +20,9 @@ use godot::{
     prelude::*,
 };
 
+#[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
+use crate::graphwar_player_screen_control::GodotPlayerScreenHost;
+
 #[cfg(feature = "gdext-bindings")]
 use crate::{
     button_manager::ButtonManager,
@@ -38,7 +41,7 @@ use crate::{
     graphwar_plane::GraphwarPlane,
     graphwar_play_screen_control::GraphwarPlayScreenControl,
     graphwar_player_config::GraphwarPlayerConfig,
-    graphwar_player_screen_control::{GodotPlayerScreenHost, GraphwarPlayerScreenControl},
+    graphwar_player_screen_control::GraphwarPlayerScreenControl,
     graphwar_replay_control::{GraphwarReplayScreenControl, LoadedGame},
     graphwar_server_broker_handler::{BrokerEndpoint, DEFAULT_BROKER_URL},
     graphwar_setup_control::GraphwarSetupControl,
@@ -2608,8 +2611,13 @@ impl INode for GraphwarRootNode {
         {
             let mut ctrl = player.borrow_mut();
             let loader = self.texture_loader.borrow();
-            let mut host = GodotPlayerScreenHost::new(Some(&loader));
-            ctrl.load_items(&mut host);
+            #[cfg(feature = "player-build")]
+            ctrl.load_items(&loader);
+            #[cfg(not(feature = "player-build"))]
+            {
+                let mut host = GodotPlayerScreenHost::new(Some(&loader));
+                ctrl.load_items(&mut host);
+            }
         }
         self.mount_replay_screen(&root);
 

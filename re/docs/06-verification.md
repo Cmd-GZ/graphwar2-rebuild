@@ -26089,3 +26089,107 @@ common=(--snapshot "$R" --bins "$B" --variants "$OUT/variants.jsonl"
 "$P" -B re/tools/replay_crater_origins.py --check --details "${common[@]}"   --joined "$OUT/joined.jsonl" --schedules "$OUT/room.jsonl"
 PYTHONPATH=re/tools "$P" -B -m unittest test_replay_forced_prefix test_replay_crater_prefix
 ```
+
+## 1004. 外观页根节点的持有和释放
+
+〔观测〕§1000 把玩家网格从研究泛型分离后仍留下两项能区分的差异。先只改节点。
+[Linux 核对器](../tools/owner_grid.py)从六个方法取 12 个具名查询点。
+加载、更新背景、换皮肤分别有 3、2、1 个，`lock`、`unlock`、`pending` 各有 2 个。
+原件如 `unlock` 在 `0x4f89c5` 查克隆条件，`0x4f89e9` 查 `SkinBlock`。两者之间没有额外转换调用。
+`0efc1f05` 的玩家在克隆后还将可空的 FFI 值转回节点。改为直接持有 `Gd<Node>` 后，12 处均省去这次转换。
+这是静态位置数，构造时的解锁调用或内联另查。离线研究宿主保留无场景时的可空表示。
+
+〔观测〕原件在 `0x4f87a3` 创建 56 字节分配，配置、弱自身、节点对象和 ID 在分配首址加 24、32、40、48。
+`ready` 把控制器保留在根的 `+0x16e0`，无录像库为 `+0x1e0`。`0x3af8c2` 切换可见性，
+拒绝、确认和等待回调仍从同一个根字段取控制器。两处根清理 `0x3ba6d4`、`0x41a1a3` 指向 `0x5278c0`。
+〔逐位〕先核对三次间接调用的目标。排除三个相对位移后，控制器慢释放路径剩余 85/97 字节在七库都相同。
+〔推断〕只凭字段大小和释放代码无法区分两种节点表示。12 个使用点给出了更强的判据，仍不唯一决定源码别名。
+
+〔观测〕[场景寿命](../tools/player_lifetime_scene.py)在 Linux 无头引擎分别加载原件、基线、仅改节点、两项全改和带录像的全改版。
+逐次比较 14 条记录，包括 76 次构造事件。15 个皮肤位、15 个脸和 27 个帽子位的节点和子层纳入 216 个对象的检查。
+42 次商店场景加载的资源 ID 各异，`ready` 结束时对应弱引用已失效。两次进出外观页保留原节点，
+根场景 `queue_free` 后当场仍存活，再过两个处理帧都已释放。资源消失和实例节点还在可以同时发生。
+[配置回调](../tools/player_profile_order_scene.py)限制为四种正常操作，每库四次写入，核对名字、三种外观、
+控制器与配置、加载器的借用次序和返回菜单。其余 11 种操作此处未跑，未验证真实购买或手动鼠标输入。
+
+## 1005. 外观页纹理加载器的两个实参位置
+
+〔观测〕[静态指令](../tools/grid_loader_args.py)显示，Linux 原件从共享分配首址加 24 取加载器本体的地址，
+`0x3a4000` 调 `load_items` 把它作为第二参数。初载 `0x4f6fc7` 和换皮肤 `0x4f7ac0`
+调 `update_buttons_background` 时，第二、三参数是皮肤名字的地址和长度，第四参数才是加载器。
+被调者在 `0x4f8081` 查纹理。另四份原件检查相同的四段数据流，以下列调用位置，Windows 记镜像 VA。
+
+| 2.0.60 | 初载 | 初载内刷新 | 换皮肤刷新 | 刷新内查询 | 加载器传入寄存器 |
+|---|---|---|---|---|---|
+| Linux x86_64 | `3a4000` | `4f6fc7` | `4f7ac0` | `4f8081` | RSI、RCX |
+| Windows x86_64 | `1801c46cc` | `18003b3f1` | `18003bf7d` | `18003c58a` | RDX、R9 |
+| macOS x86_64 | `12c22d` | `65b64` | `6667c` | `66da3` | RSI、RCX |
+| macOS arm64 | `16da3c` | `11ba44` | `11c6f0` | `11cc24` | X1、X3 |
+| Android arm64 | `39b4e0` | `44ec08` | `44f918` | `44fe64` | X1、X3 |
+
+〔观测〕基线和只改节点的库在这两处传入宿主包装的地址。玩家版改为传 `&GraphwarTextureLoader`，
+回调先写配置，再取根节点、借用加载器、刷新背景。原有研究宿主仍可独立提供测试数据。
+〔推断〕直接借用能解释五份原件及新库的传参。相同表示的单字段类型也能生成相同代码，不能据此断言原作者的声明。
+
+〔观测〕[Linux 离线调用](../tools/grid_host_live.py)按七库分别跑 57 个按钮各两种锁定状态。
+30 次皮肤回调沿用传入名字的地址和长度，84 次脸或帽子回调没有刷新背景。刷新检查止于两个纵向容器，
+没有在此处模拟全部 42 次子项绘制。另用 [Android 对照](../tools/android_grid.py)在六份库各跑 14 组，
+单列引用计数检查，再比网格次序。反写加载器类别，Linux 六份普通库与 Android 六份库均拒绝。
+Android 为离线执行，换皮肤的实参另由静态指令核对，没有据此认定手机实测通过。
+
+〔观测〕[严格分组](../tools/player_grid_groups.py)只计独立可比的方法。Linux 1.96 v0 的基线、只改节点、全改
+分别为 305/329、304/328、299/323。只改节点少 `FunctionHistoryRecorder::handle_function_fire_event`。
+全改相对基线少 `FunctionDrawer` 的 `draw`、`remove_function`、`update_function`、`update_function_fade`、
+`update_transform` 与 `GraphwarTickHandler::handle_connected_to_server_event`。
+三库相交的 322 项均为 298 项符合，24 项差异不变。独立匹配消失不能判定方法缺失或一定内联。
+C-46 的 9 个方法和 4 个闭包仍有显式实参差异。
+
+## 1006. 外观页对照的复跑范围
+
+〔观测〕从 `0efc1f05` 的独立玩家树构建。`baseline` 保持基线，`owner` 只打[节点表示补丁](../fixtures/grid_node.patch)，
+`candidate` 读取本节提交中两个模块。Linux 1.99 另有 `video`。两份 1.96 开 v0，Android 1.96 用 r27-beta2，
+1.99 用 r27c。输入文件校验和、引擎、工具链及判据分别在构建和比对脚本内检查或记录。下述 `B` 取新绝对目录，
+`C` 指向已导入自备资源的本地测试客户端。后续源码变化时先把 `PLAYER_GRID_REVISION` 导出为本节提交的 40 位编号。
+
+```bash
+set -euo pipefail
+P=.reference/venv/bin/python
+export PYTHONPATH=re/tools
+for a in linux96v0 linux99 arm96v0 arm99; do
+    bash re/tools/player_grid_build.sh "$a" "$B/$a"
+done
+"$P" re/tools/player_grid_groups.py --check --linux96v0 "$B/linux96v0"
+for a in linux96v0 linux99; do
+    d="$B/$a"
+    "$P" re/tools/owner_grid.py --check --baseline "$d/baseline.so" --player "$d/owner.so" --player "$d/candidate.so"
+    "$P" re/tools/grid_loader_args.py --check --host "$d/baseline.so" --host "$d/owner.so" --direct "$d/candidate.so"
+    "$P" re/tools/grid_host_live.py --check --shared "$d/baseline.so" --shared "$d/owner.so" --direct "$d/candidate.so"
+    for f in baseline owner candidate; do
+        host=shared
+        if [[ $f == candidate ]]; then host=direct; fi
+        "$P" re/tools/grid_callback_order.py --check --normal-only --player "$d/$f.so" --player-host "$host"
+    done
+done
+v="$B/linux99/video.so"
+"$P" re/tools/owner_grid.py --check --player "$v" --video
+"$P" re/tools/grid_loader_args.py --check --direct "$v"
+"$P" re/tools/grid_host_live.py --check --direct "$v"
+for a in arm96v0 arm99; do
+    for f in baseline owner candidate; do
+        host=shared
+        if [[ $f == candidate ]]; then host=direct; fi
+        "$P" re/tools/android_grid.py --check --player "$B/$a/$f.so" --source "$B/$a/$f.rs" --expect-loader "$host"
+    done
+done
+for f in baseline owner candidate video; do
+    cp -a "$C" "$B/client-$f"
+    cp "$B/linux99/$f.so" "$B/client-$f/libgw2_rebuild.so"
+    "$P" re/tools/player_lifetime_scene.py --check --client "$B/client-$f"
+    "$P" re/tools/player_profile_order_scene.py --check --normal-only --client "$B/client-$f"
+done
+"$P" -m unittest test_android_grid test_player_lifetime_scene test_player_profile_binding
+```
+
+〔逐位，限复编〕13 份产物换了构建目录后各自不再逐字节相同。Linux 1.96 v0 两目录的库中含有各自的 Godot 生成文件绝对路径。
+回到更新前的同一路径重新构建，三份库分别和更新前逐字节一致。在第二个目录重复构建，三份也各自相同。
+此处只核对复原端复编，不据此断定路径是跨目录差异的唯一原因，亦未做原版全库相等的主张。
