@@ -1704,54 +1704,7 @@ impl GraphwarLevelManager {
             NOT_STARTED
         }
     }
-}
 
-#[cfg(all(test, not(feature = "player-build")))]
-#[path = "../re/scaffold/unit_tests/graphwar_level_manager.rs"]
-pub(crate) mod tests;
-
-/// Packed 4-byte mode configuration word (`function`, `turn`, `axis`, `time` in little-endian order).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LevelModes {
-    pub mode_word: u32,
-}
-
-impl LevelModes {
-    /// `FunctionMode` byte: `0` = normal `f(x)`, `1` = differential equation (`level_16..=20`).
-    pub fn function(self) -> u8 {
-        (self.mode_word & 0xff) as u8
-    }
-
-    /// `TurnMode` byte: `0` = `SequentialTurns`, `1` = `SimultaneousTurns` (`level_11` and `level_14`).
-    pub fn turn(self) -> u8 {
-        ((self.mode_word >> 8) & 0xff) as u8
-    }
-
-    /// `AxisMode` byte: `3` = `EveryUnit`, `2` = `EveryFive`, `1` = `OnlyMain`, `0` = `NoAxis`.
-    pub fn axis(self) -> u8 {
-        ((self.mode_word >> 16) & 0xff) as u8
-    }
-
-    /// `TimeMode` byte (`5` = `TimerInf` across all 21 campaign levels).
-    pub fn time(self) -> u8 {
-        ((self.mode_word >> 24) & 0xff) as u8
-    }
-}
-
-/// Byte size of [`LevelData`] in 64-bit builds.
-pub const LEVEL_DATA_SIZE: usize = 64;
-
-/// Campaign preview popup entry stored inside [`GraphwarLevelManager`].
-#[repr(C)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LevelData {
-    pub title: String,
-    pub description: String,
-    pub turn_limit: Option<u32>,
-    pub modes: LevelModes,
-}
-
-impl GraphwarLevelManager {
     /// Build the preview entries. Level 10 shows four turns but starts with six.
     pub fn new() -> Self {
         let mut levels = std::collections::HashMap::new();
@@ -1952,4 +1905,49 @@ impl GraphwarLevelManager {
         let key = key.to_owned();
         self.levels.get(&key)
     }
+}
+
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_level_manager.rs"]
+pub(crate) mod tests;
+
+/// Packed 4-byte mode configuration word (`function`, `turn`, `axis`, `time` in little-endian order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LevelModes {
+    pub mode_word: u32,
+}
+
+impl LevelModes {
+    /// `FunctionMode` byte: `0` = normal `f(x)`, `1` = differential equation (`level_16..=20`).
+    pub fn function(self) -> u8 {
+        (self.mode_word & 0xff) as u8
+    }
+
+    /// `TurnMode` byte: `0` = `SequentialTurns`, `1` = `SimultaneousTurns` (`level_11` and `level_14`).
+    pub fn turn(self) -> u8 {
+        ((self.mode_word >> 8) & 0xff) as u8
+    }
+
+    /// `AxisMode` byte: `3` = `EveryUnit`, `2` = `EveryFive`, `1` = `OnlyMain`, `0` = `NoAxis`.
+    pub fn axis(self) -> u8 {
+        ((self.mode_word >> 16) & 0xff) as u8
+    }
+
+    /// `TimeMode` byte (`5` = `TimerInf` across all 21 campaign levels).
+    pub fn time(self) -> u8 {
+        ((self.mode_word >> 24) & 0xff) as u8
+    }
+}
+
+/// Byte size of [`LevelData`] in 64-bit builds.
+pub const LEVEL_DATA_SIZE: usize = 64;
+
+/// Campaign preview popup entry stored inside [`GraphwarLevelManager`].
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelData {
+    pub title: String,
+    pub description: String,
+    pub turn_limit: Option<u32>,
+    pub modes: LevelModes,
 }

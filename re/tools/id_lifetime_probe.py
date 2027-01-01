@@ -112,6 +112,15 @@ def effect_entry_inputs(code: bytes) -> set[str]:
     raise ValueError("No ID allocation call in add_new_effect")
 
 
+def _is_tcp_accept_caller(name: str) -> bool:
+    """Recognize direct v0 methods. The crate disambiguator itself can contain NC."""
+    return name.startswith("_RNvM") and re.search(
+        r"31GraphwarServerConnectionHandler(?:4tick|14add_connection)"
+        r"(?:B[0-9A-Za-z]*_)?(?:\.llvm\.[0-9]+)?\Z",
+        name,
+    ) is not None
+
+
 def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
     """Resolve symbol addresses and caller ranges directly from libgw2_rebuild.so .symtab."""
     data = so_path.read_bytes()
@@ -203,7 +212,7 @@ def resolve_rebuilt_config(so_path: Path, *, wire_only: bool = False) -> dict:
                 {"cat": "event_sub", "start": st_value, "end": st_value + st_size, "tag": "EventHandler"}
             )
             hooks["event_sub_enter"] = st_value
-        elif "31GraphwarServerConnectionHandler4tick" in name and "closure" not in name and "NC" not in name:
+        elif _is_tcp_accept_caller(name):
             caller_ranges.append(
                 {"cat": "tcp_accept", "start": st_value, "end": st_value + st_size, "tag": "ServerConn"}
             )

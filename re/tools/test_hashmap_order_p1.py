@@ -197,9 +197,60 @@ class P1Capture(unittest.TestCase):
         left[3:3] = extra
         with self.assertRaisesRegex(ValueError, "first diff=3") as ctx:
             checked_thread("p1_mid", role, original, rebuilt)
-        for field in ("scope=parse#2", "scope=shot#3", "end=7", "end=4"):
+        for field in ("scope=parse#2", "scope=shot#3", "end=7", "end=4", "server#1 timeline:"):
             self.assertIn(field, str(ctx.exception))
+        self.assertIn("p1_enter.parse#1", str(ctx.exception))
+        self.assertIn("leave", str(ctx.exception))
         self.assertNotIn("PRIVATE", str(ctx.exception))
+
+    def test_texture_loader_not_misclassified_by_stale_level_manager_fuzzy_frame(self):
+        from hashmap_order_analysis import canonical_reb
+
+        stale = (
+            "HashMap<AxisMode, gd::Gd<gd::Texture2D> @ "
+            "<GraphwarTextureLoader>::new::table::<AxisMode, [AxisMode; 4]> <- "
+            "<GraphwarLevelManager>::new"
+        )
+        self.assertEqual(canonical_reb(dict(label=stale, phase="pre_dlopen"), []), "GraphwarTextureLoader::new(axis)")
+        real_lvl = "HashMap<String, LevelData> @ <GraphwarLevelManager>::new"
+        self.assertEqual(canonical_reb(dict(label=real_lvl, phase="pre_dlopen"), []), "GraphwarLevelManager::new")
+
+    def test_overlapping_loader_frames_require_value_type(self):
+        from hashmap_order_analysis import canonical_reb, compare_thread_ledgers, simplify_rebuilt_stack
+
+        level = "<gw2_rebuild::graphwar_level_manager::GraphwarLevelManager>::new"
+        texture = "<gw2_rebuild::graphwar_texture_loader::GraphwarTextureLoader>::new::table::<String>"
+        original = [suite.orig_ev(0, "0x4c9f67", "GraphwarTextureLoader::new")]
+        for owners in ([level, texture], [texture, level]):
+            def observed(value):
+                table = f"<std::collections::hash::map::HashMap<alloc::string::String, {value}>>::new"
+                return suite.reb_ev(0, simplify_rebuilt_stack([table, *owners]))
+
+            lvl = observed("gw2_rebuild::graphwar_level_manager::LevelData")
+            tex = observed("godot_core::obj::gd::Gd<godot_core::gen::classes::texture_2d::re_export::Texture2D>")
+            self.assertEqual(canonical_reb(lvl, []), "GraphwarLevelManager::new")
+            self.assertEqual(compare_thread_ledgers(original, [tex])["diffs"], [])
+            self.assertTrue(compare_thread_ledgers(original, [lvl])["diffs"])
+            self.assertTrue(compare_thread_ledgers(original, [observed("u32")])["diffs"])
+
+    def test_room_timeline_accepts_only_known_tags_and_redacts_payload(self):
+        from hashmap_order_analysis import _case1_cut, _p1_cut
+
+        mock = dict(lifecycle=[
+            dict(seq=1, kind="phase_mark", tag="m1_PRIVATE_before_exit"),
+            dict(seq=2, kind="phase_mark", tag="m1_before_exit"),
+            dict(seq=3, kind="phase_mark", tag="m2_before_exit"),
+        ], wire_frames=[
+            dict(seq=4, role="server#1", dir="rx", phase="m1_exited_to_lobby",
+                 raw='{"ConnectionRemoved":{"reason":"PRIVATE"}}'),
+            dict(seq=5, role="server#2", dir="tx", phase="m2_before_exit",
+                 raw='{"FunctionInfo":{"function":"PRIVATE"}}'),
+        ])
+        self.assertEqual(_p1_cut(mock, "server#1", []),
+                         "server#1 timeline: 2:phase.m1_before_exit 4:server#1.rx.remove")
+        self.assertEqual(_p1_cut(mock, "server#2", []),
+                         "server#2 timeline: 3:phase.m2_before_exit 5:server#2.tx.func_info")
+        self.assertEqual(_case1_cut(mock, []), "case1 observations: 2:exit 4:server#1.rx.remove")
 
 
 if __name__ == "__main__":

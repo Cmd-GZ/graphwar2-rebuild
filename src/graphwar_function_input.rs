@@ -62,14 +62,6 @@ pub const DELETE_TOKEN_TOKENS_AFTER_CARET: [(usize, &[&str]); 4] = [
     ),
 ];
 
-impl GraphwarFunctionInput {
-    /// Extracts a character-indexed substring starting at `start`; `count == 0` reads to the end.
-    fn substr(text: &str, start: usize, count: usize) -> String {
-        let limit = if count == 0 { usize::MAX } else { count };
-        text.chars().skip(start).take(limit).collect()
-    }
-}
-
 // The edit uses the matching substring until the operation finishes.
 #[inline(always)]
 fn token_at_caret(text: &str, caret: usize) -> (usize, Option<String>) {
@@ -162,14 +154,21 @@ const _: () = {
     assert!(size_of::<I>() == 0x80 + 3 * extra);
 };
 
-#[cfg(feature = "gdext-bindings")]
 impl GraphwarFunctionInput {
+    /// Extracts a character-indexed substring starting at `start`; `count == 0` reads to the end.
+    fn substr(text: &str, start: usize, count: usize) -> String {
+        let limit = if count == 0 { usize::MAX } else { count };
+        text.chars().skip(start).take(limit).collect()
+    }
+
+    #[cfg(feature = "gdext-bindings")]
     fn root_node(&self) -> Option<Gd<GraphwarRootNode>> {
         GraphwarNodes::get_node_by_name(self.base().clone().upcast(), "GraphwarRootNode")
     }
 
     // Lazily looks up `OffsetLabel` and `FxTextureButton` from the root window,
     // recalculating font size once when `OffsetLabel` is first found.
+    #[cfg(feature = "gdext-bindings")]
     fn cache_controls(&mut self) {
         if self.offset_label.is_none() {
             self.offset_label = GraphwarNodes::get_node_by_name(
@@ -187,6 +186,7 @@ impl GraphwarFunctionInput {
     }
 
     // Updates `FxTextureButton`'s icon when the function mode changes.
+    #[cfg(feature = "gdext-bindings")]
     fn sync_fx_button(&mut self, mode: FunctionMode, root: &Gd<GraphwarRootNode>) -> bool {
         let Some(button) = self.fx_button.as_mut() else {
             return false;
@@ -208,6 +208,7 @@ impl GraphwarFunctionInput {
         found
     }
 
+    #[cfg(feature = "gdext-bindings")]
     fn connect_input_signal(&mut self, signal: &'static str, handler: &'static str) -> Callable {
         let callable = self.base().callable(handler);
         let _result = if signal == "size_changed" {
@@ -224,22 +225,22 @@ impl GraphwarFunctionInput {
         }
         callable
     }
-}
 
-#[cfg(feature = "gdext-bindings")]
-impl GraphwarFunctionInput {
     /// Queues a deferred `clear` call on the base `LineEdit`.
+    #[cfg(feature = "gdext-bindings")]
     pub(crate) fn clear(&mut self) {
         self.base_mut().call_deferred(finput::CLEAR_METHOD, &[]);
     }
 
     /// Inserts `text` at the caret and queues a deferred `force_update_cb`.
+    #[cfg(feature = "gdext-bindings")]
     pub(crate) fn insert_text_at_caret(&mut self, text: &str) {
         self.base_mut().insert_text_at_caret(text);
         self.base_mut().call_deferred(REFRESH_METHOD, &[]);
     }
 
     /// Queues `n` deferred `delete_char_at_caret` calls on the base `LineEdit`.
+    #[cfg(feature = "gdext-bindings")]
     fn delete_chars_at_caret(&mut self, n: usize) {
         for _ in 0..n {
             self.base_mut().call_deferred(finput::BACKSPACE_METHOD, &[]);
@@ -247,6 +248,7 @@ impl GraphwarFunctionInput {
     }
 
     /// Deletes the function token (or character) immediately before the caret.
+    #[cfg(feature = "gdext-bindings")]
     pub(crate) fn delete_token_at_caret(&mut self) {
         let col = usize::try_from(self.base().get_caret_column()).unwrap();
         let text = self.base().get_text().to_string();
@@ -255,6 +257,7 @@ impl GraphwarFunctionInput {
     }
 
     /// Moves the caret one function token (or character) to the right.
+    #[cfg(feature = "gdext-bindings")]
     pub(crate) fn move_caret_right(&mut self) {
         let col = usize::try_from(self.base().get_caret_column()).unwrap();
         let text = self.base().get_text().to_string();
@@ -264,6 +267,7 @@ impl GraphwarFunctionInput {
     }
 
     /// Advances the caret past the next token and queues `n` deferred backspace calls.
+    #[cfg(feature = "gdext-bindings")]
     pub(crate) fn delete_token_after_caret(&mut self) {
         let col = usize::try_from(self.base().get_caret_column()).unwrap();
         let text = self.base().get_text().to_string();
@@ -276,6 +280,7 @@ impl GraphwarFunctionInput {
     }
 
     /// Moves the caret one function token (or character) to the left.
+    #[cfg(feature = "gdext-bindings")]
     pub(crate) fn move_caret_left(&mut self) {
         let col = usize::try_from(self.base().get_caret_column()).unwrap();
         if col != 0 {
@@ -287,13 +292,39 @@ impl GraphwarFunctionInput {
     }
 
     /// Moves the caret to column `0`.
+    #[cfg(feature = "gdext-bindings")]
     pub(crate) fn move_caret_home(&mut self) {
         self.base_mut().set_caret_column(0);
     }
 
+    /// Moves the caret to the end of the current text.
+    #[cfg(feature = "gdext-bindings")]
+    pub fn move_caret_end(&mut self) {
+        let end = self.base().get_text().to_string().chars().count() as i32;
+        self.base_mut().set_caret_column(end);
+    }
+
     /// Installs or replaces the text-update callback.
+    #[cfg(feature = "gdext-bindings")]
     pub fn set_update_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
         self.update_callback = Some(callback);
+    }
+
+    /// Installs or replaces the button/submit command callback.
+    #[cfg(feature = "gdext-bindings")]
+    pub fn set_button_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
+        self.button_callback = Some(callback);
+    }
+
+    /// Computes and applies the `font_size` theme override on this `LineEdit`.
+    #[cfg(feature = "gdext-bindings")]
+    fn update_sizes(&mut self) {
+        let byte_len = self.base().get_text().to_string().len();
+        let input_width = self.base().get_size().x;
+        let viewport_width = self.base().get_viewport_rect().size.x;
+        let font_size = finput::font_size_for_len(byte_len, input_width, viewport_width);
+        self.base_mut()
+            .add_theme_font_size_override("font_size", font_size);
     }
 }
 
@@ -324,17 +355,6 @@ impl GraphwarFunctionInput {
         #[cfg(not(feature = "player-build"))]
         self.diag_inc_size_changed();
         self.update_sizes();
-    }
-
-    /// Installs or replaces the button/submit command callback.
-    pub fn set_button_callback(&mut self, callback: Box<dyn FnMut(&str)>) {
-        self.button_callback = Some(callback);
-    }
-
-    /// Moves the caret to the end of the current text.
-    pub fn move_caret_end(&mut self) {
-        let end = self.base().get_text().to_string().chars().count() as i32;
-        self.base_mut().set_caret_column(end);
     }
 
     /// Handles `LineEdit::text_submitted` by dispatching `"fire"` and reclaiming focus.
@@ -410,16 +430,6 @@ impl GraphwarFunctionInput {
         }
         label.push(' ');
         offset.set_text(&label);
-    }
-
-    /// Computes and applies the `font_size` theme override on this `LineEdit`.
-    fn update_sizes(&mut self) {
-        let byte_len = self.base().get_text().to_string().len();
-        let input_width = self.base().get_size().x;
-        let viewport_width = self.base().get_viewport_rect().size.x;
-        let font_size = finput::font_size_for_len(byte_len, input_width, viewport_width);
-        self.base_mut()
-            .add_theme_font_size_override("font_size", font_size);
     }
 }
 

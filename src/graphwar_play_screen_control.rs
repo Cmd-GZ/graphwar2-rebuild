@@ -630,10 +630,7 @@ impl GraphwarPlayScreenControl {
             label.pop();
         }
     }
-}
 
-#[cfg(feature = "gdext-bindings")]
-impl GraphwarPlayScreenControl {
     pub fn enable_replay_buttons(&mut self) {
         GraphwarNodes::get_node_by_name::<Control>(self.root_node.clone(), "LeftButtonGrid")
             .unwrap()
@@ -695,10 +692,7 @@ impl GraphwarPlayScreenControl {
             self.show_names_button.set_button_icon(&tex);
         }
     }
-}
 
-#[cfg(feature = "gdext-bindings")]
-impl GraphwarPlayScreenControl {
     /// Returns `(field_name, byte_offset, byte_size)` for all 15 original-aligned fields.
     pub const fn field_layout() -> [(&'static str, usize, usize); 15] {
         use std::mem::{offset_of, size_of};

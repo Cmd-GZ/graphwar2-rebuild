@@ -45,6 +45,26 @@ class EffectArguments(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unknown add_new_effect"):
                 probe.effect_type_arg(unknown)
 
+    def test_tcp_accept_caller_matches_split_and_inlined_methods(self):
+        self.assertTrue(probe._is_tcp_accept_caller(
+            "_RNvMNtCs_11gw2_rebuild34graphwar_server_connection_handlerNtB2_31GraphwarServerConnectionHandler14add_connectionB4_"
+        ))
+        self.assertTrue(probe._is_tcp_accept_caller(
+            "_RNvMNtCs_11gw2_rebuild34graphwar_server_connection_handlerNtB2_31GraphwarServerConnectionHandler4tickB4_"
+        ))
+        # NC can be part of a base-62 crate disambiguator, including on a direct method.
+        direct = ("_RNvMNtCs3PNCVJLV6dR_11gw2_rebuild34graphwar_server_connection_handler"
+                  "NtB2_31GraphwarServerConnectionHandler14add_connectionB4_")
+        self.assertTrue(probe._is_tcp_accept_caller(direct))
+        self.assertTrue(probe._is_tcp_accept_caller(direct + ".llvm.12"))
+        for non_match in (
+            direct.replace("Cs3PNC", "Cs3PQy") + "9child_fn",
+            "_RNvMNtCs_11gw2_rebuild34graphwar_server_connection_handlerNtB2_31GraphwarServerConnectionHandler4tickNCNv0_",
+            "_RNvMNtCs_11gw2_rebuild34graphwar_server_connection_handlerNtB2_31GraphwarServerConnectionHandler14add_connection_closure",
+            "_RNvMNtCs_11gw2_rebuild34graphwar_server_connection_handlerNtB2_31GraphwarServerConnectionHandler14receive_eventsB4_",
+        ):
+            self.assertFalse(probe._is_tcp_accept_caller(non_match))
+
 
 class EvidenceTests(unittest.TestCase):
     @classmethod

@@ -606,9 +606,14 @@ def canonical_reb(e: dict, prev_tags: list[str]) -> str:
         return "GraphwarBackend::new"
     if "EffectData" in lbl and "EffectDrawer" not in lbl:
         return "EffectDrawer::clear(groups)"
-    if "<GraphwarLevelManager>::new" in lbl:
-        return "GraphwarLevelManager::new"
     if "GraphwarTextureLoader" in lbl:
+        # Either owner can survive as a stale stack frame. Their String keys
+        # overlap, but LevelData and texture handles have distinct value types.
+        if "<GraphwarLevelManager>::new" in lbl:
+            if mtype == "HashMap<String, LevelData>":
+                return "GraphwarLevelManager::new"
+            if not re.fullmatch(r"HashMap<\w+, (?:gd::)?Gd<(?:gd::)?Texture2D>{1,3}", mtype):
+                return "REB_TEX:ambiguous"
         for key_pat, tag_suffix in (
             ("ViewFunctionMode", "view"),
             ("AxisMode", "axis"),
@@ -623,6 +628,8 @@ def canonical_reb(e: dict, prev_tags: list[str]) -> str:
             if key_pat in mtype:
                 return f"GraphwarTextureLoader::new({tag_suffix})"
         return f"REB_TEX:{lbl[:70]}"
+    if "<GraphwarLevelManager>::new" in lbl:
+        return "GraphwarLevelManager::new"
     if "HashMap<u32, f64>" in mtype:
         return "EntityDrawer::init#0(closing_ticks)"
     if "EntityDrawer" in lbl and "IControl>::init" in lbl:
@@ -977,7 +984,7 @@ def _case1_cut(data: dict, events: list[dict]) -> str:
         elif row.get("kind") == "server_leave" and row.get("role") == "server#1":
             add(row, "leave")
     for row in data.get("wire_frames", []):
-        if row.get("phase") not in ("m1_play_active", "m1_before_exit"):
+        if row.get("phase") not in ("m1_play_active", "m1_before_exit", "m1_exited_to_lobby"):
             continue
         role, direction, raw = row.get("role"), row.get("dir"), row.get("raw")
         if role not in ("main", "server#1") or direction not in ("tx", "rx") or not isinstance(raw, str):
@@ -988,6 +995,57 @@ def _case1_cut(data: dict, events: list[dict]) -> str:
     for row in events[-5:]:
         add(row, f"map#{row['ordinal']}")
     return "case1 observations: " + (" ".join(f"{seq}:{text}" for seq, text in sorted(points)) or "none")
+
+
+def _p1_cut(data: dict, role: str, events: list[dict]) -> str:
+    """Keep only redacted server input, disconnect, and parse/shot milestones for p1_mid."""
+    room = role.partition("@")[0]
+    prefix = "m1_" if room == "server#1" else ("m2_" if room == "server#2" else "")
+    points = []
+
+    def add(row, text):
+        seq = row.get("seq")
+        if type(seq) is int and 0 <= seq < 2**32:
+            points.append((seq, text))
+
+    for row in data.get("lifecycle", []):
+        kind = row.get("kind")
+        if kind == "phase_mark":
+            tag = row.get("tag")
+            if prefix and _p1_phase(tag) != "other" and tag.startswith(prefix) and tag.endswith(
+                ("_start_pressed", "_play_active", "_before_exit", "_exited_to_lobby")
+            ):
+                add(row, f"phase.{tag}")
+        elif row.get("role") == room and kind in ("p1_enter", "p1_leave", "server_leave"):
+            if kind == "server_leave":
+                add(row, "leave")
+            else:
+                scope = row.get("scope")
+                sk = scope.get("kind") if isinstance(scope, dict) and scope.get("kind") in ("parse", "shot") else "unknown"
+                sc = scope.get("call") if isinstance(scope, dict) and type(scope.get("call")) is int else 0
+                add(row, f"{kind}.{sk}#{sc}")
+
+    wire_tags = (
+        ("FunctionUpdateRequest", "update"),
+        ("FunctionFireRequest", "fire"),
+        ("ConnectionRemoved", "remove"),
+        ("GameStateInfo", "state"),
+        ("FunctionInfo", "func_info"),
+        ("FunctionFire", "func_fire"),
+    )
+    for row in data.get("wire_frames", []):
+        if row.get("role") != room:
+            continue
+        direction, raw = row.get("dir"), row.get("raw")
+        if direction not in ("tx", "rx") or not isinstance(raw, str):
+            continue
+        for token, short in wire_tags:
+            if raw.startswith('{"' + token + '":'):
+                add(row, f"{room}.{direction}.{short}")
+                break
+    for row in events[-8:]:
+        add(row, f"map#{row['ordinal']}")
+    return f"{room} timeline: " + (" ".join(f"{seq}:{text}" for seq, text in sorted(points)) or "none")
 
 
 def checked_thread(name: str, role: str, orig: dict, reb: dict) -> dict:
@@ -1012,8 +1070,11 @@ def checked_thread(name: str, role: str, orig: dict, reb: dict) -> dict:
         ):
             expanded = expand_canonical(side, events)
             lines.append(f"{side} count={len(expanded)} sha={digest}")
+            side_data = orig if side == "original" else reb
             if name == "p3_bot_case1" and role == "server#1":
-                lines.append(_case1_cut(orig if side == "original" else reb, events))
+                lines.append(_case1_cut(side_data, events))
+            elif p1_tail:
+                lines.append(_p1_cut(side_data, role, events))
             # A single write can cover several constructors. Locate its site
             # by expanded ordinal, without including payloads from the session.
             start, stop = max(0, first - 2), len(expanded) if p1_tail else first + 12

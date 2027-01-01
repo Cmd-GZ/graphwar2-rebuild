@@ -15,7 +15,7 @@ import struct
 from pathlib import Path
 
 import parse_matrix as matrix
-from linux_oracle import ROOT, REPO_ROOT, SHA256
+from linux_oracle import REPO_ROOT, SHA256
 
 
 STEAM_LIBM_SHA = '5461e535328078fb72f25f7ca2bf36bc71c415bbf573ccdfa289a7b796ddfdd3'
@@ -43,10 +43,10 @@ def isolated_image(path, libm):
 
 
 class Math:
-    def __init__(self, *, libm231=None):
+    def __init__(self, *, libm231=None, image=None):
         if platform.system() != 'Linux' or platform.machine() != 'x86_64':
             raise SystemExit('requires Linux x86-64')
-        path = REPO_ROOT / '.reference/upstream/libgraphwarrust.so'
+        path = Path(image) if image is not None else REPO_ROOT / '.reference/upstream/libgraphwarrust.so'
         if hashlib.sha256(path.read_bytes()).hexdigest() != SHA256:
             raise SystemExit('unsupported libgraphwarrust.so')
         self.lib = ct.CDLL(str(path)) if libm231 is None else isolated_image(path, libm231)

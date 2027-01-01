@@ -141,6 +141,55 @@ function safeUtf8(ptr, len) {{
   try {{ return ptr.readUtf8String(len); }} catch (e) {{ return ''; }}
 }}
 
+const KNOWN_MODS = new Set([
+  'libgw2_rebuild.so', 'libgraphwarrust.so', 'Graphwar.x86_64',
+  'Godot_v4.7.2-stable_linux.x86_64', 'libc.so.6', 'libm.so.6',
+  'libgcc_s.so.1', 'libstdc++.so.6', 'ld-linux-x86-64.so.2',
+]);
+function redactAddr(addr) {{
+  if (!addr || addr.isNull()) return 'null';
+  try {{
+    const m = Process.findModuleByAddress(addr);
+    if (!m) {{
+      const r = Process.findRangeByAddress(addr);
+      return r ? ('anonymous+' + addr.sub(r.base).toString()) : 'unmapped';
+    }}
+    let name = m.name || '';
+    if (/^(?:memfd:)?frida-agent(?:-64)?\\.so$/.test(name)) name = 'frida-agent';
+    else if (!KNOWN_MODS.has(name)) name = 'other-file';
+    return name + '+' + addr.sub(m.base).toString();
+  }} catch (e) {{
+    return 'unknown';
+  }}
+}}
+Process.setExceptionHandler(details => {{
+  try {{
+    const tid = Process.getCurrentThreadId();
+    const frames = [];
+    try {{
+      const bt = Thread.backtrace(details.context, Backtracer.ACCURATE);
+      for (let i = 0; i < bt.length && frames.length < 12; i++) frames.push(redactAddr(bt[i]));
+    }} catch (_) {{}}
+    let mem = null;
+    if (details.memory) {{
+      const a = details.memory.address;
+      const cls = (!a || a.isNull()) ? 'null' : (a.compare(ptr(0x10000)) < 0 ? 'near-null' : 'non-null');
+      mem = {{ op: details.memory.operation || 'unknown', addr_class: cls }};
+    }}
+    send({{
+      kind: 'exception',
+      type: String(details.type || 'unknown'),
+      tid: tid,
+      role: roleOf(tid),
+      phase: currentPhase,
+      pc: redactAddr(details.address),
+      mem: mem,
+      frames: frames,
+    }});
+  }} catch (_) {{}}
+  return false;
+}});
+
 {setup}
 function attachLibrary(mod) {{
   if (attached) return;
@@ -595,6 +644,12 @@ def _exec_maps(pid: int) -> list:
     return spans
 
 
+# A reported fault makes a run inconclusive even if the child later sends
+# final_trace. This is not evidence that the process terminated abnormally.
+_FAULTS = {"abort", "access-violation", "illegal-instruction", "stack-overflow", "arithmetic"}
+_EXCEPTION_MODULES = _MODULES | {"frida-agent", "other-file", "anonymous"}
+
+
 class _FailureContext:
     def __init__(self, scenario_name):
         self.marks = _SKIP_MARKS if scenario_name == "p4_same_room_skip" else _MARKS
@@ -609,10 +664,56 @@ class _FailureContext:
         )
         self.maps, self.snapshot = [], "unavailable"
         self.frames = []
+        self.exception = None
+
+    def record_exception(self, payload):
+        if not isinstance(payload, dict):
+            return
+        kind = payload.get("type")
+        kind = kind if kind in (
+            "abort", "access-violation", "guard-page", "illegal-instruction",
+            "stack-overflow", "arithmetic", "breakpoint", "single-step", "system",
+        ) else "unknown"
+        if self.exception is not None and (self.exception["type"] in _FAULTS or kind not in _FAULTS):
+            return
+        role = payload.get("role")
+        if not (isinstance(role, str) and re.fullmatch(r"(?:main|server#\d+|search#\d+|tid:\d+)", role)):
+            role = "unknown"
+        phase = payload.get("phase")
+        if not (isinstance(phase, str) and (phase == "pre_dlopen" or phase in self.marks)):
+            phase = "unknown"
+
+        def known_location(value):
+            if not isinstance(value, str):
+                return False
+            if value in ("null", "unknown", "unmapped"):
+                return True
+            module, _, offset = value.partition("+")
+            return module in _EXCEPTION_MODULES and re.fullmatch(r"0x[0-9a-f]{1,16}", offset) is not None
+
+        pc = payload.get("pc")
+        pc = pc if known_location(pc) else "unknown"
+        mem = payload.get("mem")
+        mem_text = None
+        if isinstance(mem, dict):
+            op = mem.get("op")
+            op = op if op in ("read", "write", "execute") else "unknown"
+            ac = mem.get("addr_class")
+            ac = ac if ac in ("null", "near-null", "non-null") else "unknown"
+            mem_text = f"{op}:{ac}"
+        raw_frames = payload.get("frames")
+        bt = []
+        if isinstance(raw_frames, list):
+            for entry in raw_frames[:12]:
+                if known_location(entry):
+                    bt.append(entry)
+        self.exception = dict(type=kind, role=role, phase=phase, pc=pc, mem=mem_text, frames=bt)
 
     @property
     def diagnostic_failed(self):
-        return self.first_error is not None
+        return self.first_error is not None or (
+            self.exception is not None and self.exception["type"] in _FAULTS
+        )
 
     def feed(self, pid, fd, data):
         # stdout and stderr can interleave in the middle of a marker or frame.
@@ -646,15 +747,19 @@ class _FailureContext:
             if fd == 1 and line.startswith("PHASE_MARK ") and line[11:] in self.marks:
                 self.mark = line[11:]
                 self.stdout_marks.append(self.mark)
-                if self.mark == "boot_ready" and self.signal is None:
+                if (self.mark == "boot_ready" or not self.maps) and self.signal is None:
                     self._snapshot(pid, self.mark)
             match = re.fullmatch(r"(?:\w+: )?(?:Program crashed )?with signal (\d{1,2})", line.strip())
             if match and self.signal is None:
                 self.signal = int(match[1])
                 self._snapshot(pid, "signal")
             elif len(self.frames) < 12 and line.lstrip().startswith("["):
-                # Even Godot's '<unknown module>+...' may be an absolute PC.
-                frame = re.fullmatch(r"\s*\[(\d{1,3})\] .* - \[0x([\da-fA-F]{1,16})\]\s*", line)
+                # Match both unsymbolized (`- [0x...]`) and symbolized (`[N] <hex> (<mod>+<off>) - <sym>`)
+                # Godot 4.7.2 crash lines, always resolving via /proc/<pid>/maps without echoing paths.
+                frame = (
+                    re.fullmatch(r"\s*\[(\d{1,3})\] .* - \[0x([\da-fA-F]{1,16})\]\s*", line)
+                    or re.fullmatch(r"\s*\[(\d{1,3})\] (?:0x)?([\da-fA-F]{4,16}) \([^)]*\) - .+", line)
+                )
                 if frame:
                     pc = int(frame[2], 16)
                     location = next((f"{name}+{pc - base:#x}" for lo, hi, name, base in self.maps
@@ -677,7 +782,13 @@ class _FailureContext:
             except ValueError:
                 kind = "unknown"
             status = f"with signal {self.signal} ({kind})"
-        return f"{status} maps={self.snapshot} frames=[{', '.join(self.frames)}]"
+        base = f"{status} maps={self.snapshot} frames=[{', '.join(self.frames)}]"
+        if self.exception is not None:
+            ex = self.exception
+            mem = f",mem={ex['mem']}" if ex["mem"] else ""
+            bt = ", ".join(ex["frames"])
+            return f"{base} exception={ex['type']}@{ex['pc']}(role={ex['role']},phase={ex['phase']}{mem},bt=[{bt}])"
+        return base
 
 
 def run_traced(
@@ -850,6 +961,9 @@ def run_traced(
                     p = message.get("payload")
                     if rematch_polygons and isinstance(p, dict) and p.get("kind") in ("drawer", "rejection"):
                         draw_events.append(p)
+                    if isinstance(p, dict) and p.get("kind") == "exception":
+                        context.record_exception(p)
+                        return
                     if isinstance(p, dict) and p.get("kind") == "final_trace":
                         if done_evt.is_set():
                             script_errors.append("duplicate final trace")

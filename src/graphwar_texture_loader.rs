@@ -129,10 +129,6 @@ pub enum ChatTextures {
     ClosedUnread = 2,
 }
 
-impl ChatTextures {
-    pub const ALL: [Self; 3] = [Self::ClosedNoUnread, Self::Open, Self::ClosedUnread];
-}
-
 #[cfg(feature = "gdext-bindings")]
 /// Owns twelve texture maps and six directly loaded icons.
 #[derive(Debug)]
@@ -301,6 +297,10 @@ impl GraphwarTextureLoader {
     pub fn get_empty_set_texture(&self) -> Gd<Texture2D> {
         self.empty_set.clone()
     }
+}
+
+impl ChatTextures {
+    pub const ALL: [Self; 3] = [Self::ClosedNoUnread, Self::Open, Self::ClosedUnread];
 }
 
 /// Icon stem used for tie endgame popups (`add_tie_icon`).

@@ -254,10 +254,6 @@ const _: () = {
 
 #[cfg(feature = "gdext-bindings")]
 impl GraphwarPlane {
-    fn obstacle_partial_update_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
-        self.partial_updates.push(gp::queued_obstacle_rect(event));
-    }
-
     #[cfg(not(feature = "player-build"))]
     pub(crate) fn diag_key(&self) -> usize {
         self as *const Self as usize
@@ -284,11 +280,62 @@ impl GraphwarPlane {
         let overview = crate::graphwar_draw_util::GraphwarDrawUtil::get_team_overview(client);
         crate::entity_drawer::team_mirror(overview.packed())
     }
+
+    /// Marks `EntityDrawer` dirty so entity visuals rebuild on the next frame.
+    pub fn update_entities(&mut self) {
+        self.entity_drawer.bind_mut().kernel_dirty = true;
+    }
+
+    /// Resets entities, active effect groups, function curves, and obstacle dirty regions.
+    pub fn clear_state(&mut self) {
+        self.update_entities();
+        self.effect_drawer.bind_mut().clear_state();
+        self.function_drawer.clear_functions();
+        #[cfg(not(feature = "player-build"))]
+        self.diag_clear_probe_functions();
+        gp::reset_partial_updates(&mut self.partial_updates);
+    }
+
+    fn draw_border(canvas: &mut Control) {
+        let rect = Rect2::new(
+            Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
+            Vector2::new(gp::BOARD_RECT.2, gp::BOARD_RECT.3),
+        );
+        let color = Color::from_rgba(
+            gp::BOARD_COLOR.0,
+            gp::BOARD_COLOR.1,
+            gp::BOARD_COLOR.2,
+            gp::BOARD_COLOR.3,
+        );
+        canvas
+            .draw_rect_ex(rect, color)
+            .filled(gp::BOARD_FILLED)
+            .width(gp::BOARD_WIDTH)
+            .antialiased(gp::BOARD_ANTIALIASED)
+            .done();
+    }
+
+    fn apply_update_transform(&mut self, (x, y): (f32, f32), s: f32, flip: bool) {
+        #[cfg(not(feature = "player-build"))]
+        self.diag_record_transform((x as f64, y as f64, s as f64, flip));
+        self.function_drawer.update_transform(x, y, s, flip);
+    }
+
+    fn sync_live_drawer_sizes(&mut self) {
+        let size = self.base().get_size();
+        self.axis_drawer.set_size(size);
+        self.entity_drawer.set_size(size);
+        self.effect_drawer.set_size(size);
+    }
 }
 
 #[cfg(feature = "gdext-bindings")]
 #[godot_api]
 impl GraphwarPlane {
+    fn obstacle_partial_update_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
+        self.partial_updates.push(gp::queued_obstacle_rect(event));
+    }
+
     #[cfg(not(feature = "player-build"))]
     pub fn entity_drawer(&self) -> Gd<EntityDrawer> {
         self.entity_drawer.clone()
@@ -598,56 +645,6 @@ impl IControl for GraphwarPlane {
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 include!("../re/scaffold/graphwar_plane_diagnostics.rs");
-
-#[cfg(feature = "gdext-bindings")]
-impl GraphwarPlane {
-    /// Marks `EntityDrawer` dirty so entity visuals rebuild on the next frame.
-    pub fn update_entities(&mut self) {
-        self.entity_drawer.bind_mut().kernel_dirty = true;
-    }
-
-    /// Resets entities, active effect groups, function curves, and obstacle dirty regions.
-    pub fn clear_state(&mut self) {
-        self.update_entities();
-        self.effect_drawer.bind_mut().clear_state();
-        self.function_drawer.clear_functions();
-        #[cfg(not(feature = "player-build"))]
-        self.diag_clear_probe_functions();
-        gp::reset_partial_updates(&mut self.partial_updates);
-    }
-
-    fn draw_border(canvas: &mut Control) {
-        let rect = Rect2::new(
-            Vector2::new(gp::BOARD_RECT.0, gp::BOARD_RECT.1),
-            Vector2::new(gp::BOARD_RECT.2, gp::BOARD_RECT.3),
-        );
-        let color = Color::from_rgba(
-            gp::BOARD_COLOR.0,
-            gp::BOARD_COLOR.1,
-            gp::BOARD_COLOR.2,
-            gp::BOARD_COLOR.3,
-        );
-        canvas
-            .draw_rect_ex(rect, color)
-            .filled(gp::BOARD_FILLED)
-            .width(gp::BOARD_WIDTH)
-            .antialiased(gp::BOARD_ANTIALIASED)
-            .done();
-    }
-
-    fn apply_update_transform(&mut self, (x, y): (f32, f32), s: f32, flip: bool) {
-        #[cfg(not(feature = "player-build"))]
-        self.diag_record_transform((x as f64, y as f64, s as f64, flip));
-        self.function_drawer.update_transform(x, y, s, flip);
-    }
-
-    fn sync_live_drawer_sizes(&mut self) {
-        let size = self.base().get_size();
-        self.axis_drawer.set_size(size);
-        self.entity_drawer.set_size(size);
-        self.effect_drawer.set_size(size);
-    }
-}
 
 #[cfg(all(feature = "gdext-bindings", test, not(feature = "player-build")))]
 mod d1_tests {

@@ -160,75 +160,7 @@ impl GraphwarShotCalculator {
         out.push_str(&Self::calculate_function_offset_str(text, start, flip));
         out
     }
-}
 
-#[cfg(all(test, not(feature = "player-build")))]
-#[path = "../re/scaffold/unit_tests/graphwar_shot_calculator__correction_tests.rs"]
-mod correction_tests;
-
-#[cfg(all(test, not(feature = "player-build")))]
-#[path = "../re/scaffold/unit_tests/graphwar_shot_calculator__denom_truth_tests.rs"]
-mod denom_truth_tests;
-
-/// Sampled trajectory for an active shooter on the current turn.
-#[derive(Debug)]
-#[repr(C)]
-pub(crate) struct FunctionResult {
-    points: Vec<Vector2D<f64>>,
-    owner: u32,
-    flip: bool,
-}
-
-/// Outcome record produced by [`GraphwarShotCalculator::calculate_shot_results`].
-#[derive(Debug, Clone, PartialEq)]
-pub enum GraphwarShotResult {
-    /// Final (possibly obstacle-truncated) trajectory points for `owner`.
-    Path { points: Vec<Vector2D<f64>>, owner: u32, flip: bool },
-    /// Point index and coordinates where `owner`'s shot struck the obstacle mask.
-    Obstacle { x: f64, y: f64, owner: u32, index: u32 },
-    /// Earliest point index along any shot that hit `target`.
-    Hit { target: u32, index: u32 },
-    /// Closest distance to `target` within its x-span when `owner`'s shot missed it.
-    Miss { distance: f64, owner: u32, target: u32 },
-    /// Number of obstacle mask points traversed by `owner` prior to the earliest global hit index.
-    Count { owner: u32, count: u32 },
-}
-
-impl FunctionResult {
-    /// Binary-searches to the target's near horizontal bound and scans through the far bound for a hit.
-    fn probe(&self, target: u32, PosDef { pos_x: x, pos_y: y, radius }: PosDef) -> GraphwarShotResult {
-        let (near, far) = if self.flip { (x + radius, x - radius) } else { (x - radius, x + radius) };
-        let before = |a, b| if self.flip { a > b } else { a < b };
-        let mut lo = 0;
-        let mut hi = self.points.len().saturating_sub(1);
-        while hi > lo + 1 {
-            let mid = (lo + hi) >> 1;
-            let px = self.points[mid].x;
-            if before(px, near) {
-                lo = mid;
-            } else if px == near {
-                lo = mid;
-                break;
-            } else {
-                hi = mid;
-            }
-        }
-        let mut distance = f64::MAX;
-        for (i, point) in self.points.iter().enumerate().skip(lo) {
-            if before(far, point.x) {
-                break;
-            }
-            let d = sqrt_sumsq(point.x - x, point.y - y);
-            if radius > d {
-                return GraphwarShotResult::Hit { target, index: u32::try_from(i).unwrap() };
-            }
-            distance = distance.min(d);
-        }
-        GraphwarShotResult::Miss { distance, owner: self.owner, target }
-    }
-}
-
-impl GraphwarShotCalculator {
     /// Sorts target contacts so hits precede misses ordered by point index, and retains only the earliest hit per target.
     #[must_use]
     pub(crate) fn remove_duplicate_hits(mut contacts: Vec<GraphwarShotResult>) -> Vec<GraphwarShotResult> {
@@ -361,6 +293,72 @@ impl GraphwarShotCalculator {
             Path { points, owner, flip }
         }));
         out
+    }
+}
+
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_shot_calculator__correction_tests.rs"]
+mod correction_tests;
+
+#[cfg(all(test, not(feature = "player-build")))]
+#[path = "../re/scaffold/unit_tests/graphwar_shot_calculator__denom_truth_tests.rs"]
+mod denom_truth_tests;
+
+/// Sampled trajectory for an active shooter on the current turn.
+#[derive(Debug)]
+#[repr(C)]
+pub(crate) struct FunctionResult {
+    points: Vec<Vector2D<f64>>,
+    owner: u32,
+    flip: bool,
+}
+
+/// Outcome record produced by [`GraphwarShotCalculator::calculate_shot_results`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum GraphwarShotResult {
+    /// Final (possibly obstacle-truncated) trajectory points for `owner`.
+    Path { points: Vec<Vector2D<f64>>, owner: u32, flip: bool },
+    /// Point index and coordinates where `owner`'s shot struck the obstacle mask.
+    Obstacle { x: f64, y: f64, owner: u32, index: u32 },
+    /// Earliest point index along any shot that hit `target`.
+    Hit { target: u32, index: u32 },
+    /// Closest distance to `target` within its x-span when `owner`'s shot missed it.
+    Miss { distance: f64, owner: u32, target: u32 },
+    /// Number of obstacle mask points traversed by `owner` prior to the earliest global hit index.
+    Count { owner: u32, count: u32 },
+}
+
+impl FunctionResult {
+    /// Binary-searches to the target's near horizontal bound and scans through the far bound for a hit.
+    fn probe(&self, target: u32, PosDef { pos_x: x, pos_y: y, radius }: PosDef) -> GraphwarShotResult {
+        let (near, far) = if self.flip { (x + radius, x - radius) } else { (x - radius, x + radius) };
+        let before = |a, b| if self.flip { a > b } else { a < b };
+        let mut lo = 0;
+        let mut hi = self.points.len().saturating_sub(1);
+        while hi > lo + 1 {
+            let mid = (lo + hi) >> 1;
+            let px = self.points[mid].x;
+            if before(px, near) {
+                lo = mid;
+            } else if px == near {
+                lo = mid;
+                break;
+            } else {
+                hi = mid;
+            }
+        }
+        let mut distance = f64::MAX;
+        for (i, point) in self.points.iter().enumerate().skip(lo) {
+            if before(far, point.x) {
+                break;
+            }
+            let d = sqrt_sumsq(point.x - x, point.y - y);
+            if radius > d {
+                return GraphwarShotResult::Hit { target, index: u32::try_from(i).unwrap() };
+            }
+            distance = distance.min(d);
+        }
+        GraphwarShotResult::Miss { distance, owner: self.owner, target }
     }
 }
 

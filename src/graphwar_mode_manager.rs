@@ -39,32 +39,6 @@ pub enum TimeMode {
     TimerInf = 5,
 }
 
-impl TimeMode {
-    /// Returns the turn duration in seconds, or `None` for unlimited turns (`TimerInf`).
-    pub const fn seconds(self) -> Option<u32> {
-        match self {
-            TimeMode::Timer30s => Some(30),
-            TimeMode::Timer1m => Some(60),
-            TimeMode::Timer2m => Some(120),
-            TimeMode::Timer3m => Some(180),
-            TimeMode::Timer5m => Some(300),
-            TimeMode::TimerInf => None,
-        }
-    }
-
-    /// Returns the Godot resource path for this time mode's UI icon.
-    pub const fn icon(self) -> &'static str {
-        match self {
-            TimeMode::Timer30s => "res://turn_30s.svg",
-            TimeMode::Timer1m => "res://turn_1m.svg",
-            TimeMode::Timer2m => "res://turn_2m.svg",
-            TimeMode::Timer3m => "res://turn_3m.svg",
-            TimeMode::Timer5m => "res://turn_5m.svg",
-            TimeMode::TimerInf => "res://turn_inf.svg",
-        }
-    }
-}
-
 /// Module holding the current time, axis, and function modes for a match.
 ///
 /// Turn ordering (`TurnMode`) is owned separately by `GraphwarTurnManager`.
@@ -183,6 +157,32 @@ impl GraphwarModeManager {
         self.event_queue.borrow_mut().add_event(GraphwarEvent::TimeModeInfo(ge::TimeModeInfoEvent {
             time_mode: self.time_mode,
         }));
+    }
+}
+
+impl TimeMode {
+    /// Returns the turn duration in seconds, or `None` for unlimited turns (`TimerInf`).
+    pub const fn seconds(self) -> Option<u32> {
+        match self {
+            TimeMode::Timer30s => Some(30),
+            TimeMode::Timer1m => Some(60),
+            TimeMode::Timer2m => Some(120),
+            TimeMode::Timer3m => Some(180),
+            TimeMode::Timer5m => Some(300),
+            TimeMode::TimerInf => None,
+        }
+    }
+
+    /// Returns the Godot resource path for this time mode's UI icon.
+    pub const fn icon(self) -> &'static str {
+        match self {
+            TimeMode::Timer30s => "res://turn_30s.svg",
+            TimeMode::Timer1m => "res://turn_1m.svg",
+            TimeMode::Timer2m => "res://turn_2m.svg",
+            TimeMode::Timer3m => "res://turn_3m.svg",
+            TimeMode::Timer5m => "res://turn_5m.svg",
+            TimeMode::TimerInf => "res://turn_inf.svg",
+        }
     }
 }
 

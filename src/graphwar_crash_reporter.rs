@@ -98,61 +98,6 @@ pub trait ReportHost {
     fn spawn(&mut self, job: impl FnOnce(&mut Self::Worker) + Send + 'static);
 }
 
-#[cfg(feature = "gdext-bindings")]
-impl ReportOutput for GraphwarCrashReporter {}
-
-#[cfg(feature = "gdext-bindings")]
-impl ReportWorker for GraphwarCrashReporter {
-    type Connection = std::net::TcpStream;
-
-    fn directory_text(&mut self, url: &str) -> Result<String, DirectoryError> {
-        reqwest::blocking::get(url)
-            .map_err(|_| DirectoryError::Get)?
-            .text()
-            .map_err(|_| DirectoryError::Text)
-    }
-
-    fn connect_timeout(
-        &mut self,
-        address: std::net::SocketAddr,
-        timeout: std::time::Duration,
-    ) -> std::io::Result<Self::Connection> {
-        std::net::TcpStream::connect_timeout(&address, timeout)
-    }
-}
-
-#[cfg(feature = "gdext-bindings")]
-impl ReportHost for GraphwarCrashReporter {
-    type File = godot::obj::Gd<godot::classes::FileAccess>;
-    type Worker = Self;
-
-    fn open(&mut self, path: &str, mode: i64) -> Option<Self::File> {
-        use godot::classes::{file_access::ModeFlags, FileAccess};
-        debug_assert_eq!(mode, FILE_ACCESS_READ);
-        FileAccess::open(path, ModeFlags::READ)
-    }
-
-    fn read_as_text(&mut self, file: &mut Self::File) -> String {
-        file.get_as_text().to_string()
-    }
-
-    fn close(&mut self, file: &mut Self::File) {
-        file.close();
-    }
-
-    fn globalize_path(&mut self, path: &str) -> String {
-        use godot::classes::ProjectSettings;
-        use godot::obj::Singleton;
-        ProjectSettings::singleton().globalize_path(path).to_string()
-    }
-
-    fn spawn(&mut self, job: impl FnOnce(&mut Self::Worker) + Send + 'static) {
-        let handle = std::thread::spawn(move || job(&mut Self));
-        // Retain the handle until the worker finishes or the extension unloads.
-        crate::bot_workers::WORKERS.retire(handle);
-    }
-}
-
 impl GraphwarCrashReporter {
     #[cfg(feature = "gdext-bindings")]
     pub fn send_pending_report(address: Option<std::net::SocketAddr>) {
@@ -241,6 +186,61 @@ impl GraphwarCrashReporter {
             worker.outcome(SenderOutcome::Sent, &address.to_string(), "");
             Self::clear_report(&path, worker);
         });
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+impl ReportOutput for GraphwarCrashReporter {}
+
+#[cfg(feature = "gdext-bindings")]
+impl ReportWorker for GraphwarCrashReporter {
+    type Connection = std::net::TcpStream;
+
+    fn directory_text(&mut self, url: &str) -> Result<String, DirectoryError> {
+        reqwest::blocking::get(url)
+            .map_err(|_| DirectoryError::Get)?
+            .text()
+            .map_err(|_| DirectoryError::Text)
+    }
+
+    fn connect_timeout(
+        &mut self,
+        address: std::net::SocketAddr,
+        timeout: std::time::Duration,
+    ) -> std::io::Result<Self::Connection> {
+        std::net::TcpStream::connect_timeout(&address, timeout)
+    }
+}
+
+#[cfg(feature = "gdext-bindings")]
+impl ReportHost for GraphwarCrashReporter {
+    type File = godot::obj::Gd<godot::classes::FileAccess>;
+    type Worker = Self;
+
+    fn open(&mut self, path: &str, mode: i64) -> Option<Self::File> {
+        use godot::classes::{file_access::ModeFlags, FileAccess};
+        debug_assert_eq!(mode, FILE_ACCESS_READ);
+        FileAccess::open(path, ModeFlags::READ)
+    }
+
+    fn read_as_text(&mut self, file: &mut Self::File) -> String {
+        file.get_as_text().to_string()
+    }
+
+    fn close(&mut self, file: &mut Self::File) {
+        file.close();
+    }
+
+    fn globalize_path(&mut self, path: &str) -> String {
+        use godot::classes::ProjectSettings;
+        use godot::obj::Singleton;
+        ProjectSettings::singleton().globalize_path(path).to_string()
+    }
+
+    fn spawn(&mut self, job: impl FnOnce(&mut Self::Worker) + Send + 'static) {
+        let handle = std::thread::spawn(move || job(&mut Self));
+        // Retain the handle until the worker finishes or the extension unloads.
+        crate::bot_workers::WORKERS.retire(handle);
     }
 }
 

@@ -105,22 +105,6 @@ pub struct ReplayEntryInfo {
     pub time_mode: TimeMode,
 }
 
-impl ReplayEntryInfo {
-    /// Initializes a [`ReplayEntryInfo`] for `file_name` with default mode settings.
-    pub fn with_defaults(file_name: String) -> Self {
-        Self {
-            file_name,
-            replay_name: String::new(),
-            game_name: String::new(),
-            axis_mode: DEFAULT_AXIS_MODE,
-            function_mode: DEFAULT_FUNCTION_MODE,
-            turn_mode: DEFAULT_TURN_MODE,
-            time_mode: DEFAULT_TIME_MODE,
-            turn_limit: None,
-        }
-    }
-}
-
 /// Parses `file_name` as a signed 64-bit Unix timestamp in seconds and formats it in UTC
 /// using [`TIMESTAMP_FORMAT`], returning an empty string if parsing fails or overflows.
 pub fn format_replay_timestamp(file_name: &str) -> String {
@@ -414,6 +398,22 @@ impl GraphwarReplayScreenControl {
         if let Some(limit) = row_info.turn_limit {
             timer.call(SET_BUTTON_ICON, &[Variant::nil()]);
             timer.set_text(&limit.to_string());
+        }
+    }
+}
+
+impl ReplayEntryInfo {
+    /// Initializes a [`ReplayEntryInfo`] for `file_name` with default mode settings.
+    pub fn with_defaults(file_name: String) -> Self {
+        Self {
+            file_name,
+            replay_name: String::new(),
+            game_name: String::new(),
+            axis_mode: DEFAULT_AXIS_MODE,
+            function_mode: DEFAULT_FUNCTION_MODE,
+            turn_mode: DEFAULT_TURN_MODE,
+            time_mode: DEFAULT_TIME_MODE,
+            turn_limit: None,
         }
     }
 }

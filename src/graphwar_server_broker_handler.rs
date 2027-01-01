@@ -36,16 +36,6 @@ pub(crate) enum BrokerEndpoint {
     Directory(String),
 }
 
-impl BrokerEndpoint {
-    fn resolve(&self, _diagnostics: &OnceLock<String>) -> Option<SocketAddr> {
-        match self {
-            Self::Direct(addr) => Some(*addr),
-            #[cfg(feature = "gdext-bindings")]
-            Self::Directory(url) => get_global_server_address(url, _diagnostics),
-        }
-    }
-}
-
 /// Stage at which broker directory resolution failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrokerDirectoryStage {
@@ -61,23 +51,6 @@ enum BrokerFailure<'a> {
     Parse(&'a str),
     Text,
     Get,
-}
-
-impl BrokerFailure<'_> {
-    fn format_line(self, utc: &str) -> String {
-        let (source, message) = match self {
-            Self::Connect(addr) => (62, format!("Failed to connect to broker at {addr}.")),
-            Self::Parse(text) => (73, format!("Failed to parse global server address: {text}.")),
-            Self::Text => (78, crate::graphwar_backend::MSG_NO_GLOBAL_ADDR.to_owned()),
-            Self::Get => (83, crate::graphwar_backend::MSG_NO_GLOBAL_ADDR.to_owned()),
-        };
-        format!("[{utc}] src/graphwar_server_broker_handler.rs:{source} - {message}")
-    }
-
-    fn report(self, diagnostics: &OnceLock<String>, detail: String) {
-        println!("{}", self.format_line(&chrono::Utc::now().to_string()));
-        let _ = diagnostics.set(detail);
-    }
 }
 
 /// Fetch the global broker `SocketAddr` over HTTP and parse the trimmed response body.
@@ -111,12 +84,6 @@ use crate::_scaffold::broker_runtime::BrokerTickSummary;
 pub struct GraphwarServerBrokerHandler {
     connection: Arc<Mutex<Option<ServerBrokerRequestConnectionClient>>>,
     pub rooms: HashMap<SocketAddr, GameInfo>,
-}
-
-impl Default for GraphwarServerBrokerHandler {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,6 +228,39 @@ impl GraphwarServerBrokerHandler {
             self.stop();
             self.rooms.clear();
         }
+    }
+}
+
+impl BrokerEndpoint {
+    fn resolve(&self, _diagnostics: &OnceLock<String>) -> Option<SocketAddr> {
+        match self {
+            Self::Direct(addr) => Some(*addr),
+            #[cfg(feature = "gdext-bindings")]
+            Self::Directory(url) => get_global_server_address(url, _diagnostics),
+        }
+    }
+}
+
+impl BrokerFailure<'_> {
+    fn format_line(self, utc: &str) -> String {
+        let (source, message) = match self {
+            Self::Connect(addr) => (62, format!("Failed to connect to broker at {addr}.")),
+            Self::Parse(text) => (73, format!("Failed to parse global server address: {text}.")),
+            Self::Text => (78, crate::graphwar_backend::MSG_NO_GLOBAL_ADDR.to_owned()),
+            Self::Get => (83, crate::graphwar_backend::MSG_NO_GLOBAL_ADDR.to_owned()),
+        };
+        format!("[{utc}] src/graphwar_server_broker_handler.rs:{source} - {message}")
+    }
+
+    fn report(self, diagnostics: &OnceLock<String>, detail: String) {
+        println!("{}", self.format_line(&chrono::Utc::now().to_string()));
+        let _ = diagnostics.set(detail);
+    }
+}
+
+impl Default for GraphwarServerBrokerHandler {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

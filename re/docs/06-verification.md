@@ -25575,3 +25575,233 @@ done
 客户端目录作为 `VIDEO`，在隔离的 Linux 临时目录运行
 `"$P" -B re/tools/replay_clip_exit_scene.py --check --client "$VIDEO"`。
 原版和复原版首次导出各 19 帧，已有前序状态时各 61 帧，均查到退出后第 1、2 帧。结论限这两组场景。
+
+## 991. 第三批方法分组与宏展开
+
+〔观测〕以 §989 的 `810130f8` 为底本，十二个模块只调整实现块。`move_caret_end`、
+`set_button_callback`、`update_sizes` 移出 `#[godot_api]`，`GraphwarPlane` 的
+`obstacle_partial_update_event` 移入。四者均无 `#[func]` 或 `#[rpc]`。方法的签名、
+可见性、实现体与有效条件编译项保持原状。同步更正跨平台助手表中三个条目的七处旧位置。
+
+〔逐位，限原始符号标记〕两份 Linux 1.96 v0 玩家库各有 373 个直接方法键。与 macOS
+2.0.60 两片都有的 320 键中，原来吻合的 243 键保持，另 38 键吻合，共 281 键。
+39 键仍不同。严格筛选沿用 §989，不把缺席、LLVM 后缀或其余方法计作新增命中。
+四组改坏的表均被拒绝。〔观测〕两套编译器的优化级别 0 和 3 各查 36 种位置、81 个方法
+标记，再查 21 组 Godot 和 clap 对照的 58 个标记。只在前面增加 `Debug` 派生也能令
+clap 的标记从 `Xs0_` 变成 `Xs1_`。
+
+〔观测〕另从 12 个 Godot 类的 `CLASS_ID` 出发看相对序号。8 个类有四方共同方法，共 42 键。
+7 个类的 18 键有相同正偏移，11 键相同但非正，13 键不同。`EffectDrawer::step_effect`
+在 Mac 两片均为 +11，两个玩家库均为 −26。〔推断〕相对序号能定位宏前后值得检查的块，
+但一个偏移允许多种声明。两种统计有交集，不能相加。C-44 继续开放。
+
+沿用 §988 的两套 rustc 和原件。下文 `P` 为 `.reference/venv/bin/python`，`OUT` 为新的
+绝对输出目录，`R96`、`TC` 分别指 1.96.0、1.99.1 工具链根目录。在本节版本运行，
+以后可将 `IMPL_BATCH3_REVISION` 设为本节提交的完整哈希。脚本校验两侧十二份源码摘要。
+
+```bash
+set -e
+P=.reference/venv/bin/python
+for p in linux96v0 linux96 linux99 win96 arm96 arm99; do
+  bash re/tools/impl_batch3_build.sh "$p" "$OUT/$p"
+done
+"$P" -B re/tools/impl_groups.py --check --batch3 "$OUT/linux96v0"
+"$P" -B re/tools/impl_godot_ordinals.py --check --batch3 "$OUT/linux96v0"
+for p in linux96v0 linux99; do
+  compiler=$R96
+  if [ "$p" = linux99 ]; then compiler=$TC; fi
+  "$P" -B re/tools/impl_group_controls.py --check --godot --rustc "$compiler/bin/rustc" --deps "$OUT/$p/target/release/deps"
+  for role in baseline candidate; do
+    "$P" -B re/tools/victory_panel.py --check --player "$OUT/$p/$role.so"
+  done
+done
+```
+
+〔观测〕四份库分别复跑胜负面板 18 次刷新、2,784 次调用和 1,597 次类型查询。
+等待结果按每库自身的判别值检查，未要求未决状态的内部编码相同。
+
+## 992. 公告队列的读取与编译条件
+
+〔观测〕按 §980 的同时轮转路径，41 份桌面与 Android 指令样本中 29 份缓存队列，
+另 12 份为 Mac 2.0.53 两版至 2.0.60 的两种架构，每次发公告前重读。在五份 2.0.60
+原件执行同组输入，Linux、Windows、Android 对轮转对象 `+8` 的读数依次为
+`1,2,2,2,2`，Mac 两片均为 `1,2,3,3,4`。在生命表检查期间人为替换队列，Mac 两片的
+43 和 49 都送到重读的队列。〔未知〕尚无正常房间走到这项人为替换的证据。
+
+〔观测〕Linux 两处直接调用在 `0x470266` 和 `0x475db5`。以 `0x9bac98` 验证间接扫描，
+该路径取存活表和发事件分别有 6、3 处 GOT 调用。Windows 12 个受测方法未匹配到指定的
+`+8` 整字写入。扫描只覆盖受测方法与寻址形式，不能据此排除所有别名写入。
+
+固定轮转文件和 rustc 1.96.0，交叉使用 `d5716a71`、`2f33cbea` 的绘图工具和模块容器。
+〔观测〕绘图单换仍缓存。容器单换和两者同换均重读。每份库各跑 120 轮，公告相同，
+两个重读构建各有 38 轮共多读 70 次。三处取模块函数分别得到下表相同的计数。
+
+| 替换范围 | 输入 IR 行数 / 指令数 / 摘要计数 | 最终三项 | 轮转正文的字节数 / 指令数 |
+|---|---|---|---|
+| 无或仅绘图 | 78 / 56 / 56 | 78 / 56 / 56 | 3,120 / 697 |
+| 仅容器 | 231 / 184 / 184 | 215 / 171 / 171 | 3,094 / 688 |
+| 容器和绘图 | 236 / 185 / 185 | 215 / 171 / 171 | 3,094 / 688 |
+
+〔观测〕输入与导入后轮转 IR 均有 4 处队列读取，最终为 3 或 4 处。首轮把两个新容器输入
+都按 184 条核对时失败，改按四份独立输出锁定。对每份导入后 IR 的三个参数依次组合
+`captures(none)`，8 种组合中仅三者均设置时出现只读和 3 次读取。独立 `opt` 是 23.1.7，
+rustc 内的 LLVM 是 22.1.2。〔推断〕同一轮转源码足以产生两种读法。不能据此反推原版
+的局部绑定或唯一的优化阈值。C-45 对这项编译解释作部分裁决，保留换队列的反例。
+
+```bash
+bash re/tools/c45_queue_build.sh "$OUT/c45"
+"$P" -B re/tools/c45_queue_ir.py --check "$OUT/c45" --ablate
+"$P" -B re/tools/turn_queue_reads.py --check --player "$OUT/c45/baseline.so" --player "$OUT/c45/registry_only.so" --player "$OUT/c45/draw_only.so" --player "$OUT/c45/candidate.so"
+```
+
+输入的摘要计数由 `opt` 重建，最终计数读取保存的摘要。去掉 `--ablate` 只列出后续命令，
+不做八种组合。机器码与队列验证另有 6 组反例。
+
+## 993. 轮转容器和可选时限的判别范围
+
+〔观测〕有可用符号的 35 份桌面及 Android 切片、10 份 iOS 框架里都见到
+`RawTable<TurnHolder>`，十个 Windows 版本都能指认 `TurnHolder` 的析构实例。两种
+符号格式各有元组正对照。所搜轮转符号没有命中 `(Vec<u32>, usize)`，不能排除未保留
+符号的内联字段或辅助函数。iOS 这里仅使用可读头和符号。另计 40 份桌面切片和
+Android 的 `graphwar_turn_manager.rs`，每份 45 个行列位置、46 次引用，重复项固定为
+`233:49`。Linux 的 `PoisonError` 格式化槽只写字面量，没有给出容器的类型名。
+
+〔观测〕在 rustc 1.96.0 Windows GNU 的缩小构造器上，交换四组声明的 24 种排列，只有
+轮转、玩家表、模式、截止时间的顺序匹配所查尾部写入。另在十份 Windows 原件复跑
+280 组成对构造。Linux 小程序中 `Option<u32>`、同形自定义枚举和它的 `repr(C)` 版本
+对受测初建与读取产生相同指令。颠倒标签、`repr(u8)`、非零值、显式双字段、
+新增同层实现块分别由写入、读取、大小或符号序号区分。这个比较没有覆盖任意枚举、
+无效输入和全部整库优化组合。
+
+〔推断〕C-38 对具名容器和上述排列作部分裁决，保留玩家代码中的可选值。〔未知〕
+原枚举拼写、成员名和内联签名仍不能由这些证据唯一确定。符号、槽和行列另有五个
+负对照。记录核对的十个单元测试不需要原件，不能替代前三条命令。
+
+```bash
+"$P" -B re/tools/c38_turn_bounds_audit.py --check --negative --compiler-proof
+"$P" -B re/tools/windows_turn_history.py --check
+"$P" -B re/tools/turn_announce_windows.py --check --negative
+(cd re/tools && python3 -B -S -m unittest test_turn_audit_checks)
+```
+
+## 994. 目录移交与下行事件的编译对照
+
+〔观测〕C-37 的目录移交在 Mac 2.0.53 两版至 .56 的 8 片使用调用，.57、.60 的 4 片
+与 Linux、Windows、Android 2.0.60 使用尾跳。.56、.57 的 rustc 标记相同；
+12+5 处定位不变。七个负对照均被拒绝。〔未知〕方法增删与代码生成分区都可能影响
+移交，发行物不能直接读出编译分区。
+
+〔观测〕C-39 在 Windows 对五个标签分别改变独占前后的字符串。以 A 表示原分配，
+B 表示替换分配。.50 成功路径取 A，.60 和 §991 的两份 Windows 库中 59 取 A，
+51、53、55、60 取 B。按异常表选清理入口，模拟独占冲突时有容量的情况均释放 A。
+每次比较早期、目标和一个玩家库，共 102 例，含 60 次模拟进入清理代码以及另计的
+8 个反例。没有运行系统展开器和分配器，早期末引用在外层析构入口建模。
+
+〔观测〕Android 和 Mac arm64 原件在四个标签先读偏移 32 再成对读 8、16。
+以 `810130f8` 编译 Android，1.96.0、1.99.1 的 `CodeGenPrepare` 后仍为
+32、8、16，指令选择后的首次可见序列已为 8、32、16，最后一次加载存储优化后仍如此。
+两套跟踪各与同目录无跟踪库逐字节相同。另换构建目录后整库字节不同，各自四个窗口的
+五条指令和地址仍相符。指令选择前的空机器函数不能定位变换发生的唯一一步。
+
+〔观测〕C-40 另跑 `effect_ingress.py` 复核 44、56 的字段、借用和投递。另查
+Mac 的静态指令窗，保留两端读取顺序和入口差异。C-41 以 §984 的两版监听代码为变量。
+待发管理器、入队、报告对应的代码生成单元从 02/02/12 变为 08/12/15，局部析构定义与
+外部声明的 `nounwind` 信息不同。入队到报告的内联代价从 215 变为 285，其他边也变了。
+〔未知〕没有隔离到某一个属性，不能以单一内联代价解释报告入口是否保留。
+
+复跑先完成 §991，再运行下列命令。独立调用 `c41_cgu_inline_diag.py` 不带配对目录
+时只能核原件，构建脚本会同时传入两端。
+
+```bash
+"$P" -B re/tools/backend_mac56_57_diff.py --check --negative
+for role in baseline candidate; do
+  w="$OUT/win96/$role.dll"
+  "$P" -B re/tools/windows_string_unwind.py --check --negative --player "$w"
+  "$P" -B re/tools/effect_ingress.py --check --negative --player "$OUT/arm96/$role.so" --player "$OUT/arm99/$role.so" --windows-player "$w"
+done
+args=()
+for p in arm96 arm99; do
+  d="$OUT/isel-$p"
+  bash re/tools/c39_arm64_build.sh "$p" "$d"
+  args+=(--player "$d/plain.so" --isel-log "$d/trace.log")
+done
+"$P" -B re/tools/c39_arm64_isel_diag.py --check --negative "${args[@]}"
+bash re/tools/c41_cgu_build.sh "$OUT/c41"
+```
+
+## 995. 第十关等待超时后的三帧
+
+〔观测〕在单独的 Linux 回环网络和临时用户目录中，用已导入资源与扩展的开发工程
+`DEV`、Godot 4.7.2 可执行文件 `GODOT` 运行复原端。每轮从关卡编号 0 切到 10。
+计时分成发请求、轮询、额外三帧。一次 20 轮普通样本全部完成。发请求最长 171 ms，
+轮询中位数 100.5 ms、最长 105 ms，掩码中的占用像素为 51,855。
+
+〔观测〕另一次在主线程人为停顿约 3 秒。两次轮询后记录 `Setup`、0 实体、
+等待 3,082 ms。再等三帧看见 `WaitingForFunctions`、3 实体与同一掩码占用数。
+〔推断〕超时和随后正确装载可以同时发生。〔未知〕C-43 首次失败未保存相同现场；
+不能据此归因于主线程停顿、障碍绘制或上传。没有修改原有超时和游戏代码。
+
+```bash
+"$P" -B re/tools/c43_campaign_race_probe.py --check --live --baseline-n 20 --client "$DEV" --godot "$GODOT"
+PYTHONPATH=re/tools "$P" -B -m unittest test_c43_campaign_race_probe
+```
+
+## 996. 多边形和房间开局的诊断对照
+
+〔观测〕Linux 4.7 与 4.7.2 在 120 对三角形输入上都能否定只试首角和只试严格分支的
+简化模型。两个自测样本分别核过 24、18 个坐标字，诊断各对应 2、1 次。两组回放控制在
+第 124 刻第 42 组分别收到粒子 1、2 和粒子 1 的拒绝。新增记录把有调用上下文、没有
+配对和其他绘制路径分开，保留线程与组信息。另一次观察完整自测得到 34 组、783 项，
+脚本只报告诊断。〔未知〕§982 的历史日志没有保存输入。§821 的单精度面积抵消是
+候选机制，不能据此认定 C-35 当时的具体粒子或触发条件。
+
+〔观测〕C-28 四组双端开局的服务端通知和取号顺序相符，两次接受连接的编号为
+228、449，下一名士兵为 451。两端从设置页退出的事件条数均为 156、142，从弹窗退出
+均为 156、0、142。第二房弹窗的有序投影仍有差别。本轮没有额外死亡，未要求所有
+录像字节相同。接受连接的定位同时检查独立入口和内联形态。
+
+〔观测〕三组建表对照各跑一轮，`p1_mid` 的两房计数为 137、140，
+`p4_same_room_skip` 为 191，`p5_client_screens` 无服务端段。
+三组主线程业务计数为 402、226、212，守恒缺口为 0，服务端、搜索和业务投影无差异。
+`--p1-tail` 为不一致时附带解析与发射上下文。普通通过没有重现 C-30、C-31 或 C-42
+的首次现场。模糊调用栈中残留的构造器名不能单独决定一次建表的归属。
+
+在 §995 的隔离环境中，用同版开发库、已导入工程和当前构建的 `serve_match` 运行。
+
+```bash
+"$P" -B re/tools/polygon_corners.py --check
+"$P" -B re/tools/selftest_effect_sample.py --check --client "$DEV"
+"$P" -B re/tools/replay_polygons.py --check --client "$DEV"
+"$P" -B re/tools/selftest_polygons.py --client "$DEV" --server "$CARGO_TARGET_DIR/debug/examples/serve_match" --watch
+"$P" -B re/tools/bot_opening_scene.py --check --client "$DEV"
+"$P" -B re/tools/hashmap_order_scene.py --client "$DEV" --only p1_mid,p4_same_room_skip,p5_client_screens --p1-tail --check
+```
+
+## 997. 数学环境与跨轮录像的证据边界
+
+〔逐位，限文件摘要〕核对 31 个桌面版本的 Rust 库。〔观测〕十份 Windows PE 的链接版本
+字段均为 2.41，核了十个指定的 MSVCRT 导入名、七个共有定位及三段 `.pdata` 长度
+从 340/255/1439 到 288/683/1429 的变化。导入名是子集，版本字段不能单独证明链接器
+身份，Mac 还见到 1.97.1 和 1.98.0 的不同编译器路径。C-36 的替换构建和原生 Windows
+执行另需对应库与运行环境。此处没有据静态表认定十二对象方案、编码或运行库对等。
+
+〔逐位，限求值结果〕同一 Linux 原件在本机 CPU 与 Unicorn 2.1.4 上各解析并求值两条
+完整表达式，共 14 个参数槽，数学导入按 `GLIBC_2.2.5`。2517 的槽 6、4372 的槽 0–5
+有七个 NaN 符号差异。在 `0x4ebb70` 对应的那次乘法，两个输入依次为负、正静默 NaN。
+只在这对操作数出现时回填本机的乘积，14 项均与本机结果吻合。〔未知〕这个对照解释
+受测模拟器与本机的差异，不判定其他处理器上的 x87 或各平台库。C-12 保留其余问题。
+
+另加三项复原端回归。合成首轮挖洞与确认、在第 380 刻有无移除实体和队伍、第二轮
+死亡名单，检查逐刻和跳转回放。另两项分别在同步和执行阶段截尾，检查未激活的函数、
+排期未到的死亡、结束事件及最后游标。测试控制时钟，用内存存储读回压缩内容。
+没有新录制的原版对局，不给 C-13 的历史批次加分。
+
+```bash
+"$P" -B re/tools/windows_math_audit.py --self-test --check-history --check-unicorn-nan
+"$P" -B re/tools/desktop_token_history.py --check
+cargo test --offline --test c13_cross_round_truncation_truth
+```
+
+〔观测〕按[现状 §3](00-status.md) 的三轴命令重算冻结的 401 份回放，
+`fire/default`、`batch/default`、`batch_conv/batch/strict` 的内容各 652/1080，
+挖洞点各 207/294。按已知爆炸横坐标重算的 1290/1290 是另一种给定输入的检查。

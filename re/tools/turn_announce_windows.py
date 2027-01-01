@@ -18,6 +18,7 @@ from entity_setup_platforms import buckets
 from linux_history_contracts import CS, normalized
 from linux_oracle import LinuxOracle
 from manager_callbacks import seed_map
+from turn_audit_checks import GAME as GAME, event
 from turn_timer_edges import DURATIONS
 from unicorn import UC_HOOK_CODE, UC_HOOK_MEM_WRITE
 from unicorn.x86_const import UC_X86_REG_RSP as SP
@@ -58,21 +59,12 @@ class Image(WindowsMachine):
 
 U64 = (1 << 64) - 1
 WORD = (1 << 32) - 1
-GAME = 1 << 63
 
 
 def position(m, where):
     file, n, line, col = unpack("<QQII", m.rd(where, 24))
     assert m.rd(file, n) == b"src/graphwar_turn_manager.rs"
     return line, col
-
-
-def event(m, addr):
-    tag = m.rq(addr) - GAME
-    assert tag in (43, 49), tag
-    return (tag,) + unpack(
-        "<II" if tag == 43 else "<IB", m.rd(addr + 8, 8 if tag == 43 else 5)
-    )
 
 
 class Busy(Exception):

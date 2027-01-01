@@ -50,18 +50,18 @@ impl GraphwarCampaignControl {
         let parts = level_name.split("_").collect::<Vec<_>>();
         parts.last()?.parse::<u32>().ok()
     }
-}
 
-#[cfg(feature = "gdext-bindings")]
-impl GraphwarCampaignControl {
+    #[cfg(feature = "gdext-bindings")]
     pub fn new(root_node: Gd<Node>) -> Self {
         Self { root_node }
     }
 
+    #[cfg(feature = "gdext-bindings")]
     pub fn get_current_level() -> Option<u32> {
         Self::read_level_at(CAMPAIGN_SAVE_PATH)
     }
 
+    #[cfg(feature = "gdext-bindings")]
     #[inline]
     pub(crate) fn read_level_at(path: &str) -> Option<u32> {
         let mut file = FileAccess::open(path, ModeFlags::READ)?;
@@ -70,17 +70,20 @@ impl GraphwarCampaignControl {
         level
     }
 
+    #[cfg(feature = "gdext-bindings")]
     pub fn load_current_level(&mut self) {
         let limit = Self::get_current_level().map(|n| n.wrapping_add(1)).unwrap_or(0);
         self.show_hide_campaign_levels(limit);
     }
 
+    #[cfg(feature = "gdext-bindings")]
     pub fn save_current_level(&mut self, level_name: &String) {
         if let Some(limit) = Self::write_level_at(CAMPAIGN_SAVE_PATH, level_name) {
             self.show_hide_campaign_levels(limit);
         }
     }
 
+    #[cfg(feature = "gdext-bindings")]
     #[inline]
     pub(crate) fn write_level_at(path: &str, level_name: &str) -> Option<u32> {
         if let Some(mut file) = FileAccess::open(path, ModeFlags::READ) {
@@ -99,6 +102,7 @@ impl GraphwarCampaignControl {
         Self::get_level_as_int(level_name).map(|n| n.wrapping_add(1))
     }
 
+    #[cfg(feature = "gdext-bindings")]
     pub fn show_hide_campaign_levels(&mut self, max_visible_level: u32) {
         for i in 0..CAMPAIGN_LEVEL_COUNT {
             let name = String::from("level_") + &i.to_string();
@@ -108,6 +112,7 @@ impl GraphwarCampaignControl {
         }
     }
 
+    #[cfg(feature = "gdext-bindings")]
     pub const fn field_layout() -> [(&'static str, usize, usize); 1] {
         use std::mem::{offset_of, size_of};
         [("root_node", offset_of!(Self, root_node), size_of::<Gd<Node>>())]

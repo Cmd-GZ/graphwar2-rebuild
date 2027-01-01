@@ -161,14 +161,49 @@ TRACE = r"""
         },
         onLeave() { calls.delete(this.threadId); }
     });
+    function redactAddr(addr) {
+        if (!addr || addr.isNull()) return "null";
+        try {
+            const m = Process.findModuleByAddress(addr);
+            if (!m) {
+                const r = Process.findRangeByAddress(addr);
+                return r ? ("anonymous+" + addr.sub(r.base).toString()) : "unmapped";
+            }
+            let name = m.name || "";
+            if (/^(?:memfd:)?frida-agent(?:-64)?\.so$/.test(name)) name = "frida-agent";
+            else if (name !== "libgw2_rebuild.so" && name !== "libgraphwarrust.so" &&
+                     name !== "Godot_v4.7.2-stable_linux.x86_64" && name !== "Graphwar.x86_64" &&
+                     name !== "libc.so.6") name = "other-file";
+            return name + "+" + addr.sub(m.base).toString();
+        } catch (_) { return "unknown"; }
+    }
     Interceptor.attach(ptr(0x3ba2c28), {onEnter() {
         const current = calls.get(this.threadId), arg = this.context.rbx;
+        const d = ptrs.get(this.threadId);
         const details = {};
         const actual = points(arg, details);
         const same = current && current.arg.equals(arg) && actual &&
                      current.item.words && actual.join() === current.item.words.join();
-        emit({event:"reject", item:same ? current.item : {kind:"unpaired"},
-              actual, vertexCount:details.vertexCount});
+        const extra = {threadId: this.threadId};
+        if (!same || current.item.kind === "other") {
+            const bt = [];
+            try {
+                const raw = Thread.backtrace(this.context, Backtracer.ACCURATE);
+                for (let i = 0; i < raw.length && bt.length < 12; i++) bt.push(redactAddr(raw[i]));
+            } catch (_) {}
+            extra.backtrace = bt;
+            if (current) {
+                extra.currentKind = current.item.kind;
+                extra.currentSubmission = current.item.submission;
+            }
+            if (d) {
+                extra.drawerKind = d.kind;
+                extra.drawerFrame = d.frame;
+                extra.drawerDraw = d.draw;
+            }
+        }
+        emit(Object.assign({event:"reject", item:same ? current.item : {kind:"unpaired"},
+                            actual, vertexCount:details.vertexCount}, extra));
     }});
 C35_SNAPSHOT
 })(C35_SITES,C35_EMIT);

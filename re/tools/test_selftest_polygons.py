@@ -188,3 +188,66 @@ class SelftestPolygons(unittest.TestCase):
         row["item"]["kind"] = "unpaired"
         with self.assertRaises(ValueError):
             diag.validate_capture(capture, console(), geo)
+
+    def test_unpaired_reject_preserves_backtrace_and_redacts_observer_errors(self):
+        actual = [0, 1, 2, 3, 4, 5]
+        bt = ["Godot_v4.7.2-stable_linux.x86_64+0x3ba2c28", "libgw2_rebuild.so+0x1234"]
+        row = dict(
+            event="reject",
+            item=dict(kind="unpaired"),
+            actual=actual,
+            vertexCount=3,
+            threadId=42,
+            currentKind="other",
+            currentSubmission=99,
+            drawerKind="effect",
+            drawerFrame=7,
+            drawerDraw=11,
+            backtrace=bt,
+        )
+        out = diag.rejected_rows(dict(rows=[row]))
+        self.assertEqual(
+            out,
+            dict(
+                count=1,
+                first=[
+                    dict(
+                        row=0,
+                        kind="unpaired",
+                        vertexCount=3,
+                        actual=actual,
+                        threadId=42,
+                        currentSubmission=99,
+                        drawerFrame=7,
+                        drawerDraw=11,
+                        currentKind="other",
+                        drawerKind="effect",
+                        backtrace=bt,
+                    )
+                ],
+            ),
+        )
+        bad_row = dict(row, currentKind="PRIVATE", drawerKind="evil", backtrace=["x" * 97], threadId=-1)
+        clean = diag.rejected_rows(dict(rows=[bad_row]))["first"][0]
+        for dropped in ("currentKind", "drawerKind", "backtrace", "threadId"):
+            self.assertNotIn(dropped, clean)
+        self.assertEqual(
+            diag._redact_observer_msg(dict(type="error", lineNumber=77, description="missing particle")),
+            dict(type="error", line=77, description="missing particle"),
+        )
+        redacted = diag._redact_observer_msg(
+            dict(type="error", lineNumber=12, description="Error at /PRIVATE/secret.js:12\nstack")
+        )
+        self.assertEqual(redacted, dict(type="error", line=12, description="<path-redacted>"))
+        self.assertNotIn("PRIVATE", json.dumps(redacted))
+
+    def test_empty_message_and_untrusted_context(self):
+        self.assertEqual(diag._redact_observer_msg({"type": "error", "description": ""}), {"type": "error"})
+        msg = {"type": "/PRIVATE", "description": "bad address 0x1234"}
+        self.assertEqual(diag._redact_observer_msg(msg), {"type": "unknown", "description": "bad address <address>"})
+        for frame in ("/PRIVATE", "0x1234", "other-file+0xabc\n", "label+0x123"):
+            row = dict(event="reject", item=dict(kind="unpaired"), backtrace=[frame])
+            self.assertNotIn("backtrace", diag.rejected_rows(dict(rows=[row]))["first"][0])
+        frames = ["anonymous+0x2a", "other-file+0x0", "unknown", "unmapped", "null", "frida-agent+0x7f"]
+        row = dict(event="reject", item=dict(kind="other"), backtrace=frames)
+        self.assertEqual(diag.rejected_rows(dict(rows=[row]))["first"][0]["backtrace"], frames)

@@ -14,6 +14,7 @@ import math
 import struct
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -104,6 +105,14 @@ def triangle(words):
     )
 
 
+# Match the frame vocabulary emitted by replay_polygons.redactAddr.
+_OBSERVER_FRAME = re.compile(
+    r"null|unmapped|unknown|(?:anonymous|other-file|frida-agent|libc\.so\.6|"
+    r"libgw2_rebuild\.so|libgraphwarrust\.so|Godot_v4\.7\.2-stable_linux\.x86_64|"
+    r"Graphwar\.x86_64)\+0x[0-9a-fA-F]{1,16}"
+)
+
+
 def rejected_rows(capture):
     """Report raw reject-side observations even if no draw could be verified."""
     rows = capture.get("rows") if isinstance(capture, dict) else None
@@ -128,6 +137,17 @@ def rejected_rows(capture):
             # Never infer an owner from matching coordinates alone.
             if triangle(item.get("words")):
                 note["sameWords"] = actual == item["words"]
+        for key in ("threadId", "currentSubmission", "drawerFrame", "drawerDraw"):
+            val = row.get(key)
+            if type(val) is int and 0 <= val < 2**53:
+                note[key] = val
+        for key in ("currentKind", "drawerKind"):
+            val = row.get(key)
+            if val in ("effect", "arrow", "draw", "other", "unpaired"):
+                note[key] = val
+        bt = row.get("backtrace")
+        if isinstance(bt, list) and all(isinstance(f, str) and _OBSERVER_FRAME.fullmatch(f) for f in bt[:12]):
+            note["backtrace"] = bt[:12]
         first.append(note)
     return dict(count=total, first=first)
 
@@ -189,12 +209,32 @@ def wait_for(proc, file, timeout):
     raise RuntimeError(f"selftest did not reach {file.name}, rc={proc.poll()}")
 
 
+def _redact_observer_msg(msg):
+    """Keep bounded, path-free observer error context so JS hook failures are actionable."""
+    if not isinstance(msg, dict):
+        return dict(type="unknown")
+    kind = msg.get("type")
+    out = dict(type=kind if kind in ("error", "send", "log") else "unknown")
+    line = msg.get("lineNumber")
+    if type(line) is int and 0 <= line < 100000:
+        out["line"] = line
+    desc = msg.get("description")
+    if isinstance(desc, str) and desc:
+        clean = desc[:120].splitlines()[0]
+        if "/" in clean or "\\" in clean:
+            clean = "<path-redacted>"
+        out["description"] = re.sub(r"0[xX][0-9a-fA-F]+", "<address>", clean)
+    return out
+
+
 def watched(command, env, staged, out, polygons):
     import frida
 
     go = staged.parent / "go"
     source = polygons.source(staged / LIBRARY, buffered=True)
     unexpected = []
+    session = None
+    capture = None
     with (
         (out / "console.log").open("xb") as log,
         subprocess.Popen(
@@ -209,11 +249,11 @@ def watched(command, env, staged, out, polygons):
             wait_for(proc, go.with_suffix(".ready"), 20)
             session = frida.attach(proc.pid)
             trace = session.create_script(source)
-            trace.on("message", lambda msg, _: unexpected.append(msg.get("type")))
+            trace.on("message", lambda msg, _: unexpected.append(_redact_observer_msg(msg)))
             trace.load()
             validate_snapshot(trace.exports_sync.snapshot(), start=True)
             if unexpected:
-                raise ValueError("observer failed during setup")
+                raise ValueError(f"observer failed during setup: {unexpected[:3]}")
             go.touch()
             wait_for(proc, go.with_suffix(".drain"), 300)
             capture = trace.exports_sync.snapshot()
@@ -221,9 +261,16 @@ def watched(command, env, staged, out, polygons):
             go.with_suffix(".leave").touch()
             rc = proc.wait(timeout=20)
         finally:
+            if session is not None:
+                try:
+                    session.detach()
+                except Exception:
+                    pass
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+            if unexpected:
+                (out / "observer_errors.json").write_text(json.dumps(unexpected[:20], indent=2))
     if unexpected:
         raise ValueError(f"unexpected observer messages: {unexpected[:5]}")
     return rc, capture

@@ -104,17 +104,6 @@ pub enum BlockState {
     Unlocked,
 }
 
-impl BlockState {
-    /// Returns `[skin_block_visible, pending_block_visible]`.
-    pub fn visibility(self) -> [bool; 2] {
-        match self {
-            BlockState::Locked => [true, false],
-            BlockState::Pending => [false, true],
-            BlockState::Unlocked => [false, false],
-        }
-    }
-}
-
 /// PackedScene path instantiated for each face and hat shop button entry.
 pub const SHOP_BUTTON_ENTRY_SCENE: &str = "res://shop_button_entry.tscn";
 
@@ -216,19 +205,6 @@ pub struct GraphwarPlayerScreenControl {
     weak_self: std::rc::Weak<RefCell<Self>>,
     #[cfg(feature = "gdext-bindings")]
     node: RawNode,
-}
-
-impl Default for GraphwarPlayerScreenControl {
-    fn default() -> Self {
-        Self {
-            config: Rc::default(),
-            weak_self: std::rc::Weak::new(),
-            #[cfg(feature = "gdext-bindings")]
-            node: godot::meta::GodotType::into_ffi(
-                Option::<godot::prelude::Gd<godot::classes::Node>>::None,
-            ),
-        }
-    }
 }
 
 #[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
@@ -442,6 +418,30 @@ impl GraphwarPlayerScreenControl {
                 WeakCaller::call(weak.clone(), H::HAT_PRESSED, input);
             });
             host.insert(vbox.clone(), entry);
+        }
+    }
+}
+
+impl BlockState {
+    /// Returns `[skin_block_visible, pending_block_visible]`.
+    pub fn visibility(self) -> [bool; 2] {
+        match self {
+            BlockState::Locked => [true, false],
+            BlockState::Pending => [false, true],
+            BlockState::Unlocked => [false, false],
+        }
+    }
+}
+
+impl Default for GraphwarPlayerScreenControl {
+    fn default() -> Self {
+        Self {
+            config: Rc::default(),
+            weak_self: std::rc::Weak::new(),
+            #[cfg(feature = "gdext-bindings")]
+            node: godot::meta::GodotType::into_ffi(
+                Option::<godot::prelude::Gd<godot::classes::Node>>::None,
+            ),
         }
     }
 }

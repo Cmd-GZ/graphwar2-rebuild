@@ -175,6 +175,8 @@ class Comparison:
     extra: dict
     retained: int
     unmatched: int
+    direct: int = 366
+    shared: int = 321
 
 
 FIRST = Comparison(
@@ -214,16 +216,48 @@ MANAGERS = Comparison(
     218,
     77,
 )
+BATCH3 = Comparison(
+    {
+        ("GraphwarCampaignControl", "Ms_", "M"): 3,
+        ("GraphwarCrashReporter", "Ms1_", "M"): 1,
+        ("GraphwarFunctionInput", "Ms0_", "M"): 8,
+        ("GraphwarFunctionInput", "Msd_", "M"): 1,
+        ("GraphwarFunctionInput", "Msd_", "Msb_"): 2,
+        ("GraphwarLevelManager", "Ms0_", "M"): 2,
+        ("GraphwarModeManager", "Ms_", "M"): 2,
+        ("GraphwarPlane", "Ms_", "M"): 2,
+        ("GraphwarPlane", "Msb_", "Msa_"): 1,
+        ("GraphwarPlayScreenControl", "Ms_", "M"): 2,
+        ("GraphwarPlayerScreenControl", "Ms0_", "M"): 4,
+        ("GraphwarReplayScreenControl", "Ms_", "M"): 3,
+        ("GraphwarServerBrokerHandler", "Ms1_", "M"): 5,
+        ("GraphwarShotCalculator", "Ms0_", "M"): 1,
+        ("GraphwarTextureLoader", "Ms_", "M"): 1,
+    },
+    {
+        ("BrokerFailure", "Ms_", "Ms0_"): {"report"},
+        ("GraphwarFunctionInput", "Ms_", "M"): {"root_node"},
+        ("GraphwarModeManager", "Ms_", "M"): {
+            "set_axis_mode",
+            "set_function_mode",
+            "set_time_mode",
+        },
+    },
+    243,
+    39,
+    direct=373,
+    shared=320,
+)
 
 
 def compare(refs, before, after, plan=FIRST):
     x, a = (refs["m60", arch] for arch in ARCHS)
     require(
-        before.keys() == after.keys() and len(before) == 366,
+        before.keys() == after.keys() and len(before) == plan.direct,
         "changed direct method set",
     )
     common = x.keys() & a.keys() & before.keys()
-    require(len(common) == 321, "shared method set")
+    require(len(common) == plan.shared, "shared method set")
     status = Counter()
     aligned = Counter()
     extras = defaultdict(set)
@@ -398,13 +432,16 @@ def main():
     trial.add_argument(
         "--recorder", type=Path, help="Linux 1.96 v0 from recorder_write_build.sh"
     )
+    trial.add_argument(
+        "--batch3", type=Path, help="Linux 1.96 v0 output from impl_batch3_build.sh"
+    )
     args = parser.parse_args()
     refs = reference()
     actual = summarize(refs).encode()
     if args.recorder:
         recorder_pair(refs, args.recorder)
-    elif path := args.pair or args.managers:
-        plan = FIRST if args.pair else MANAGERS
+    elif path := args.pair or args.managers or args.batch3:
+        plan = FIRST if args.pair else (MANAGERS if args.managers else BATCH3)
         before = player(path / "baseline.so")
         after = player(path / "candidate.so")
         aligned, status = compare(refs, before, after, plan)

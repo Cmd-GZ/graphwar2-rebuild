@@ -86,6 +86,31 @@ class Diagnostics(unittest.TestCase):
             self.assertIn("done=True", str(err.exception))
             self.assertNotIn("PRIVATE", str(err.exception))
 
+    def test_final_trace_does_not_clear_reported_fault(self):
+        def run(*events):
+            def emit(cb):
+                for kind in events:
+                    payload = dict(kind="exception", type=kind, role="main", phase="boot_ready",
+                                   pc="PRIVATE.so+0xa", frames=["PRIVATE+0x10", "other-file+0x12"])
+                    cb["message"]({"type": "send", "payload": payload}, None)
+                payload = dict(kind="final_trace", done=True, trace=suite.skip_trace(cb))
+                cb["message"]({"type": "send", "payload": payload}, None)
+                cb["detached"]("process-terminated", None)
+                cb["output"](27, 1, b"")
+                cb["output"](27, 2, b"")
+            return suite.HashMapOrderTests()._fake_skip(emit)
+
+        self.assertEqual(run(), "verified")
+        self.assertEqual(run("breakpoint"), "verified")
+        for kind in ("abort", "access-violation", "illegal-instruction", "stack-overflow", "arithmetic"):
+            for events in ([kind], ["breakpoint", kind, "single-step"]):
+                with self.subTest(events=events):
+                    with self.assertRaises(runner.TraceFailure) as err:
+                        run(*events)
+                    self.assertIn(f"exception={kind}@unknown", str(err.exception))
+                    self.assertIn("other-file+0x12", str(err.exception))
+                    self.assertNotIn("PRIVATE", str(err.exception))
+
     def test_final_trace_does_not_excuse_an_engine_error(self):
         def report(fd, line):
             def emit(cb):
@@ -146,6 +171,37 @@ class Diagnostics(unittest.TestCase):
               patch.object(scene, "summarize_pair", side_effect=rows), patch("builtins.print")):
             scene.execute_scenarios(specs, stage, strict_main=False)
         self.assertEqual([c.kwargs["scenario_name"] for c in run.call_args_list], [s.name for s in specs for _ in range(2)])
+
+    def test_symbolized_godot_backtrace_and_frida_exception_are_redacted(self):
+        rows = """700000000000-700000002000 r--p 00000000 08:00 7 /PRIVATE/libgw2_rebuild.so
+700000003000-700000005000 r-xp 00002000 08:00 7 /PRIVATE/libgw2_rebuild.so
+"""
+        ctx = runner._FailureContext("p4_same_room_skip")
+        with patch("builtins.open", side_effect=[StringIO(rows), FileNotFoundError()]):
+            ctx.feed(11, 1, b"PHASE_MARK boot_ready\n")
+            ctx.feed(11, 2, b"handle_crash: Program crashed with signal 11\n")
+            ctx.feed(11, 2, b"[1] 700000003456 (libgw2_rebuild.so+3456) - gw2_rebuild::foo at /PRIVATE/src/foo.rs:9\n")
+        self.assertEqual(ctx.summary(), "with signal 11 (SIGSEGV) maps=boot_ready frames=[#1=libgw2_rebuild.so+0x3456]")
+        self.assertNotIn("PRIVATE", ctx.summary())
+
+        ctx.record_exception(dict(
+            type="access-violation", role="server#1", phase="m1_play_active",
+            pc="libgw2_rebuild.so+0x3456",
+            mem=dict(op="read", addr_class="null"),
+            frames=["libgw2_rebuild.so+0x3456", "frida-agent+0x90", "/PRIVATE/leak+0x1"],
+        ))
+        self.assertIn(
+            "exception=access-violation@libgw2_rebuild.so+0x3456"
+            "(role=server#1,phase=m1_play_active,mem=read:null,bt=[libgw2_rebuild.so+0x3456, frida-agent+0x90])",
+            ctx.summary(),
+        )
+        self.assertNotIn("PRIVATE", ctx.summary())
+
+        bad = runner._FailureContext("p1_mid")
+        bad.record_exception(dict(type="PRIVATE", role="PRIVATE", phase="PRIVATE", pc="/PRIVATE+0x1",
+                                  mem=dict(op="PRIVATE", addr_class="PRIVATE"), frames=["/PRIVATE"]))
+        self.assertIn("exception=unknown@unknown(role=unknown,phase=unknown,mem=unknown:unknown,bt=[])", bad.summary())
+        self.assertNotIn("PRIVATE", bad.summary())
 
 
 if __name__ == "__main__":
