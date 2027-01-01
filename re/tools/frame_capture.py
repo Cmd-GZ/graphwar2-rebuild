@@ -57,6 +57,7 @@ import subprocess
 import sys
 import time
 
+from match_serve import ENDGAME_SHA, TURN_PREFIXES
 from xvfb_screen import screen_args
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -759,7 +760,7 @@ def start_game(side, display, home, log_path, extra_args, engine=None, game_dir=
 
 def start_match_server(side, out, fixture, tcp_port, udp_port, trigger_file,
                        server_duration=300.0, log_path=None, trigger_files=None,
-                       collect=None):
+                       collect=None, turn_prefix=None):
     """起**脚本化对局服务器**（§T8）：`tools/match_serve.py`，把局面钉死在 fixture 那份剧本上。
 
     为什么必须由本脚本起（而不是另开一条命令）：本机每条 bash 命令是独立 PID namespace，
@@ -788,6 +789,8 @@ def start_match_server(side, out, fixture, tcp_port, udp_port, trigger_file,
     cmd += ['--tcp-port', str(tcp_port),
             '--udp-port', str(udp_port),
             '--duration', str(server_duration)]
+    if turn_prefix is not None:
+        cmd += ['--turn-prefix', str(turn_prefix)]
     if collect is not None:          # §T18：只在显式给了值时才传（match 流保持 T8 的默认 8 s）
         cmd += ['--collect', str(collect)]
     f = open(err_log, 'wb')
@@ -1203,6 +1206,8 @@ def main(argv=None):
                          'endgame ⇒ fixtures/frame_endgame_events.txt）')
     ap.add_argument('--endgame-wait', type=float, default=None,
                     help='T18：phase3 发出后到拍 endgame_popup 之间等多久（默认 ENDGAME_WAIT 常量）')
+    ap.add_argument('--turn-prefix', type=int, choices=TURN_PREFIXES,
+                    help='仅 endgame，第三阶段前 N 条合并发送，停 0.85 秒再按原间隔发余下事件')
     ap.add_argument('--match-collect', type=float, default=None,
                     help='T18：服务器发完最后一相位后把连接留多久（秒）。不给 ⇒ match 流用服务器默认 8；'
                          'endgame 流默认 ENDGAME_SERVER_COLLECT（120）—— 否则拍到的是断线弹窗')
@@ -1243,6 +1248,8 @@ def main(argv=None):
     ap.add_argument('--stop-timeout', type=float, default=60.0,
                     help='T76 等"探针到目标/值稳定"的上限秒数（默认 60）')
     args = ap.parse_args(argv)
+    if args.turn_prefix is not None and args.flow != 'endgame':
+        ap.error('--turn-prefix 仅适用于 --flow endgame')
     if args.client and (args.side != 'ours' or args.ours_mode != 'project'):
         ap.error('--client 仅用于复原端的 project 模式')
     client = os.path.abspath(args.client or CLIENT)
@@ -1336,6 +1343,8 @@ def main(argv=None):
         if not os.path.exists(fixture):
             raise SystemExit('找不到对局屏 fixture: %s' % fixture)
         # 有几个相位 ⇒ 有几个触发文件（相位 2..N 各一个；名字与 T8 的 phase2.trigger 同一套）
+        if args.turn_prefix is not None and file_digest(fixture) != ENDGAME_SHA:
+            ap.error('--turn-prefix 只适用于原有三阶段结算剧本')
         n_phases = count_phases(fixture)
         trigger_files = [os.path.join(out, 'phase%d.trigger' % (i + 2))
                          for i in range(n_phases - 1)]
@@ -1350,7 +1359,8 @@ def main(argv=None):
             collect = ENDGAME_SERVER_COLLECT     # 只在 endgame 流上兜底（match 流仍不传 = T8 的 8 s）
         match_srv, srv_log, err_log, srv_handle = start_match_server(
             args.side, out, fixture, args.match_tcp_port, args.match_udp_port, trigger_file,
-            server_duration=args.match_server_duration, trigger_files=multi, collect=collect)
+            server_duration=args.match_server_duration, trigger_files=multi, collect=collect,
+            turn_prefix=args.turn_prefix)
         match_srv_files = (srv_log, err_log, srv_handle)
         attempt = 0
         while not wait_server_listening(srv_log) and attempt < 3:
@@ -1379,6 +1389,8 @@ def main(argv=None):
                              'server_log': srv_log,
                              'server_stderr': err_log, 'trigger_file': trigger_file,
                              'tcp_port': args.match_tcp_port, 'udp_port': args.match_udp_port}
+        if args.turn_prefix is not None:
+            manifest['match']['turn_prefix'] = args.turn_prefix
         if len(trigger_files) > 1:            # T18：多相位多出来的字段（match 那份 manifest 不变）
             manifest['match']['trigger_files'] = trigger_files
             manifest['match']['phases'] = n_phases

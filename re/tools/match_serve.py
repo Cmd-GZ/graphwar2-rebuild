@@ -55,6 +55,11 @@ import sys
 import threading
 import time
 
+# The third phase is one local human's second turn. Only its write timing changes.
+ENDGAME_SHA = '09e4bce624c0b4d4c17a461bbf82c7de9687348e3b446f9b90fce081a40dbe48'
+TURN_PREFIXES = range(4, 12)
+TURN_PAUSE = 0.85
+
 T0 = time.time()
 LOG = None
 LOCK = threading.Lock()
@@ -267,14 +272,23 @@ def phase_tick_base(meta, index):
 
 
 def send_phase(conn, phase_name, payloads, args, stats):
-    """把一个相位的帧**原样**按顺序发出（夹 `--frame-gap`）；每帧进日志。"""
+    """按序发送。默认逐帧等待，受控结算可合发首批再暂停。每帧分别记账。"""
     log({'type': 'phase_begin', 'phase': phase_name, 'frames': len(payloads)})
+    prefix = args.turn_prefix if phase_name == 'endgame_popup' else None
+    if prefix is not None:
+        batch = b''.join(enc(p) for p in payloads[:prefix])
+        conn.sendall(batch)
+        log({'type': 'turn_prefix', 'count': prefix, 'sha256': hashlib.sha256(batch).hexdigest()})
     for i, payload in enumerate(payloads, 1):
-        conn.sendall(enc(payload))
+        if prefix is None or i > prefix:
+            conn.sendall(enc(payload))
         obj = json.loads(payload.decode())
         log({'type': 'send', 'phase': phase_name, 'index': i, 'name': next(iter(obj)),
              'bytes': len(payload) + 2, 'payload': payload.decode()})
-        time.sleep(args.frame_gap)
+        if i == prefix:
+            time.sleep(TURN_PAUSE)
+        elif prefix is None or i > prefix:
+            time.sleep(args.frame_gap)
     stats['sent'].append({'phase': phase_name, 'frames': len(payloads)})
     log({'type': 'phase_done', 'phase': phase_name})
 
@@ -381,6 +395,8 @@ def main():
                     help='没给 --trigger-file 时：phase1 发完等这么久就发 phase2')
     ap.add_argument('--phase-gap', type=float, default=None,
                     help='触发到 phase2 之间再等多久（默认取 fixture [meta] phase_gap_s）')
+    ap.add_argument('--turn-prefix', type=int, choices=TURN_PREFIXES,
+                    help='send the first N endgame events together, then pause before the next')
     ap.add_argument('--frame-gap', type=float, default=0.02, help='两帧之间间隔（秒）')
     ap.add_argument('--reply-tick', action='store_true', default=True,
                     help='收到 TickRequest 就回 TickReply（默认开；真服务器会回，docs/07 tag 2）')
@@ -400,6 +416,8 @@ def main():
                           if args.trigger_files else [])
 
     meta, phases, sha = load_fixture(args.fixture)
+    if args.turn_prefix is not None and sha != ENDGAME_SHA:
+        ap.error('--turn-prefix requires the original frame_endgame_events.txt fixture')
     tcp_port = args.tcp_port if args.tcp_port is not None else int(meta.get('tcp_port', 46702))
     udp_port = args.udp_port if args.udp_port is not None else int(meta.get('udp_port', 42968))
     if args.phase_gap is None:

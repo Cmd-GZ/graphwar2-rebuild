@@ -228,6 +228,19 @@ def server_receipt(directory, manifest, screens):
     ):
         raise ValueError(f"{side}: server configuration mismatch")
 
+    from match_serve import ENDGAME_SHA, TURN_PREFIXES, TURN_PAUSE
+
+    prefix = info.get("turn_prefix")
+    if prefix is not None and (
+        flow != "endgame"
+        or digest != ENDGAME_SHA
+        or type(prefix) is not int
+        or prefix not in TURN_PREFIXES
+    ):
+        raise ValueError(f"{side}: invalid turn prefix")
+    if prefix is None and any(r["type"] == "turn_prefix" for r in rows):
+        raise ValueError(f"{side}: undeclared turn prefix")
+
     # These three flows need the room advertisement, not a joined session.
     if flow in ("setup", "connect", "lobby"):
         return {"fixture": digest, "sent": []}
@@ -247,6 +260,7 @@ def server_receipt(directory, manifest, screens):
         for r in rows
         if r["type"]
         in (
+            "turn_prefix",
             "phase_begin",
             "phase_done",
             "accepted",
@@ -280,6 +294,12 @@ def server_receipt(directory, manifest, screens):
         if type(count) is not int or count <= 0 or phase.get("name") != name:
             raise ValueError(f"{side}: invalid fixture phase {pos + 1}")
         expect("phase_begin", phase=name, frames=count)
+        batch = prefix if name == "endgame_popup" else None
+        if batch is not None:
+            marker = expect("turn_prefix", count=batch)
+            if count != 20:
+                raise ValueError(f"{side}: unexpected endgame event count")
+            wire = hashlib.sha256()
         h = hashlib.sha256()
         for i in range(1, count + 1):
             row = expect("send", phase=name, index=i)
@@ -287,11 +307,26 @@ def server_receipt(directory, manifest, screens):
             if (
                 not isinstance(payload, str)
                 or not payload
-                or row.get("bytes") != 2 + len(payload.encode())
+                or type(row.get("bytes")) is not int
+                or row["bytes"] > 65537
+                or row["bytes"] != 2 + len(payload.encode())
             ):
                 raise ValueError(f"{side}: missing payload in {name}")
+            if batch is not None and i <= batch:
+                wire.update(len(payload.encode()).to_bytes(2, "big"))
+                wire.update(payload.encode())
+                if i == batch:
+                    last = row.get("t")
+                    if marker.get("sha256") != wire.hexdigest() or not _seconds(last):
+                        raise ValueError(f"{side}: invalid turn batch")
+            if batch is not None and i == batch + 1:
+                # Server timestamps are rounded to milliseconds.
+                if not _seconds(row.get("t")) or row["t"] - last + 0.001 < TURN_PAUSE:
+                    raise ValueError(f"{side}: turn pause too short")
             h.update(len(payload.encode()).to_bytes(4, "big"))
             h.update(payload.encode())
         expect("phase_done", phase=name)
         sent.append({"phase": name, "frames": count, "sha256": h.hexdigest()})
-    return {"fixture": digest, "sent": sent}
+    if needed[-1] == "endgame_popup" and next(events, None) is not None:
+        raise ValueError(f"{side}: extra records after endgame")
+    return {"fixture": digest, "sent": sent, "turn_prefix": prefix}

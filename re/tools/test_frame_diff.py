@@ -439,5 +439,57 @@ class FrameDiff(unittest.TestCase):
         self.run_case(2)
 
 
+class TurnRows(unittest.TestCase):
+    def test_missing_update_is_distinct_from_an_empty_one(self):
+        from turn_prefix_frames import read_updates
+
+        def update(text):
+            return dict(
+                type="recv",
+                name="FunctionUpdateRequest",
+                body=dict(player_id=229, function=text),
+            )
+
+        first = [dict(type="phase_done", phase="match_ready"), update("")]
+        turn = [
+            dict(type="phase_done", phase=name)
+            for name in ("match_play", "endgame_popup")
+        ]
+        tail = [dict(type="recv", name="TickRequest"), dict(type="peer_closed")]
+        self.assertIsNone(read_updates(first + turn + tail))
+        for text in ("", "x+2sin(0x)"):
+            self.assertEqual(read_updates(first + turn + [update(text)] + tail), text)
+        for malformed in (
+            first + turn,
+            first + turn + tail[:-1],
+            first[:1] + turn + tail,
+            first + turn[:1] + [update("x")] + turn[1:] + tail,
+            first + turn + [update("x")] * 2 + tail,
+            first + turn + tail + [update("x")],
+        ):
+            with self.assertRaises(ValueError):
+                read_updates(malformed)
+
+    def test_only_the_label_specific_caret_is_omitted(self):
+        import numpy as np
+        from turn_prefix_frames import COLUMNS, matches, row_digest
+
+        base = np.zeros((90, 1630, 3), dtype=np.int16)
+        for label, col in COLUMNS.items():
+            with self.subTest(label=label):
+                row = base.copy()
+                x = col - 290
+                row[:, x : x + 3] = 238
+                self.assertEqual(matches(row, {label: base}), [label])
+                self.assertEqual(row_digest(row, label), row_digest(base, label))
+                for pos in (x - 1, x + 3, 1629):
+                    other = row.copy()
+                    other[41, pos, 0] = 1
+                    self.assertEqual(matches(other, {label: base}), [])
+                    self.assertNotEqual(
+                        row_digest(other, label), row_digest(base, label)
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2044,3 +2044,48 @@ run=(python3 -B re/tools/frame_capture.py --flow "$flow" "${extra[@]}")
 "${run[@]}" --side ours --out "$d/ours" --display-num 252 --client "$PLAYER" --engine "$GODOT"
 python3 -B re/tools/frame_diff.py --orig "$d/orig" --mine "$d/ours" --out "$d/summary.tsv" --json "$d/report.json"
 ```
+
+## 121. 结算弹窗后面的函数
+
+**同一组事件能留下几种输入**
+
+〔观测〕按[§120](#120-采集清单与整屏判定)的两端、用户目录隔离和 Vulkan 条件，复核三轮自然间隔的 `endgame`。首轮原件显示 `x+2sin(20x)`，玩家版显示 `x+2sin(0x)`，后两轮两端互换。每轮各端三帧的文字不变。只看首轮会误以为两端总选不同的函数。
+
+〔观测〕另采八对。[剧本](../fixtures/frame_endgame_events.txt)三段仍为 42、8、20 条，逐段核对实际记录的顺序、长度和内容。前两段发送不变。第三段把第 1 至 N 条连同各自长度一次写出，记完这批后等 850 毫秒再逐条续发。其余间隔设为 20 毫秒。N 从 1 起计，不是回放序号。
+
+| N | 第 N 条 | 两端结算时的输入框 | 右侧偏移 | 结算三帧逐对全图差异像素 |
+|---|---|---|---|---|
+| 4 | `WaitingForFunctions` | `x+2sin(20x)` | −3.694 | 0 / 264 / 0 |
+| 5 | 同上次发射的原文 | `x+2sin(20x)` | −3.694 | 0 / 0 / 0 |
+| 6 | 改成 `0x` | `x+2sin(0x)` | −4.734 | 264 / 264 / 0 |
+| 7 | 改成 `10x` | `x+2sin(10x)` | −2.808 | 0 / 0 / 0 |
+| 8 | 重复原文 | `x+2sin(10x)` | −2.808 | 0 / 0 / 0 |
+| 9 | `FunctionFire` | `x+2sin(10x)` | −2.808 | 264 / 264 / 264 |
+| 10 | `CalculatingResults` | 空 | −9.890 | 270 / 270 / 270 |
+| 11 | 带校正值的 `FunctionInfo` | 空 | −9.890 | 270 / 270 / 270 |
+
+〔逐位，限区域〕[输入行检查](../tools/turn_prefix_frames.py)将 N 为 4、6、7、10 时的原件结算首帧分别与本次固定的 RGB 摘要核对。取 `[290,1920)×[1066,1156)`，只将各自从 x 为 821、841、821、1002 开始的三列置零。八对的 48 张结算帧都匹配表中对应行，上一屏 48 张都是空框那行。三轮自然间隔另列。〔观测〕受控八对的结算差异全在上述三列。〔推断〕与光标相位相容。原整屏标准照用。N 为 4、5、7、8 的结算首帧过，其余四组结算首帧不过。八组准备和发射首帧都不过。
+
+〔观测〕另读同批 22 份本地房间日志。玩家 229 的 `FunctionUpdateRequest` 首次均为空串。受控 N 为 4 至 9 时两端各另收到一次，正文与表中输入一致。10 和 11 未收到第二次更新。自然三轮的第二次正文也与各自画面吻合。末段都见校时请求和连接关闭，N 为 4 的原件与第三次自然对照的玩家版在收尾时另见连接重置。这里只比较解析出的函数更新。服务过程中整段发完才继续读，接收时刻不能代替客户端的取文时刻。
+
+〔观测〕[输入框取文](06-verification.md#170-输入框选择士兵和写入回合号的时机)在 Linux `0x4fd7cb` 判断等待状态和回合号，本地真人开始编辑时先记回合再读原文。第 9 条只报告发射，仍在等待。第 10 条离开等待。[偏移](06-verification.md#480-校正与偏移文字收到的完整位置)在 `0x4f28a6` 另算。用士兵 230 的位置代入 `y − f(x)`，三种非空原文取三位小数分别得到表中三个值，空框一行显示的是该位置的 y 取三位小数。
+
+〔推断〕如果输入框首次观察到新回合等待时只处理到第 6 条，后续原文不会使它在同一回合再次开始编辑。如果整段等待都落在两次观察之间，空框就能保留到结算。〔未知〕一次写出不能确定读取次数、游戏处理帧或首次取文点。未证明三个自然样本的具体调度，未改玩家逻辑。
+
+**复跑**
+
+沿用 §120 环境，每次用新目录。每对都保留 `frame_diff` 原判，退出码 1 表示有屏未过，2 表示材料或比较无效。可另加 `--natural 目录` 核对未合发的对照。
+
+```bash
+base=$(mktemp -d)
+pairs=()
+for n in {4..11}; do
+  d="$base/$n"
+  run=(python3 -B re/tools/frame_capture.py --flow endgame --turn-prefix "$n")
+  "${run[@]}" --side original --out "$d/original" --display-num 251 || exit 2
+  "${run[@]}" --side ours --out "$d/ours" --display-num 252 --client "$PLAYER" --engine "$GODOT" || exit 2
+  python3 -B re/tools/frame_diff.py --orig "$d/original" --mine "$d/ours" --out "$d/result.tsv" --json "$d/report.json" || test "$?" = 1 || exit 2
+  pairs+=(--pair "$d")
+done
+python3 -B re/tools/turn_prefix_frames.py "${pairs[@]}"
+```
