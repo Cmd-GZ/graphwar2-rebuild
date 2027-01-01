@@ -62,7 +62,7 @@
 # 逆序线索 src/graphwar_root_node.rs 0x3a5760 → 0x3afcf0  635..1445 → 656..676（跨度重叠）  GraphwarRootNode::process:2662 → GraphwarRootNode::check_save_level:2367
 # 逆序线索 src/graphwar_remote_event_handler.rs 0x3e5910 → 0x3dee00  135..136 → 143..435（跨度分离）  GraphwarRemoteEventHandler::is_leader:134 → GraphwarRemoteEventHandler::handle_client_remote_event:43
 # 逆序线索 src/graphwar_setup_control.rs 0x4d3180 → 0x4c1e40  100..831 → 178..180（跨度重叠）  GraphwarSetupControl::process:821 → GraphwarSetupControl::update_name:305
-# 逆序线索 src/entity_drawer.rs 0x4b4b60 → 0x4b9530  60..597 → 192..192（跨度重叠）  EntityDrawer::process:1070 → EntityDrawer::update_sprite:582
+# 逆序线索 src/entity_drawer.rs 0x4b4b60 → 0x4b9530  60..597 → 192..192（跨度重叠）  EntityDrawer::process:1070 → EntityDrawer::update_sprite:530
 # 逆序线索 src/entity_drawer.rs 0x4b2890 → 0x4bb6b0  244..608 → 323..323（跨度重叠）  EntityDrawer::draw:1139 → EntityDrawer::get_entity_skin_sprite:734
 # 逆序线索 src/graphwar_server_connection_handler.rs 0x45a7b0 → 0x45ad30  224..316 → 233..242（跨度重叠）  handle_connection_removed_event:310 → handle_ban_connection_request_event:230
 # 逆序线索 src/graphwar_plane.rs 0x4b5df0 → 0x4be3e0  84..292 → 174..174（跨度重叠）  GraphwarPlane::draw:596 → GraphwarPlane::obstacle_partial_update_event:335
@@ -231,7 +231,7 @@ src/graphwar_turn_manager.rs	423	GraphwarTurnManager::handle_entity_removed_even
 src/entity_drawer.rs	38	—	—	1	0	未匹配	—	1	38..38	1	是	0x4bbcc0	—	—	—	—	—
 src/entity_drawer.rs	56	—	—	2	18	同锚组不可定序	17	1	56..56	4	否	0x4b1f60,0x4b20e0,0x4bbee0,0x4bc090	—	—	0	17	39..55
 src/entity_drawer.rs	60	EntityDrawer::process	src/entity_drawer.rs:1070	3	4	首个匹配	3	7	60..597	1	是	0x4b4b60	S	—	0	3	57..59
-src/entity_drawer.rs	192	EntityDrawer::update_sprite	src/entity_drawer.rs:582	4	132	交叠(G2)	0	1	192..192	1	是	0x4b9530	S	—	—	—	—
+src/entity_drawer.rs	192	EntityDrawer::update_sprite	src/entity_drawer.rs:530	4	132	交叠(G2)	0	1	192..192	1	是	0x4b9530	S	—	—	—	—
 src/entity_drawer.rs	244	EntityDrawer::draw	src/entity_drawer.rs:1139	5	52	顺序一致	51	11	244..608	1	是	0x4b2890	S	—	0	51	193..243
 src/entity_drawer.rs	323	EntityDrawer::get_entity_skin_sprite	src/entity_drawer.rs:734	6	79	交叠(G2)	0	1	323..323	1	是	0x4bb6b0	S	—	—	—	—
 src/entity_drawer.rs	346	EntityDrawer::get_entity_face_sprite	src/entity_drawer.rs:771	7	23	顺序一致	22	1	346..346	1	是	0x4bb0a0	S	—	0	22	324..345

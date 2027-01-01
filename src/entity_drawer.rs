@@ -423,32 +423,6 @@ const _: () = {
 
 #[cfg(feature = "gdext-bindings")]
 impl EntityDrawer {
-    fn remove_sprites_from_hashmap(
-        sprites: &mut HashMap<u32, Gd<Sprite2D>>,
-        positions: &GraphwarPlanePosManager,
-    ) {
-        sprites.retain(|&id, sprite| {
-            if positions.get_position(id).is_some() {
-                return true;
-            }
-            sprite.queue_free();
-            false
-        });
-    }
-
-    fn remove_labels_from_hashmap(
-        labels: &mut HashMap<u32, Gd<RichTextLabel>>,
-        positions: &GraphwarPlanePosManager,
-    ) {
-        labels.retain(|&id, label| {
-            if positions.get_position(id).is_some() {
-                return true;
-            }
-            label.queue_free();
-            false
-        });
-    }
-
     /// Queues all cached sprites and name labels for deletion when the client disconnects.
     #[cfg(not(feature = "player-build"))]
     pub(crate) fn clear_live_nodes(&mut self) {
@@ -461,62 +435,6 @@ impl EntityDrawer {
             label.queue_free();
         }
         self.kernel_dirty = true;
-    }
-
-    fn draw_rings(&mut self, client: &GraphwarGameClient) {
-        use crate::graphwar_color_manager::GraphwarColorManager;
-        use crate::graphwar_computer_player_manager::ComputerPlayers;
-        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
-        use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
-        use crate::graphwar_soldier_manager::SoldierTable;
-        use crate::graphwar_tick_handler::GraphwarTickHandler;
-        use crate::graphwar_turn_manager::GraphwarTurnManager;
-
-        let positions = client.get_module::<GraphwarPlanePosManager>();
-        let positions = positions.borrow();
-        let life = client.get_module::<LifeState>();
-        let life = life.borrow();
-        let turns = client.get_module::<GraphwarTurnManager>();
-        let turns = turns.borrow();
-        let local = client.get_module::<GraphwarLocalPlayerManager>();
-        let local = local.borrow();
-        let bots = client.get_module::<ComputerPlayers>();
-        let bots = bots.borrow();
-        let soldiers = client.get_module::<SoldierTable>();
-        let soldiers = soldiers.borrow();
-        let state = client.get_module::<GraphwarGameStateManager>();
-        let state = state.borrow();
-        let colors = client.get_module::<GraphwarColorManager>();
-        let colors = colors.borrow();
-        let clock = client.get_module::<GraphwarTickHandler>();
-        let clock = clock.borrow();
-        let tick = clock.get_fractional_tick();
-
-        for id in positions.get_all_positions() {
-            let Some(input) = entity_drawer::ring_input(
-                id,
-                tick,
-                &mut self.closing_ticks,
-                &positions,
-                &life,
-                &turns,
-                &state.pending_fire,
-                &soldiers,
-                &colors,
-            ) else {
-                continue;
-            };
-            self.draw_arcs(
-                #[cfg(not(feature = "player-build"))]
-                i64::from(id),
-                input,
-            );
-            if let Some(owner) = soldiers.get_soldier_owner(id) {
-                if local.is_local_player(owner) && !bots.is_computer_player(owner) {
-                    self.draw_arrows(input);
-                }
-            }
-        }
     }
 
     fn draw_arcs(
@@ -578,6 +496,36 @@ impl EntityDrawer {
         self.diag_write_team_overview(i64::from(overview));
         overview
     }
+}
+
+#[cfg(feature = "gdext-bindings")]
+#[godot_api]
+impl EntityDrawer {
+    fn remove_sprites_from_hashmap(
+        sprites: &mut HashMap<u32, Gd<Sprite2D>>,
+        positions: &GraphwarPlanePosManager,
+    ) {
+        sprites.retain(|&id, sprite| {
+            if positions.get_position(id).is_some() {
+                return true;
+            }
+            sprite.queue_free();
+            false
+        });
+    }
+
+    fn remove_labels_from_hashmap(
+        labels: &mut HashMap<u32, Gd<RichTextLabel>>,
+        positions: &GraphwarPlanePosManager,
+    ) {
+        labels.retain(|&id, label| {
+            if positions.get_position(id).is_some() {
+                return true;
+            }
+            label.queue_free();
+            false
+        });
+    }
 
     fn update_sprite(
         &self,
@@ -634,6 +582,62 @@ impl EntityDrawer {
         label.set_visible(true);
     }
 
+    fn draw_rings(&mut self, client: &GraphwarGameClient) {
+        use crate::graphwar_color_manager::GraphwarColorManager;
+        use crate::graphwar_computer_player_manager::ComputerPlayers;
+        use crate::graphwar_game_state_manager::GraphwarGameStateManager;
+        use crate::graphwar_local_player_manager::GraphwarLocalPlayerManager;
+        use crate::graphwar_soldier_manager::SoldierTable;
+        use crate::graphwar_tick_handler::GraphwarTickHandler;
+        use crate::graphwar_turn_manager::GraphwarTurnManager;
+
+        let positions = client.get_module::<GraphwarPlanePosManager>();
+        let positions = positions.borrow();
+        let life = client.get_module::<LifeState>();
+        let life = life.borrow();
+        let turns = client.get_module::<GraphwarTurnManager>();
+        let turns = turns.borrow();
+        let local = client.get_module::<GraphwarLocalPlayerManager>();
+        let local = local.borrow();
+        let bots = client.get_module::<ComputerPlayers>();
+        let bots = bots.borrow();
+        let soldiers = client.get_module::<SoldierTable>();
+        let soldiers = soldiers.borrow();
+        let state = client.get_module::<GraphwarGameStateManager>();
+        let state = state.borrow();
+        let colors = client.get_module::<GraphwarColorManager>();
+        let colors = colors.borrow();
+        let clock = client.get_module::<GraphwarTickHandler>();
+        let clock = clock.borrow();
+        let tick = clock.get_fractional_tick();
+
+        for id in positions.get_all_positions() {
+            let Some(input) = entity_drawer::ring_input(
+                id,
+                tick,
+                &mut self.closing_ticks,
+                &positions,
+                &life,
+                &turns,
+                &state.pending_fire,
+                &soldiers,
+                &colors,
+            ) else {
+                continue;
+            };
+            self.draw_arcs(
+                #[cfg(not(feature = "player-build"))]
+                i64::from(id),
+                input,
+            );
+            if let Some(owner) = soldiers.get_soldier_owner(id) {
+                if local.is_local_player(owner) && !bots.is_computer_player(owner) {
+                    self.draw_arrows(input);
+                }
+            }
+        }
+    }
+
     /// Draws one inward-pointing arrow triangle via `CanvasItem::draw_polygon`.
     fn draw_offset_triangle(
         &mut self,
@@ -659,11 +663,7 @@ impl EntityDrawer {
         #[cfg(not(feature = "player-build"))]
         self.diag_push_poly(points.to_vec());
     }
-}
 
-#[cfg(feature = "gdext-bindings")]
-#[godot_api]
-impl EntityDrawer {
     fn layout_entity(
         &mut self,
         id: u32,

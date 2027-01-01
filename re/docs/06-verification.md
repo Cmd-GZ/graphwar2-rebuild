@@ -26193,3 +26193,65 @@ done
 〔逐位，限复编〕13 份产物换了构建目录后各自不再逐字节相同。Linux 1.96 v0 两目录的库中含有各自的 Godot 生成文件绝对路径。
 回到更新前的同一路径重新构建，三份库分别和更新前逐字节一致。在第二个目录重复构建，三份也各自相同。
 此处只核对复原端复编，不据此断定路径是跨目录差异的唯一原因，亦未做原版全库相等的主张。
+
+## 1007. 实体绘制器的七个方法和布局读取
+
+〔观测〕[定位和分组核对器](../tools/entity_drawer_groups.py)独立核对 Linux 2.0.60 与 macOS 六个发行构建的两个架构。
+Linux 取 `0x4bbcc0`、`0x4b1f60`、`0x4bc240`、`0x4b4130` 四处类、导出、虚方法与 `ready` 锚点。
+从 `process`（`0x4b4b60`）和 `draw`（`0x4b2890`）的模块取得点继续跟到借用检查，
+四个布局位置在 60、63、66、151 行，画环的九处在 244 至 268 行，间隔三行。其余位置按实际引用者核对。
+〔逐位，限行列〕Linux 与十二个 Mac 切片各有相同的 36 个位置，共 35 行。597 行保留 71 和 102 两列。
+
+〔观测〕Mac 的四个读取方法以及 `update_sprite`、`update_name_label`、`draw_offset_triangle` 均为 `Msa_`，
+相对类 `Xs_` 的序号差为 +11。两个移除方法的闭包另验外层，不能再加两个独立项。Linux 玩家库以 `a63708dd` 为对照，
+先前四个读取为 +11，三个更新或绘图方法和两个移除闭包的外层为 −31。
+将移除、更新和绘图移到四个读取所在的 `#[godot_api]` 块内，`draw_rings` 排在更新后，
+两种工具链的七个独立项和两个闭包外层均为 +11。原件与玩家的绝对标记仍不同，玩家类为 `Xsw_`，方法为 `MsH_`。
+Linux 1.96 v0 对 macOS 2.0.60 两片的共同键仍为 299/323，`EntityDrawer` 仍为 0/7。
+〔逐位，限改动〕本文件 33 个受检方法的声明与正文按块逐字节相同，整份文件各行的出现次数不变。
+
+〔推断〕按操作角色配对位置，36 项共 630 对，逆序 131 → 112。
+去掉同一行两列间的次序，逆序数仍相同。消失的是导出块与精灵更新之间的一对，另有九处画环借用各自跨过两者。
+余下 112 对恰是四处布局读取分别相对后面 28 个位置的错位。没有一项绝对行列已和原件相同。
+597 行两列所指角色、布局是否从独立方法内联、以及没有位置的三角形方法在块中的先后仍不能唯一决定。
+不为让行号贴近原件抽出新方法。若独立符号、调用或对应闭包能区分布局边界，再复核 C-44。
+
+```bash
+# 从根执行。B 为新的绝对目录。后续变更时可将 ENTITY_GROUP_REVISION 导出为本节提交的全长编号。
+P=.reference/venv/bin/python
+export PYTHONPATH=re/tools
+for a in linux96v0 linux99; do
+    bash re/tools/entity_group_build.sh "$a" "$B/$a"
+done
+"$P" -B re/tools/entity_drawer_groups.py --check --linux96v0 "$B/linux96v0" --linux99 "$B/linux99" --details
+"$P" -B -m unittest test_entity_drawer_groups
+```
+
+## 1008. 实体绘制的正常帧和偶发三角化错误
+
+〔观测〕本节使用 §1007 的候选源码和 Linux 开发库 `63f063af22a6bfdf`，保留严格自检的所有结果。
+[待机环](../tools/entity_ring_scene.py)把顺序与同时轮转分开，分别比三次绘制、每次五个位置的借用、查询与实体键。
+顺序轮转 159 个、同时轮转 174 个观察点与原件相符。[处理循环](../tools/entity_process_scene.py)另比四次调用、
+六个位置的 384 个观察点，均相符。按既有脚本分阶段比较，不要求无关的表遍历顺序相同。
+这些样本没有覆盖整场绘制或每个粒子的随机输入。
+
+〔观测〕常规整端检查前两次均通过 24 个单项检查和全部 34 组 783 个断言，均因
+`Invalid polygon data, triangulation failed` 被严格验收拒绝，每次三条。首轮第一次出现在 `fire_fx` 与 `play_flow`
+两个组尾之间，复测在 `audio` 与 `level_rules` 两个组尾之间。组尾仅限定日志位置，两轮都没有同时记录顶点或提交者。
+同一份开发库第三、四轮均通过严格检查，24 份脚本与 783 个断言保持不变。
+
+〔观测〕另跑 §996 的固定样本，三块多边形、18 个坐标字、8 次绘制观测以及预期的一次诊断都对上。
+带顶点记录的自检共六次。候选先跑一轮，再按旧、新、新、旧的次序各比较两轮。
+首份旧库记录用了另一份 `serve_match`（`efcc3e05b970ff13`），另以 `2de4c5ad7ba02be5` 补旧库一次。
+其余五次的服务程序相同，旧库为 `2220e2b9d1e1cd75`。六次均完成 34 组、783 项，未见三角化失败。
+未固定每次粒子的随机输入，不估计两版出错率。
+〔未知〕未取得前两次失败时的顶点，不能给它们指定某个绘制调用者，或归因于本次方法重排。
+继续保留 C-35 与原有严格检查。复测通过不抵消先前失败。以下沿用 §995 的回环隔离与已导入开发工程。
+
+```bash
+"$P" -B re/tools/entity_ring_scene.py --check --client "$DEV"
+"$P" -B re/tools/entity_process_scene.py --check --client "$DEV"
+"$P" -B re/tools/self_audit.py --only godot --target-dir "$CARGO_TARGET_DIR"
+"$P" -B re/tools/selftest_effect_sample.py --check --client "$DEV"
+"$P" -B re/tools/selftest_polygons.py --client "$DEV" --server "$CARGO_TARGET_DIR/debug/examples/serve_match" --watch
+```
