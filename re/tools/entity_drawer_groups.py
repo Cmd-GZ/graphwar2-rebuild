@@ -246,8 +246,20 @@ def operation(lines, row, col):
     if token == "#[godot_api]":
         return "virtual" if "IControl for" in lines[row] else "api"
     host = next(
-        m[1] for s in reversed(lines[: row - 1]) if (m := re.match(r"    fn (\w+)", s))
+        m[1] for s in reversed(lines[: row - 1]) if (m := re.match(r" +fn (\w+)", s))
     )
+    if host in ("layout_live_entities", "update_entities"):
+        if (
+            token == "borrow().current_tick();"
+            and line == "let tick = clock.borrow().current_tick();"
+            and lines[row - 2].strip() == "let clock = client.get_module::<GraphwarTickHandler>();"
+        ):
+            return "layout-tick"
+        if token == "borrow();" and (
+            var := re.fullmatch(r"let (life|positions) = \1\.borrow\(\);", line)
+        ):
+            return "layout-" + var[1]
+        raise ValueError(("unexpected layout helper operation", row, col, line))
     if host == "update_sprite" and token.startswith("unwrap().get_width"):
         return "sprite"
     if (

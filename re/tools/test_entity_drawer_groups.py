@@ -63,6 +63,23 @@ class EntityGroups(TestCase):
         with self.assertRaises(ValueError):
             eg.operation(text, 2, col + 1)
 
+    def test_layout_helpers_are_checked_at_the_borrow_column(self):
+        for owner, spaces in (("update_entities", 4), ("layout_live_entities", 12)):
+            header = " " * spaces + f"fn {owner}() {{"
+            source = [header, "let clock = client.get_module::<GraphwarTickHandler>();"]
+            for text, key in (
+                ("let tick = clock.borrow().current_tick();", "tick"),
+                ("let positions = positions.borrow();", "positions"),
+                ("let life = life.borrow();", "life"),
+            ):
+                col = text.index("borrow") + 1
+                self.assertEqual(eg.operation(source + [text], 3, col), "layout-" + key)
+                with self.assertRaises(ValueError):
+                    eg.operation(source + [text], 3, col + 1)
+            for bad in ("let life = wrong.borrow();", "let play = play.borrow();"):
+                with self.assertRaises(ValueError):
+                    eg.operation(source + [bad], 3, bad.index("borrow") + 1)
+
     def test_clock_scope_preserves_the_layout_read(self):
         for line in ("let tick = clock.borrow().current_tick();", "let clock = clock.borrow();"):
             text = [

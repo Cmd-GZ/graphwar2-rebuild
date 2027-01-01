@@ -501,6 +501,49 @@ impl EntityDrawer {
 #[cfg(feature = "gdext-bindings")]
 #[godot_api]
 impl EntityDrawer {
+    fn update_entities(
+        &mut self,
+        client: &GraphwarGameClient,
+        loader: &GraphwarTextureLoader,
+        show_names: bool,
+    ) {
+        use crate::graphwar_tick_handler::GraphwarTickHandler;
+
+        let positions = client.get_module::<GraphwarPlanePosManager>();
+        let positions = positions.borrow();
+        let life = client.get_module::<LifeState>();
+        let life = life.borrow();
+        let clock = client.get_module::<GraphwarTickHandler>();
+        let tick = clock.borrow().current_tick();
+        #[cfg(not(feature = "player-build"))]
+        self.diag_sync_show_names(show_names);
+
+        for id in positions.get_all_positions() {
+            let Some(pos) = positions.get_position(id) else {
+                continue;
+            };
+            self.layout_entity(
+                id,
+                BoardVec2::new(pos.pos_x, pos.pos_y),
+                self.kernel_dirty,
+                life.get_alive(id) != Some(false),
+                show_names,
+                Some((client, loader)),
+                || {
+                    life.get_death_tick(id)
+                        .map(|start| tick.saturating_sub(start))
+                },
+            );
+        }
+        self.kernel_dirty = false;
+        let positions = client.get_module::<GraphwarPlanePosManager>();
+        let positions = positions.borrow();
+        for table in &mut self.sprites {
+            Self::remove_sprites_from_hashmap(table, &positions);
+        }
+        Self::remove_labels_from_hashmap(&mut self.name_labels, &positions);
+    }
+
     fn remove_sprites_from_hashmap(
         sprites: &mut HashMap<u32, Gd<Sprite2D>>,
         positions: &GraphwarPlanePosManager,
@@ -1091,44 +1134,10 @@ impl IControl for EntityDrawer {
             return;
         };
         {
-            use crate::graphwar_tick_handler::GraphwarTickHandler;
-
             let loader = loader.borrow();
             let play = play.borrow();
             let show_names = play.show_names();
-            let positions = client.get_module::<GraphwarPlanePosManager>();
-            let positions = positions.borrow();
-            let life = client.get_module::<LifeState>();
-            let life = life.borrow();
-            let clock = client.get_module::<GraphwarTickHandler>();
-            let tick = clock.borrow().current_tick();
-            #[cfg(not(feature = "player-build"))]
-            self.diag_sync_show_names(show_names);
-
-            for id in positions.get_all_positions() {
-                let Some(pos) = positions.get_position(id) else {
-                    continue;
-                };
-                self.layout_entity(
-                    id,
-                    BoardVec2::new(pos.pos_x, pos.pos_y),
-                    self.kernel_dirty,
-                    life.get_alive(id) != Some(false),
-                    show_names,
-                    Some((client, &loader)),
-                    || {
-                        life.get_death_tick(id)
-                            .map(|start| tick.saturating_sub(start))
-                    },
-                );
-            }
-            self.kernel_dirty = false;
-            let positions = client.get_module::<GraphwarPlanePosManager>();
-            let positions = positions.borrow();
-            for table in &mut self.sprites {
-                Self::remove_sprites_from_hashmap(table, &positions);
-            }
-            Self::remove_labels_from_hashmap(&mut self.name_labels, &positions);
+            self.update_entities(client, &loader, show_names);
         }
         self.base_mut().queue_redraw();
     }
