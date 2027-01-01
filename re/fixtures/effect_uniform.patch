@@ -1,0 +1,20 @@
+--- a/src/effect_drawer.rs
++++ b/src/effect_drawer.rs
+@@ -259,0 +260 @@
++                #[cfg(not(feature = "player-build"))]
+@@ -516 +517 @@
+-        mut uniform: impl FnMut() -> f64,
++        #[cfg(not(feature = "player-build"))] mut uniform: impl FnMut() -> f64,
+@@ -517,0 +519,2 @@
++        #[cfg(feature = "player-build")]
++        let uniform = rand::random::<f64>;
+@@ -824 +827 @@
+-            uniform: impl FnMut() -> f64,
++            #[cfg(not(feature = "player-build"))] uniform: impl FnMut() -> f64,
+@@ -843,0 +847 @@
++                    #[cfg(not(feature = "player-build"))]
+@@ -858 +862 @@
+-            mut uniform: impl FnMut() -> f64,
++            #[cfg(not(feature = "player-build"))] mut uniform: impl FnMut() -> f64,
+@@ -870,0 +875 @@
++                    #[cfg(not(feature = "player-build"))]

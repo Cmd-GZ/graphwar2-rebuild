@@ -152,6 +152,19 @@ def recording(home):
     return path
 
 
+def constructor(lines):
+    # The offline instantiation by value is not the one called by the drawer.
+    endings = tuple(
+        f" <gw2_rebuild::effect_drawer::{scope}EffectData>::new{param}"
+        for scope in ("", "particles::")
+        for param in ("", "::<&mut rand::random<f64>>")
+    )
+    hits = [row.split()[0] for row in lines if row.endswith(endings)]
+    if len(hits) != 1:
+        raise ValueError(f"expected one drawer constructor, found {hits}")
+    return int(hits[0], 16)
+
+
 def trace(home, exe, project=None, clock=None):
     go = home / "go"
     env = isolated_home(home)
@@ -165,11 +178,7 @@ def trace(home, exe, project=None, clock=None):
         library = "libgw2_rebuild.so"
         at = {"runtime": 56}
         syms = subprocess.check_output(["nm", "-CS", project / library], text=True).splitlines()
-        builds = [line.split()[0] for line in syms if any(
-            f" <gw2_rebuild::effect_drawer::{scope}EffectData>::new::<&mut " in line
-            for scope in ("", "particles::"))]
-        assert len(builds) == 1, builds
-        at["build"] = int(builds[0], 16)
+        at["build"] = constructor(syms)
         names = SUFFIXES if clock is None else {**SUFFIXES, **CLOCK_NAMES}
         for name, suffix in names.items():
             found = [row.split()[0] for row in syms if row.endswith(suffix)]
@@ -270,7 +279,7 @@ def main():
     mode.add_argument('--check', action='store_true')
     mode.add_argument('--baseline', action='store_true', help='expect 945e5a45 on the rebuilt side')
     parser.add_argument('--client', type=Path, default=REPO_ROOT / 'client',
-                        help='project with a debug library and debug symbols')
+                        help='project with a debug library and symbols (research or player-build)')
     parser.add_argument('--clock', choices=['-1', '0', '1', 'wall'],
                         help="Hold, keep or add a tick at replay frame 65. Wall time is diagnostic only.")
     args = parser.parse_args()

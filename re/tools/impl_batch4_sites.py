@@ -29,14 +29,14 @@ FILES = {
 }
 
 
-def located(rows):
-    result = {m: [] for m in FILES.values()}
+def located(rows, files=FILES):
+    result = {m: [] for m in files.values()}
     for name, line, col in rows:
-        result[FILES[name]].append((line, col))
+        result[files[name]].append((line, col))
     return {mod: sorted(loc) for mod, loc in result.items()}
 
 
-def elf_locations(path):
+def elf_locations(path, files=FILES):
     elf = Elf64(path)
     ro = elf.sec(".rodata")
     slots = elf.sec(".data.rel.ro")
@@ -49,9 +49,9 @@ def elf_locations(path):
             continue
         off = elf.va2off(ptr)
         name = elf.data[off : off + size]
-        if name in FILES:
+        if name in files:
             result.append((name, line, col))
-    return located(result)
+    return located(result, files)
 
 
 def sources(text):

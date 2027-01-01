@@ -25959,3 +25959,60 @@ for name in baseline candidate; do
   done
 done
 ```
+
+## 1001. 特效构造器和粒子方法的分组
+
+**分开改变取样和实现块**
+
+〔观测〕[三组源码](../tools/effect_drawer_build.sh)均从 `61549191` 的独立玩家树开始。中间组只在玩家版移除逐层传入的 `FnMut`，在构造器内绑定函数项，仍在每个原有取样处调用 `rand::random::<f64>`。候选组再调整 [effect_drawer.rs](../../src/effect_drawer.rs) 的次序，把步进、新增与清理放到同一实现块，研究版仍可注入取样器和使用诊断接口。
+
+〔观测〕[定位与标记核查](../tools/effect_drawer_groups.py)按 [§999](#999-玩家库实际保留的类型实参) 的 366 个普通方法与 107 个单层闭包比较。Linux 1.96 v0 中仅 `EffectData::new` 从 `::<&mut rand::random<f64>>` 变成无显式实参。仍有 9 个普通方法和 4 个闭包带实参。17 个普通方法没有同口径命中，不能算作已对齐。
+
+| 样本 | 类 | 构造 | 步进、新增、清理 | 注册存储 | 虚派发 | ready | 与 Mac 2.0.60 双架构严格同标记 |
+|---|---|---|---|---|---|---|---|
+| Mac 六包各两片 | Xs1_ | Ms0_ | Msc_、Msc_、Msc_ | Msd_ | Xsm_ | Xso_ | 参照，arm64 未取到清理闭包 |
+| 基线 | Xsr_ | Ms3_ | Ms1_、runtime.M、runtime.M | MsJ_ | XsE_ | XsG_ | 304/328 |
+| 只改取样 | Xsr_ | Ms3_ | Ms1_、runtime.M、runtime.M | MsJ_ | XsE_ | XsG_ | 304/329 |
+| 候选 | Xs3_ | Ms0_ | Mse_、Mse_、Mse_ | Msf_ | Xso_ | Xsq_ | 305/329 |
+
+〔观测〕Mac 取两份 2.0.53 和 2.0.54、56、57、60。新增与清理还查 `retain` 内的闭包路径，不把它们另加到严格直接方法分母。相对类的序号，候选的三项为 +11，存储、虚派发与 `ready` 分别为 +12、+21、+23，与可读原件一致。类本身为 5，原件为 3。旧有可比键中只有 `step_effect` 的标记改变，仍不等于原件。24 项继续不同。
+
+**17 个行列能约束的顺序**
+
+〔观测〕Mac 12 片与 Linux 2.0.60 的 17 组源码行列相同。Linux 注册相关入口引用 28、245、466 行。`0x4e2f80` 中 `0x4e320c / 0x4e326e / 0x4e32ca / 0x4e343e` 取值后的借用检查分别指向 250、253、256、275 行。就绪回调 `0x4e2a30` 对应 291、292，绘制里的 `0x4e17f7` 对应 356，另一事件回调 `0x4e2d50` 对应 456。`ready / process / draw` 各有两处在 479–532。构造器 `0x4ea690` 本身未直接引用这 17 处。
+
+〔推断〕按操作角色对应行列，136 对先后关系的逆序数依次为 82、82、0。两处缓存借用按障碍、时钟解释，交换会影响一对。仅凭这些定位不能证明行间所有声明、原始行数、实现块的完整内容，也不能决定应移动哪些类型来消掉类序号差。
+
+**行为交叉检查**
+
+- 〔逐位，限字段〕[Android 离线构造](../tools/effect_spawn_arm.py)把原件 `0x44486c` 与 1.96 v0、1.99.1 各三份库按两个中心和四类效果对照。每库 8 组、608 粒、1,856 次固定输入。比较组内 `[16,52)`、每粒步长 48 中的 `[0,41)`，以及实际 `sincos` 的输入。另交换首粒最后两个输入，爆炸改变速度，火花改变位置，死亡与灰烬因两数相加不变。均用宿主数学库。未比较随机序列、地址、容量、填充或真机画面。
+- 〔观测〕原件爆炸、死亡和灰烬先写位置，再写时刻、阶段和速度。火花先写时刻、阶段、速度和位置。候选都按位置、速度、时刻、阶段写。取样相对于三角函数的调用次序仍一致。存储指令次序不能唯一确定 Rust 初始化表达式。
+- 〔观测〕六份 Linux 库均过 [§437](#437-粒子取样与回放读写的编译差异) 的默认比较，以及[分组生命周期](../tools/effect_group_lifetime.py)的 15 次绘制、14 次处理与一次清空。两份候选各拒绝 4 个取样反例。延后生成会重新分配随机字，比较的是两端在同一条件下的结果。
+- 〔观测〕[真实场景](../tools/effect_process_scene.py)另用 1.99.1 的 `player-build` 开发库。四类构造各调用 `thread_rng` 160、192、384、192 次。自然计时这轮两端各重绘 89 次，Linux 原件与候选分别步进 144、143 次。固定时钟在第 65 帧调整 −1、0、+1 刻，三组各 89 帧逐帧记录相同，分别步进 144、147、150 次。未断言自由计时下逐帧相等。
+
+**复跑**
+
+使用 [§1000](#1000-外观页网格的生产方法和研究宿主) 的工具链、原件及隔离环境。后续源码有变时，把 `EFFECT_GROUP_REVISION` 设为本节提交完整哈希。`DEV` 使用候选的 Linux 1.99.1 独立玩家树以 `cargo build --offline --locked --no-default-features --features player-build` 构建，部署到含自备资源的客户端并导入。
+
+```bash
+P=.reference/venv/bin/python
+d=$(mktemp -d)
+for arch in linux96v0 linux99 arm96v0 arm99; do
+  bash re/tools/effect_drawer_build.sh "$arch" "$d/$arch" || exit 1
+done
+"$P" -B re/tools/effect_drawer_groups.py --check --linux96v0 "$d/linux96v0"
+for a in "$d"/arm*; do
+  "$P" -B re/tools/effect_spawn_arm.py --check --baseline "$a/baseline.so" --uniform "$a/uniform.so" --candidate "$a/candidate.so"
+done
+for a in "$d"/linux*; do
+  for lib in "$a"/*.so; do
+    "$P" -B re/tools/particle_clock.py --check --player "$lib"
+    "$P" -B re/tools/effect_group_lifetime.py --check --player "$lib"
+  done
+  "$P" -B re/tools/particle_clock.py --check --player "$a/candidate.so" --full --negative
+  "$P" -B re/tools/effect_group_lifetime.py --check --player "$a/candidate.so" --negative
+done
+scene=("$P" -B re/tools/effect_process_scene.py --check --client "$DEV")
+"${scene[@]}"
+for n in -1 0 1; do "${scene[@]}" --clock "$n"; done
+```
