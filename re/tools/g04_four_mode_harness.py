@@ -1772,5 +1772,3 @@ def solve_crater_drill_and_penetration(
                         "sim_with_crater": ex2,
                     }
     raise G04ParityError("failed to find single-crater penetration curve on obstacle layout")
-
-
