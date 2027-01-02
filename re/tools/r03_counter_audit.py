@@ -19,6 +19,21 @@ def require(condition, message):
         raise ValueError(message)
 
 
+class _NegZero:
+    """Sentinel distinguishing JSON `-0` from valid integer tokens (matches replaydiff.rs)."""
+
+
+def _parse_int_strict(token):
+    if token == "-0":
+        return _NegZero()
+    return int(token)
+
+
+def parse_json_line(text):
+    """Parse a JSON event/row line while preserving `-0` as an unreadable integer token."""
+    return json.loads(text, parse_int=_parse_int_strict)
+
+
 def _is_int(value):
     return type(value) is int
 
@@ -260,7 +275,7 @@ def audit_snapshot(snapshot_dir):
     by_readable_count = Counter()
     for path in files:
         raw = gzip.decompress(path.read_bytes()).decode("utf-8").splitlines()
-        msgs = [json.loads(line) for line in raw if line.strip()]
+        msgs = [parse_json_line(line) for line in raw if line.strip()]
         start = None
         for i, row in enumerate(msgs):
             ev = row["event"]

@@ -39,6 +39,39 @@ class TestR03ButtonOrderAudit(unittest.TestCase):
         with self.assertRaises(ValueError):
             bo.field_write_sequence(["80", "60", "68"])
 
+    def test_legacy_136b_windows_stores_and_negative_controls(self):
+        # Windows 2.0.45..2.0.50 legacy 136B struct (shifted -8 on base..lpinp):
+        legacy = bo.EXPECTED_SLICE_STORES["win_legacy"].split()
+        self.assertEqual(bo.field_write_sequence(legacy, legacy_136b=True), bo.CANONICAL_DECL)
+        # Negative control: legacy offsets rejected under modern 152B map (0x30 is unknown).
+        with self.assertRaises(ValueError):
+            bo.field_write_sequence(legacy, legacy_136b=False)
+        # Negative control: swapped legacy rect/anim (18 before 0) fails canonical order.
+        swapped = "68 70 30+38 40 78 80 60 48 50 18 0".split()
+        self.assertNotEqual(bo.field_write_sequence(swapped, legacy_136b=True), bo.CANONICAL_DECL)
+
+    def test_normalize_asm_body_detects_non_store_mutations(self):
+        body_a = """
+\t.cfi_startproc
+\tpushq\t%rbx # comment
+\tmovq\t%rdi, %rbx
+\tcallq\tmk_str@PLT
+\tmovq\t%rax, 136(%rbx)
+\tretq
+"""
+        body_b = """
+\tpushq\t%rbx
+\tmovq\t%rdi,   %rbx
+\tcallq\tmk_str@PLT
+\tmovq\t%rax, 136(%rbx)
+\tretq
+"""
+        body_mut = body_b.replace("callq\tmk_str@PLT", "callq\tother_fn@PLT")
+        self.assertEqual(bo.normalize_asm_body(body_a), bo.normalize_asm_body(body_b))
+        self.assertNotEqual(bo.normalize_asm_body(body_a), bo.normalize_asm_body(body_mut))
+        with self.assertRaises(ValueError):
+            bo.normalize_asm_body(".cfi_startproc\n.LBB0:\n")
+
 
 if __name__ == "__main__":
     unittest.main()

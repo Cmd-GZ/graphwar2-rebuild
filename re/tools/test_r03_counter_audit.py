@@ -71,6 +71,21 @@ class TestR03CounterAudit(unittest.TestCase):
         with self.assertRaises(ValueError):
             ca.validate_counter_diag({"ours": diag, "observed": diag}, True)
 
+    def test_negative_zero_json_token_is_flagged_unreadable(self):
+        raw_line = (
+            '{"event":{"EffectInfo":{"effect_id":-0,"pos_x":0.0,"pos_y":0.0,'
+            '"effect_type":"ExplosionEffect","start_tick":1}},"tick":1}'
+        )
+        parsed = ca.parse_json_line(raw_line)
+        diag = ca.analyze_projected_events([parsed])
+        self.assertEqual(diag["effect_slots"], 1)
+        self.assertEqual(diag["readable_count"], 0)
+        self.assertEqual(diag["unreadable_fields"], 1)
+        self.assertEqual(diag["unreadable_indices"], [0])
+        with self.assertRaises(ValueError):
+            ca.validate_counter_diag({"ours": diag, "observed": diag}, True)
+        ca.validate_counter_diag({"ours": diag, "observed": diag}, False)
+
     def test_unreadable_gap_hiding_non_monotonic_drop(self):
         diag = ca.analyze_projected_events([eff(10), eff(None), eff(9)])
         self.assertEqual(diag["unreadable_fields"], 1)
