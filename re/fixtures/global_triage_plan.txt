@@ -117,7 +117,7 @@
 ## 6. 复算命令（照抄可跑）
 
 ```bash
-WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t86 ; cd $WT
+WT=<worktree> ; cd "$WT"
 PY=$WT/.reference/venv/bin/python
 $PY tools/global_triage.py --build-index     # 全 .text 反汇编 + 引用解析（约 1 分钟，缓存到 .agent-work/metric-total/）
 $PY tools/global_triage.py --control         # 正/负对照（rc=0 才许信后面的数）

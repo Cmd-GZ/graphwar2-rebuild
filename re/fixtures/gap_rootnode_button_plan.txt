@@ -203,7 +203,7 @@
 export CARGO_HOME=$WT/.reference/cargo-home CARGO_TARGET_DIR=$WT/.reference/cargo-home/target
 cargo test --offline                             # 1620 / 0 / 1ignored
 cargo test --offline --features gdext-bindings    # 1769 / 0 / 1ignored
-COVERAGE_MATRIX_UPSTREAM=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstream \
+COVERAGE_MATRIX_UPSTREAM="$PWD/.reference/upstream" \
   .reference/venv/bin/python tools/coverage_matrix.py --check    # OK
 python3 tools/check_doc_refs.py                  # rc=0
 python3 tools/docsec.py check docs/06-verification.md            # 通过

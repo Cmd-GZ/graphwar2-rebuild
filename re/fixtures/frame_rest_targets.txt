@@ -154,7 +154,7 @@ L3  只在 L1/L2 都过时算：差异像素比例 ≤ 0.10 % ∧ 全图 max|Δc
 ## 6. 复跑命令（跑之前定死，跑完不改）
 
 ```bash
-WS=/home/CG/Myprojects/graphwar2-rebuild
+WS="$PWD"
 WT=$WS/.agent-work/cg/wt-t20
 export CARGO_HOME=$WS/.reference/cargo-home
 export CARGO_TARGET_DIR=$WT/.cargo-target

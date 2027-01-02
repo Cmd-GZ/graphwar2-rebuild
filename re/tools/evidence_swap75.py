@@ -35,17 +35,41 @@ import bisect
 import os
 import pickle
 import struct
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+REPO_ROOT = os.path.dirname(ROOT)
 sys.path.insert(0, HERE)
 
 import sym_match as SM                     # noqa: E402  （Elf / x86_universe / 函数起点表）
 import campaign_data as CD                 # noqa: E402  （21 关描述字面量的 (vaddr,len)）
 import campaign_params as CP               # noqa: E402  （21 关参数的逐位解码）
 
-GW = "/home/CG/Myprojects/graphwar2-rebuild"
+
+def _find_repo_root() -> str:
+    forced = os.environ.get("GW2_REPO_ROOT")
+    if forced:
+        return forced
+    if os.path.isdir(os.path.join(REPO_ROOT, ".reference")):
+        return REPO_ROOT
+    try:
+        common = subprocess.check_output(
+            ["git", "-C", REPO_ROOT, "rev-parse", "--git-common-dir"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        common = ""
+    if common:
+        cand = os.path.dirname(os.path.realpath(os.path.join(REPO_ROOT, common)))
+        if os.path.isdir(os.path.join(cand, ".reference")):
+            return cand
+    return REPO_ROOT
+
+
+GW = _find_repo_root()
 DEFAULT_SO = os.path.join(GW, ".reference/game/libgraphwarrust.so")
 DEFAULT_WIN = os.path.join(GW, ".reference/windows/graphwarrust-2.0.60.dll")
 DEFAULT_AND = os.path.join(GW, ".reference/steam/android-2.0.60/libgraphwarrust.so")

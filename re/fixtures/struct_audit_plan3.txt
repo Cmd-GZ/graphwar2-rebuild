@@ -208,7 +208,7 @@ E8 要回答的是「这个窗口**最多**能有多大」，从而把 E7 的偏
 
 ## 6. 复跑命令（本轮所有读数都能重算）
 ```bash
-export MAIN=/home/CG/Myprojects/graphwar2-rebuild
+export MAIN="$PWD"
 export PY=$MAIN/.reference/venv/bin/python
 export CARGO_HOME=$MAIN/.reference/cargo-home
 export CARGO_TARGET_DIR=<你的 target>

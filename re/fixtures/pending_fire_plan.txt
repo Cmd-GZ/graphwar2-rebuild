@@ -137,7 +137,7 @@ lead 据此授权本任务**例外动 `src/game.rs`**（仅 `pending_fire` / `re
 ## 7. 复跑命令（预注册时写好，跑完不改）
 
 ```bash
-WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t118
+WT=<worktree>
 PY=$WT/.reference/venv/bin/python
 cd $WT
 
@@ -160,7 +160,7 @@ $PY tools/addr_probe.py fde  0x4780c0
 # 门槛
 cargo test --offline
 cargo test --offline --features gdext-bindings
-COVERAGE_MATRIX_UPSTREAM=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstream \
+COVERAGE_MATRIX_UPSTREAM="$PWD/.reference/upstream" \
   $PY tools/coverage_matrix.py --check
 $PY tools/boundary_audit.py --check ; python3 tools/check_doc_refs.py
 python3 tools/docsec.py check docs/06-verification.md

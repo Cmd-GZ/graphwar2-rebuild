@@ -172,7 +172,7 @@
 # ============================================================================
 # §8 复跑命令
 # ============================================================================
-#   WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t126
+#   WT=<worktree>
 #   export CARGO_HOME=$WT/.reference/cargo-home CARGO_TARGET_DIR=$WT/.cargo-target
 #   export GW2_ARM64_SO=$WT/.reference/steam/android-2.0.60/libgraphwarrust.so
 #   llvm-objdump -d --arch-name=aarch64 --start-address=0x4691a4 --stop-address=0x4693c0 $GW2_ARM64_SO

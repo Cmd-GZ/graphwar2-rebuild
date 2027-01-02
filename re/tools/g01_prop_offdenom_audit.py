@@ -757,7 +757,7 @@ def run_negative_controls(result: dict) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", help="verify 604 L4-prop and 671 non-F2 off-denom FDEs")
-    parser.add_argument("--negative", action="store_true", help="run 10 synthetic negative tamper controls")
+    parser.add_argument("--negative", action="store_true", help="run 12 synthetic negative tamper controls")
     parser.add_argument("--originals", type=Path, default=None, help="path to .reference directory")
     args = parser.parse_args(argv)
     if not args.check and not args.negative:

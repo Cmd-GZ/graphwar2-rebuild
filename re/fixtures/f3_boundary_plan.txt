@@ -54,7 +54,7 @@
 §2 取证方法（每条都按这个顺序做，可复跑）
 ================================================================================================
 ```
-PY=/home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python
+PY="$PWD/.reference/venv/bin/python"
 $PY tools/addr_probe.py fde     <vaddr>   # ① 真实范围（.eh_frame FDE，**不读** Ghidra 表）
 $PY tools/addr_probe.py dis     <vaddr>   # ② 逐指令（工具会就地注解 .rodata 串 / GOT 槽 / Location）
 $PY tools/addr_probe.py locs    <vaddr>   # ③ panic::Location（→ 源码行号，用来钉"哪段源码"）

@@ -6,7 +6,7 @@ Verifies both `git archive HEAD` (full repository) and a clean `player` export
 - 0 original binaries (ELF, PE, Mach-O, Godot PCK, ZIP/APK/IPA, native libs/objects, NUL binaries),
 - 0 paid/copyrighted assets (.ctex, .ogg, .mp3, .wav, .ttf, .otf, .woff*, .png, .jpg, .webp, .svg, etc.),
 - 0 player saves, private logs, or credentials/tokens,
-- 0 local absolute home paths in the clean player export (and zero new ones in the full repo),
+- 0 local absolute home paths in both the clean player export and the full repository,
 - 0 temporary-work-dir references in clean source/scenes/docs (reporting legacy helper scripts explicitly),
 - plus positive and synthetic negative tamper controls.
 """
@@ -34,8 +34,8 @@ import clean_player
 # Build leak tokens without embedding raw forbidden substrings in source.
 AGENT_WORK_RE = re.compile(rb"\.agent-" + rb"work", re.IGNORECASE)
 LOCAL_HOME_BARE_RE = re.compile(rb"/home/" + rb"CG\b")
-LOCAL_HOME_RE = re.compile(rb"/home/(?!lucas\b|user\b|runner\b|ci\b)[A-Za-z0-9_.-]+/")
-MAC_HOME_RE = re.compile(rb"/Users/(?!runner\b)[A-Za-z0-9_.-]+/")
+LOCAL_HOME_RE = re.compile(rb"/home/(?!lucas\b|user\b|runner\b|ci\b)(?!(?<=<data>/home/)data/)[A-Za-z0-9_.-]+/")
+MAC_HOME_RE = re.compile(rb"(?<!:)/Users/(?!runner\b)[A-Za-z0-9_.-]+/")
 WIN_HOME_RE = re.compile(rb"[A-Za-z]:[/\\]Users[/\\](?!runner\b|runneradmin\b)[A-Za-z0-9_.-]+[/\\]")
 
 SECRET_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
@@ -68,40 +68,9 @@ PLAYER_DATA_BASENAMES: frozenset[str] = frozenset({
 })
 PLAYER_DATA_EXTS: frozenset[str] = frozenset({".save", ".log"})
 
-# Historical baseline of local-home-path mentions confined strictly to legacy re/ research notes/scripts.
-# Any new file outside this frozen set fails immediately; --strict-legacy fails on these too.
-LEGACY_RE_HOME_FILES: frozenset[str] = frozenset({
-    "re/fixtures/client_handler_anchors.tsv",
-    "re/fixtures/denom_outside_plan.txt",
-    "re/fixtures/event_serde_body_plan.txt",
-    "re/fixtures/f3_boundary_plan.txt",
-    "re/fixtures/f3_heavy_anchors.tsv",
-    "re/fixtures/f3_rest_anchors.tsv",
-    "re/fixtures/frame_rest_targets.txt",
-    "re/fixtures/game_client_anchors.tsv",
-    "re/fixtures/gap_rootnode_button_plan.txt",
-    "re/fixtures/global_triage_plan.txt",
-    "re/fixtures/gsm_type_plan.txt",
-    "re/fixtures/pending_fire_plan.txt",
-    "re/fixtures/play_screen_final_targets.txt",
-    "re/fixtures/pr1_evidence_absorb_plan.txt",
-    "re/fixtures/protocol_recount_plan.txt",
-    "re/fixtures/replay_layout_dump.tsv",
-    "re/fixtures/setup_control_anchors.tsv",
-    "re/fixtures/struct_audit_plan3.txt",
-    "re/fixtures/struct_audit_plan4.txt",
-    "re/fixtures/tag37_rescan88.tsv",
-    "re/fixtures/tag_counts83.tsv",
-    "re/fixtures/tag_counts91.tsv",
-    "re/fixtures/tag_sites83.tsv",
-    "re/fixtures/tag_sites91.tsv",
-    "re/fixtures/view_layer_ledger.tsv",
-    "re/fixtures/view_unblock_plan.tsv",
-    "re/tools/coverage_matrix.py",
-    "re/tools/evidence_swap75.py",
-    "re/tools/frida_cadence.py",
-    "re/tools/frida_replay_clock.py",
-})
+# All 30 historical re/ local-home-path mentions have been scrubbed; keep the allowlist empty
+# so any absolute home path anywhere in the repository fails immediately.
+LEGACY_RE_HOME_FILES: frozenset[str] = frozenset()
 
 # Clean-player files that legitimately mention the gitignored temp-work dir (XDG defaults / gitignore).
 # Strictly zero allowed in src/, compat/, build_support/, client/scenes/, client/src/, README.md, client/README.md.
@@ -408,6 +377,8 @@ def run_negative_controls(
     expect_fail("N6b_repo_new_home_leak", lambda: verify_scan(scan_entries("n6b", n6b, repo_symlinks), is_clean_player=False))
     n6c = [*player_entries, ("src/leak_home_bare.rs", b"// " + home_bare)]
     expect_fail("N6c_player_home_bare", lambda: verify_scan(scan_entries("n6c", n6c, player_symlinks), is_clean_player=True))
+    n6d = [*repo_entries, ("re/tools/evidence_swap75.py", b"GW = '" + home_leak + b"'\n")]
+    expect_fail("N6d_former_legacy_re_home_leak", lambda: verify_scan(scan_entries("n6d", n6d, repo_symlinks), is_clean_player=False))
 
     # N7: Fake temp-work-dir leak (including uppercase without trailing slash)
     aw_tok = (".agent-" + "work/").encode("ascii")
@@ -431,13 +402,13 @@ def run_negative_controls(
     n10_syms = [*(player_symlinks or []), ("client/escape.gd", "../../etc/passwd")]
     expect_fail("N10_symlink_escape", lambda: verify_scan(scan_entries("n10", player_entries, n10_syms), is_clean_player=True))
 
-    return 17
+    return 18
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", help="scan git archive HEAD and clean player export")
-    parser.add_argument("--negative", action="store_true", help="run 17 synthetic negative tamper controls")
+    parser.add_argument("--negative", action="store_true", help="run 18 synthetic negative tamper controls")
     parser.add_argument("--strict-legacy", action="store_true", help="also fail on legacy re/ home paths and helper scratch defaults")
     parser.add_argument("--commit", default="HEAD", help="git revision to scan (default HEAD)")
     args = parser.parse_args(argv)
@@ -460,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"PASS G09 repo archive ({full_commit[:8]}): {repo_stats['files']} files, {repo_rep.symlink_count} symlinks, "
         f"0 binaries, 0 paid assets, 0 player data/logs, 0 credentials, 0 unsafe symlinks, "
-        f"0 new home-path leaks ({repo_stats['legacy_home_files']} legacy re/ files tracked), "
+        f"0 home-path leaks ({repo_stats['legacy_home_files']} legacy re/ files tracked), "
         f"0 formal-src/guide scratch leaks"
     )
     print(

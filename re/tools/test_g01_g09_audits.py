@@ -96,6 +96,9 @@ class G09DeliveryAuditTests(unittest.TestCase):
         self.assertEqual(repo_rep.asset_hits, [])
         self.assertEqual(repo_rep.player_data_hits, [])
         self.assertEqual(repo_rep.secret_hits, [])
+        self.assertEqual(repo_rep.home_path_hits, [])
+        self.assertEqual(r_stats["legacy_home_files"], 0)
+        self.assertEqual(g09.LEGACY_RE_HOME_FILES, frozenset())
         self.assertEqual(player_rep.re_dir_hits, [])
         self.assertEqual(player_rep.home_path_hits, [])
         self.assertEqual(player_rep.binary_hits, [])
@@ -105,19 +108,44 @@ class G09DeliveryAuditTests(unittest.TestCase):
 
     def test_strict_legacy_flags_known_legacy_debt(self) -> None:
         repo_rep = g09.scan_entries("repo", self.repo_entries, self.repo_symlinks)
-        with self.assertRaisesRegex(ValueError, "unexpected absolute home path"):
+        with self.assertRaisesRegex(ValueError, "legacy temp-work paths remain"):
             g09.verify_scan(repo_rep, is_clean_player=False, strict_legacy=True)
         player_rep = g09.scan_entries("player", self.player_entries, self.player_symlinks)
         with self.assertRaisesRegex(ValueError, "forbidden temp-work path"):
             g09.verify_scan(player_rep, is_clean_player=True, strict_legacy=True)
 
-    def test_all_seventeen_g09_negative_controls_rejected(self) -> None:
+    def test_all_eighteen_g09_negative_controls_rejected(self) -> None:
         self.assertEqual(
             g09.run_negative_controls(
                 self.repo_entries, self.player_entries, self.repo_symlinks, self.player_symlinks
             ),
-            17,
+            18,
         )
+
+    def test_home_regex_precision_and_zero_allowlist(self) -> None:
+        # Relative subpaths like `<data>/home/data/...` and redacted `C:/Users/<user>/...` must not false-positive.
+        clean = [
+            *self.repo_entries,
+            ("re/docs/ok_note.txt", b"copy to <data>/home/data/replays and C:/Users/<user>/bin\n"),
+        ]
+        rep_ok = g09.scan_entries("rel_ok", clean, self.repo_symlinks)
+        self.assertEqual(rep_ok.home_path_hits, [])
+
+        # Real absolute Unix/macOS/Windows paths anywhere in re/ (including former legacy files and `>`-prefixed
+        # markdown/HTML contexts) must be rejected.
+        for tag, path, payload in (
+            ("unix_abs", "re/fixtures/tag_counts91.tsv", b"# so=" + b"/home" + b"/alice/repo/lib.so\n"),
+            ("unix_gt", "re/docs/note.md", b">" + b"/home" + b"/bob/secret/\n"),
+            ("unix_arrow", "re/docs/note.md", b"-->" + b"/home" + b"/bob/secret/\n"),
+            ("unix_data_non_data", "re/docs/note.md", b"<data>" + b"/home" + b"/bob/secret/\n"),
+            ("mac_abs", "re/tools/frida_cadence.py", b"# " + b"/Users" + b"/alice/repo\n"),
+            ("mac_gt", "re/docs/note.md", b">" + b"/Users" + b"/bob/secret/\n"),
+            ("mac_html", "re/docs/note.md", b"<b>" + b"/Users" + b"/bob/secret/</b>\n"),
+            ("win_abs", "re/fixtures/pr1_evidence_absorb_plan.txt", b"C:" + b"/Users" + b"/Alice/python.exe\n"),
+        ):
+            bad = [*self.repo_entries, (path, payload)]
+            with self.assertRaisesRegex(ValueError, "unexpected absolute home path"):
+                g09.verify_scan(g09.scan_entries(tag, bad, self.repo_symlinks), is_clean_player=False)
 
     def test_extra_g09_tamper_cli_and_magic(self) -> None:
         # ZIP/APK magic disguised as plain text must be rejected.
@@ -143,7 +171,7 @@ class G09DeliveryAuditTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(proc_ok.returncode, 0, proc_ok.stderr)
-        self.assertIn("PASS 17 negative tamper controls rejected", proc_ok.stdout)
+        self.assertIn("PASS 18 negative tamper controls rejected", proc_ok.stdout)
 
         proc_strict = subprocess.run(
             [sys.executable, "-O", "-B", str(HERE / "g09_delivery_audit.py"), "--check", "--strict-legacy"],

@@ -120,7 +120,7 @@
 # ---------------------------------------------------------------------------
 # §D 复跑命令（两侧重拍 + 三层判据；改前/改后的实测数直接抄进报告）
 # ---------------------------------------------------------------------------
-#   export MAIN=/home/CG/Myprojects/graphwar2-rebuild
+#   export MAIN="$PWD"
 #   export WT=$MAIN/.agent-work/cg/wt-t26
 #   export CARGO_HOME=$MAIN/.reference/cargo-home
 #   export CARGO_TARGET_DIR=$WT/.cargo-target      # ⚠️ 单独一行

@@ -319,7 +319,7 @@ F1 里「真名的类型段 == 我方 impl 类型」（原版是自由函数时�
 §11 复跑命令
 --------------------------------------------------------------------------------
 §11.1 改前/改后读数（本文件 §6 的两个数）
-    export COVERAGE_MATRIX_UPSTREAM=/home/CG/Myprojects/graphwar2-rebuild/.reference/upstream
+    export COVERAGE_MATRIX_UPSTREAM="$PWD/.reference/upstream"
     python3 tools/function_coverage.py --stats | grep -E 'F1 有实现|M1 =|M1_strict|M1_1to1|type_check'
 
 §11.2 `M1_tight` 复算（§7；不改工具，独立片段，直接 `python3 -` 粘即可）

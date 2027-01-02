@@ -27,7 +27,7 @@
 
 ## 用法
 
-    export PY=/home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python
+    export PY="$PWD/.reference/venv/bin/python"
     $PY tools/frida_replay_clock.py --out <可写目录>/clock.jsonl \\
         --data-dir <可写目录>/gd --display-num 91 --seed-replays
 

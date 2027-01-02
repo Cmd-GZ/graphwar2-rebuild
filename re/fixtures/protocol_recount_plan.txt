@@ -115,7 +115,7 @@ call <…>
 --------------------------------------------------------------------------------
 ## 6. 复跑命令（预注册这套判据的可执行实现）
 ```bash
-MAIN=/home/CG/Myprojects/graphwar2-rebuild
+MAIN="$PWD"
 PY=$MAIN/.reference/venv/bin/python
 cd $MAIN/.agent-work/cg/wt-t16
 

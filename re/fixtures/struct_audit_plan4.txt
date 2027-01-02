@@ -205,7 +205,7 @@ E8b 要回答「这块对象**恰好**多大」。三种落地形态，全部**�
 
 ## 7. 复跑命令（本轮所有读数都能重算）
 ```bash
-export MAIN=/home/CG/Myprojects/graphwar2-rebuild
+export MAIN="$PWD"
 export PY=$MAIN/.reference/venv/bin/python
 export CARGO_HOME=$MAIN/.reference/cargo-home
 export CARGO_TARGET_DIR=<你的 target>

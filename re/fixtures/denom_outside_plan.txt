@@ -199,7 +199,7 @@
 # **复跑命令**（`$WT` = 本工作树，`$PY` = `$WT/.reference/venv/bin/python`，需 capstone）
 #
 # ```bash
-# WT=/home/CG/Myprojects/graphwar2-rebuild/.agent-work/cg/wt-t105 ; cd $WT
+# WT=<worktree> ; cd "$WT"
 # PY=$WT/.reference/venv/bin/python
 # $PY tools/global_triage.py --denom-outside            # → fixtures/denom_outside.tsv（含 C0–C5，全过才写文件）
 # $PY tools/global_triage.py --denom-outside --control-only   # 只跑对照，不写文件

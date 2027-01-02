@@ -1,7 +1,7 @@
 # f3_heavy_anchors.tsv —— T71 台账：三个重模块（evolutionator / root_node / lan_vbox）的 **F3 缺口函数逐条指令级取证**
 #
 # 生成方法（全部可复跑，不手抄任何地址）：
-#   PY=/home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python
+#   PY="$PWD/.reference/venv/bin/python"
 #   $PY tools/addr_probe.py fde <vaddr>        # 函数真实范围（.eh_frame FDE，不读 Ghidra 表）
 #   $PY tools/addr_probe.py dis <vaddr>        # 控制流 + .rodata 串 + GOT 槽
 #   $PY tools/addr_probe.py locs <vaddr>       # panic::Location → 原版源文件:行:列（归属的硬证据）

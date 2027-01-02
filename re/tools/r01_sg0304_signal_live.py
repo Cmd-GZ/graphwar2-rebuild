@@ -389,9 +389,6 @@ def run_stuck_main_thread_case(side: str, cmd: list[str], home: Path) -> dict[st
                     observed_ms = round((time.monotonic() - t0) * 1000.0, 1)
                     break
                 time.sleep(0.01)
-            # Wait remaining portion of observation window for negative side to ensure genuine silence
-            if observed_ms is None:
-                pass
             out_snap = out_p.read_text(encoding="utf-8", errors="replace")
             alive_after = proc.poll() is None
         finally:

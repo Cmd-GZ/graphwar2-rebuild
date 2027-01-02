@@ -1,5 +1,5 @@
 # 由 tools/addr_probe.py tags --counts 生成，不要手改（重跑会覆盖）。
-# so=/home/CG/Myprojects/graphwar2-rebuild/.reference/steam/2026-08-28/libgraphwarrust.so  （口径：四种形态；before = 只认形态①②③）
+# so=.reference/steam/2026-08-28/libgraphwarrust.so  （口径：四种形态；before = 只认形态①②③）
 n	before	after	delta
 0	2235	2106	-129
 1	501	551	+50

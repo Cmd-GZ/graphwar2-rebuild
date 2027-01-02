@@ -9,7 +9,7 @@
 #
 # 机械列（`shipped_scn_refs`）本轮**自己重算了一遍**，与 ledger 逐份相同（正对照：`ExitButtonContainer`
 # 数出 14、`MarginContainer` 数出 8，说明扫描器不是"什么都数 0"）：
-#   python3 -c "import glob,os;m='/home/CG/Myprojects/graphwar2-rebuild';s={os.path.basename(p):open(p,'rb').read() for p in glob.glob(m+'/rsc/.godot/exported/133200997/*.scn')};[print(n,sum(('res://'+n).encode() in v for v in s.values())) for n in sorted(os.path.basename(p) for p in glob.glob('recovered-src/*.gd'))]"
+#   python3 -c "import glob,os;m='.';s={os.path.basename(p):open(p,'rb').read() for p in glob.glob(m+'/rsc/.godot/exported/133200997/*.scn')};[print(n,sum(('res://'+n).encode() in v for v in s.values())) for n in sorted(os.path.basename(p) for p in glob.glob('recovered-src/*.gd'))]"
 #
 # 列（制表符分隔）：
 #   recovered_path / scn_refs / bucket / blocker / need（要补的具体方法名·信号·资产）/ forged_to_delete / plan

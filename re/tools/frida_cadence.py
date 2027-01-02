@@ -26,7 +26,7 @@
 
 ## 用法
 
-    export PY=/home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python
+    export PY="$PWD/.reference/venv/bin/python"
     $PY tools/frida_cadence.py --out <工作区>/cad_norm.jsonl \
         --data-dir <工作区>/gd_norm --record 70 --stall 200@20 --stall 600@40 --stall 1500@55
 

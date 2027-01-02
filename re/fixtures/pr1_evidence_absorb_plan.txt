@@ -63,7 +63,7 @@ PR #1 的取证质量是仓库至今最高的一档（205 条 Windows 地址零�
 | `fixtures/windows_effect_mixed_uniform_truth.json` | probe 生成 | `tools/windows_effect_mixed_probe.py --record`（混合 U 四组）。 | — |
 | `fixtures/windows_effect_step_truth.json` | probe 生成 | `tools/windows_effect_step_probe.py --record`（603 组 step_effect：257 未替换障碍 + 173 恒 false + 173 恒 true）。 | — |
 | `fixtures/windows_execution_timing_truth.json` | probe 生成 | `tools/windows_execution_timing_probe.py`。RVA 锚 + 函数区间 SHA + future-tick 派发真值 + 8 条 Istop/L 边界控制。 | R4 |
-| `fixtures/windows_normal_fitness_truth.json` | probe 生成（改路径） | `tools/windows_fitness_probe.py --fixture`。**含 `C:/Users/SGN/…\python.exe` 绝对路径，就地改成「如何生成」的命令**。 | R2 |
+| `fixtures/windows_normal_fitness_truth.json` | probe 生成（改路径） | `tools/windows_fitness_probe.py --fixture`。**含 `C:/Users/<user>/…\python.exe` 绝对路径，就地改成「如何生成」的命令**。 | R2 |
 | `fixtures/windows_effect_dependency_versions.json` | 静态证据 | DLL 路径串里的依赖版本（`rand-0.8.5`/`rand_chacha-0.3.1`/`rand_core-0.6.4`/`minimp4 f528d5d`/`openh264-0.6.1`）。 | R6 |
 | `fixtures/windows_effect_runtime_contract.json` | 静态证据 | EffectDrawer 外层生命周期/圆颜色/音频门/重建派发边界；`byte_anchors` 是机读的 (rva, bytes) 表。 | R2 |
 | `fixtures/windows_connection_acceptance.json` | 静态证据 | 新连接契约（主版本门/踢禁/满员/移除广播）的原指令 (rva, bytes) + 字面量 rva。 | R2 |
@@ -94,7 +94,7 @@ PR #1 的取证质量是仓库至今最高的一档（205 条 Windows 地址零�
 
 ### 4.3 (c) Windows 客户端运行时收据（71 份）
 
-由 PR 的 Windows 客户端 + `client/tools/*.gd` 驱动（官方对局/房主/LAN/战役/重入/时序/媒体）跑出来的原始帧记录。**产生它的 `client/**` 与驱动脚本不在吸收范围**（另一域），且含 `C:/Users/SGN/…` 本机路径 ⇒ 不可复跑、收进来就是没有生成方式的一堆结论。另有 2 份（`windows_media_observations.json`/`windows_provider_observations.json`）虽是静态+运行混合，但同样绑定 Windows 现场，一并留档在 PR。
+由 PR 的 Windows 客户端 + `client/tools/*.gd` 驱动（官方对局/房主/LAN/战役/重入/时序/媒体）跑出来的原始帧记录。**产生它的 `client/**` 与驱动脚本不在吸收范围**（另一域），且含 `C:/Users/<user>/…` 本机路径 ⇒ 不可复跑、收进来就是没有生成方式的一堆结论。另有 2 份（`windows_media_observations.json`/`windows_provider_observations.json`）虽是静态+运行混合，但同样绑定 Windows 现场，一并留档在 PR。
 
 - `fixtures/windows_campaign_baseline_level_0.jsonl`
 - `fixtures/windows_campaign_baseline_level_0_counters.jsonl`

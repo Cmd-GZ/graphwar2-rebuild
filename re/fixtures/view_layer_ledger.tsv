@@ -8,7 +8,7 @@
 # 复跑：
 #   for f in client/src/views/*.gd; do cmp "$f" "recovered-src/$(basename $f)" || echo DIFF $f; done   # 34 份全同
 #   引用计数（内联，读 <MAIN>/rsc 下 31 份 .scn 原始字节，只读；完整版见 docs/06 §62.1）：
-#     python3 -c "import glob,os;m='/home/CG/Myprojects/graphwar2-rebuild';s={os.path.basename(p):open(p,'rb').read() for p in glob.glob(m+'/rsc/.godot/exported/133200997/*.scn')};[print(n,sum(('res://'+n).encode() in v for v in s.values())) for n in sorted(os.path.basename(p) for p in glob.glob('recovered-src/*.gd'))]"
+#     python3 -c "import glob,os;m='.';s={os.path.basename(p):open(p,'rb').read() for p in glob.glob(m+'/rsc/.godot/exported/133200997/*.scn')};[print(n,sum(('res://'+n).encode() in v for v in s.values())) for n in sorted(os.path.basename(p) for p in glob.glob('recovered-src/*.gd'))]"
 #   一句话不变量：status ∈ {already-original,swap} ⇔ client/src/views/<name>.gd 与 recovered-src/<name>.gd 逐字节相同；
 #                status = blocked ⇔ 该文件不在 client/src/views/ 里。
 # 计数（2026-11-26 T33 之后）：already-original 24 / swap **10** / blocked **18** = 52

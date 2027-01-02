@@ -6,7 +6,7 @@
 #        `size` / `custom_minimum_size` / `global_position`。
 #
 # 怎么量的（可复跑，**必须**是真窗口；`--headless --script` 的根窗口不是 1920×1160，量不到真布局）：
-#   export MAIN=/home/CG/Myprojects/graphwar2-rebuild
+#   export MAIN="$PWD"
 #   export WT=<这棵树>   CARGO_HOME=$MAIN/.reference/cargo-home   CARGO_TARGET_DIR=$WT/.cargo-target
 #   cd $WT && cargo build --offline --features gdext-bindings && cp $CARGO_TARGET_DIR/debug/libgw2_rebuild.so client/
 #   $MAIN/.reference/godot/Godot_v4.7.2-stable_linux.x86_64 --headless --path client --import

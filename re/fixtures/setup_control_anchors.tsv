@@ -1,6 +1,6 @@
 # setup_control_anchors.tsv —— T55 台账：`graphwar_setup_control` 9 条 + `graphwar_game_client` 2 条 F3 函数的**指令级锚点**
 # 生成本表的方法（全部可复跑，不手抄任何地址）：
-#   PY=/home/CG/Myprojects/graphwar2-rebuild/.reference/venv/bin/python
+#   PY="$PWD/.reference/venv/bin/python"
 #   $PY re/tools/addr_probe.py fde <vaddr>      # 函数真实范围（.eh_frame FDE，不读 Ghidra 表）
 #   $PY re/tools/addr_probe.py dis <vaddr>      # 逐指令语义
 #   $PY re/tools/addr_probe.py callers <vaddr>  # 调用者（call rel32 + 函数指针三形态）

@@ -116,7 +116,7 @@ def _find_upstream():
     cands = [forced] if forced else []
     # 2026-11-26：本机（主线机）的外部件全在 checkout 内的 `.reference/` 里，
     # 既不是"兄弟目录"也不是上溯 4 层能找到的位置 —— 旧写法在这台机上直接报
-    # 「找不到原版二进制 /home/CG/Myprojects/libgraphwarrust.so」（同类陷阱见 docs/18 §10.3.4）。
+    # 「找不到原版二进制 <parent>/libgraphwarrust.so」（同类陷阱见 docs/18 §10.3.4）。
     cands.append(os.path.join(REPO_ROOT, ".reference", "upstream"))
     cands.append(os.path.join(REPO_ROOT, ".reference", "game"))
     d = REPO_ROOT

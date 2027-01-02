@@ -1,5 +1,5 @@
 # 由 tools/addr_probe.py tags --tsv 生成，不要手改（重跑会覆盖）。
-# so=/home/CG/Myprojects/graphwar2-rebuild/.reference/steam/2026-08-28/libgraphwarrust.so
+# so=.reference/steam/2026-08-28/libgraphwarrust.so
 # 形态：MAX+add/MAX+inc = ①②；movabs = ③；BASE+add/or/inc/lea = ④；FORM3+add/or/inc/lea = ③′（③ 之后再修饰）
 # tag_legacy = 还没折「再修饰」之前该点落进的 tag（只有形态④ 与 ③′ 那两批会 != tag）
 tag	n	kind	site	tag_site	tag_legacy	n_legacy	owner	modules
