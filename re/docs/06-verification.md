@@ -26930,3 +26930,72 @@ P=.reference/venv/bin/python
 "$P" -O -B re/tools/test_self_audit.py -v
 "$P" -B re/tools/self_audit.py --mode full --auto-unshare
 ```
+
+## 1038. C-44 两个绘制器实现块收口、余十六项结构边界与三控制器五端导出序复核
+
+〔逐位 / 观测〕在基线 `6e2246f6`（集成提交 `14bd0744` 与合并后夹具刷新 `54616592`）以[C-44 与导出序审计器](../tools/c44_impl_export_audit.py)（`-O -B` 下拒 `11/11` 篡改，[单测](../tools/test_c44_impl_export_audit.py) `7/7` 通过）复核 `C-44` 余下 24 项实现块标记与 `HANDOVER.md §1` 下一批三类导出方法次序：
+- **两阶段宏展开律与 8/24 收口（`逐位`，双编译器）**：Rust `1.96.0` v0 与 `1.99.1` 先按源码序编号模块全部活体普通 `impl`，再按源码序展开 `#[derive(...)]` 与 `#[godot_api]`（位于 `#[derive(GodotClass)]` 与 `#[godot_api]` 之间的派生同样推移方法序号）。仅做最小源码调整（`src/effect_drawer.rs` 门控非原版 `impl Color`/`impl Phase` 并按 `EffectDrawer → EffectParticle → EffectData` 排普通块；`src/entity_drawer.rs` 将 `struct EntityDrawer` 置顶、5 个双模式辅助结构体移至 `#[godot_api] impl IControl` 后并门控其非玩家便利块），无伪包装、零 `file_structure.tsv` 回归（`τ_eff` 由 `288` 降至 `255`，`126/136` S/W 与 `87` 缺口不变；`dual_end_pilot_truth.jsonl` 刷新至 `rustc 1.99.1` 玩家库 `dfebec5c…`，sha256 `ff260e52…`）：
+  - `effect_drawer`（1/1 键）：`CLASS_ID` `Xs3_→Xs1_`（`#3`）、`EffectData::new` 保持 `Ms0_`（`#2`）、`step_effect` `Mse_→Msc_`（`#14`），全部 `8/8` 锚点与 Mac 2.0.60 双架构逐位一致；
+  - `entity_drawer`（7/7 键）：`CLASS_ID` `Xsw_→Xs_`（`#1`）、`STORAGE` `MsJ_→Msc_`（`#14`）、全部 7 个方法及 2 处 `retain` 闭包 `MsH_→Msa_`（`#12`），全部 `13/13` 锚点逐位一致；
+  - 严格共同键对齐升至 **`329/345`**（`1.96.0` v0 `8913d932…`，原 `321/345`）与 **`330/346`**（`1.99.1` `8e6e7b29…`，原 `322/346`），全部 12 类 `42/42` 相对序号保持一致。
+- **余 16/24 项结构边界（`观测` / `推断`）**：`graphwar_setup_control`（10 键，`#13 Xsb_` vs Mac `#1 Xs_`）含 5 个被 `graphwar_texture_loader`/`graphwar_plane`/`graphwar_play_screen_control`/`graphwar_root_node` 在 `player-build` 跨模块调用的外部枚举固有块（下界 `≥5 > 1`，移回定义模块会破坏已对齐模块）；`graphwar_root_node`（6 键，`#63 XsZ_` vs Mac `#7 Xs5_`）经 Mac `<Args as FromArgMatches>`（`#2 Xs0_`）与 `<Args as Args>`（`#3 Xs1_`）证原版 `#[derive(Parser)] Args` 先于根节点，我方保留 4 个双模式接缝特征实现与辅助块（下界 `≥9 > 7`）。两文件保持不动，不以人造子模块凑号；〔未知〕原版确切源码排布与未出符号的空块数。
+- **三控制器五端导出方法次序（`逐位` / `观测`）**：对照全部 5 份 2.0.60 原件（Linux `9a538115…`、Mac x86_64/arm64、Android `8a612e95…`、Windows `ab490af6…`）、源码与两份玩家库，`ClassDB` 登记序（`GraphwarSetupControl` 4 项、`GraphwarRootNode` 5 项、`GraphwarButton` 3 项 + 2 属性/4 访问器，全 12 类 `diff={}`）、虚方法集（`init/ready/process` 3/3）及固有方法相对偏移（`+11/+9/+13`）全一致。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/c44_impl_export_audit.py --check --negative
+PYTHONPATH=re/tools "$P" -O -B -m unittest -v test_c44_impl_export_audit test_g02_g03_audits
+```
+
+## 1039. 基线 6e2246f6 的 C-26 根因定型、C-43 百六十次实测与客户端整屏结算核验
+
+〔逐位 / 观测〕在基线 `6e2246f6`（集成提交 `8e19b2cf`，Linux x86_64、Godot `4.7.2`、仅回环 `{lo}` 隔离、原版 `libgraphwarrust.so` `9a538115…` 对照优化 `player-build` `8cba6112…`）执行三组 G05 实证：
+- **C-26（64×64 播放页终止根因，`观测`）**：无干预 64×64 无头及 Xvfb 均在原版（`7.12 s` / Xvfb `11.59 s`）与复原端（`6.84 s` / Xvfb `12.49 s`）触发完全一致的 `Failed method: Control::_update_minimum_size. Message queue out of memory.` 后收到信号 `11`（`SIGSEGV`）。GDB 回溯证实两端全部 22 帧应用栈址逐帧一致且全部位于 Godot 4.7.2 引擎内（崩点 `0x461ee95` `Callable::get_object()` 经 `MessageQueue::statistics()` `0x490dd49` 触发，`0` 帧位于 `.so`）；仅含原版 `ExtraOptionsHBox.gd` 公式与 4×11 px 按钮（最小宽 `56 > 53`）的零 Rust 纯 Godot 场景亦复现 `rc=-11`（`3.42 s`、`Message queue out of memory`）。历史 12 s 超时系加观测或慢构建在填满 32 MiB 队列前超时（`50,500–83,000` 信号滞留单帧）。边界对照 `min_w=53`（`19` 信号、宽 `56` 隐藏）、`min_w=54`（`9` 信号、宽 `54` 隐藏）、`800×600`（`12` 信号、宽 `511` 显示）两端逐项一致（建议按纯原版视图与 Godot 消息队列边界归档，非窄屏或 `.so` 入栈时重开）。
+- **C-43（战役第 10 关与邻近障碍关就绪，`观测` / `推断` / `未知`）**：Xvfb OpenGL3 双端成对实跑 **160 次**无挂钩切关（每端热切 `level_0`/`level_10` 各 `20` 次、`level_9`/`level_11` 各 `10` 次，另冷启独立进程 `level_10` `20` 次），直接读取 `ObstacleDrawer` 已上传 `1000×600 LA8 ImageTexture` 像素：**`0/160` 超时**，**`160/160`** 在 `PlayScreen` 可见同帧（`f=2..3`）同步就绪实体与障碍贴图；热切 `level_10` 中位 `229.0 vs 230.5 ms`（最大 `262 vs 254 ms`），冷启 `level_10` 中位 `406.0 vs 408.0 ms`（最大 `412 vs 418 ms`），远低于 `selftest` `3,000 ms` 上限。〔推断〕结合 §995 主线程停顿复现，§952 单次超时与测试宿主瞬时调度/停顿相容。〔未知〕§952 首次失败未留现场诊断，保留历史未证项并设重开条件（任一 `@@SELFTEST_CAMPAIGN_FAILURE` 或 `>3,000 ms` 复发）。
+- **客户端 §120 负控与 §121 结算/回放抑制（`观测`）**：[核验器](../tools/g05_c26_c43_audit.py)与[单测](../tools/test_g05_c26_c43_audit.py)在 `-O -B` 下通过 `11/11` 单测、16 项 `frame_diff.py` 负控（缺 1/2/3 帧、错尺寸、换文件/重算哈希换屏/换序、L3 `2227/2228` 边界、掩膜内单像素 Δ=9 仍判失败、单块 L2 超限、全屏掩膜均无假绿）与 18 项 C-26/C-43/§121 负控。双端实跑确认 `EndGamePopUp` 在 `fixture70`、`ten_winners`（10 槽全检）与 `tie` 中于 `visibility_changed` 同帧同步写入双标签与全部 10 槽头像且次帧不变；冻结回放 `1783012445` 播至 `EndingGame` 后按 `0x3a6f50` 保持隐藏且未改写占位标签，退出返回 `ReplayLobby` 维持精确 1 行（`US Room 1`）。
+
+```bash
+python3 -O -B re/tools/test_g05_c26_c43_audit.py -v
+python3 -O -B re/tools/g05_c26_c43_audit.py --check --negative
+```
+
+## 1040. C-37 至 C-45 实现与编译判别复核
+
+〔观测〕在基线 `6e2246f6`（集成提交 `ff026182`）以[判别审计器](../tools/c37_c45_discrim_audit.py)（`-O -B` 无裸 `assert`）对照五份 2.0.60 原件与 `rustc 1.96.0`/`1.99.1` 共 12 份玩家构建（三目标默认 CGU=16、Linux/Android CGU=1 及 C-45 前置绑定实验），核验六项冲突并写入台账 [c37_c45_discrimination.tsv](../fixtures/c37_c45_discrimination.tsv)：
+- **C-37**：五份 2.0.60 原件与当前六份默认构建（`linux96/99`、`arm96/99`、`win96/99`）及 CGU=1 全部尾跳（`jmp`/`b`）；`broker.process()` 居尾位置且 LAN 借用已先释放，正常与展开路径无可达分歧。
+- **C-38**：〔推断〕两代编译器对 Windows 24 排列均唯一选中 `(rotation, players, mode, end_of_turn_tick)`，`Option<u32>`、同形自定义枚举与 `repr(C)` 变体生成相同初建与读取指令；5 类反例（含 v0 块序号偏移）均被拒绝。
+- **C-39 / C-40 / C-41**：默认构建下 Linux/Windows 复现 C-39 `32,8,16` 两次读与 C-40 `12345`；Android 端仅改 `-Ccodegen-units=1` 即在不改源码下将 C-39 切为单次预读、C-40 切换 `add_effect`/`set_entity_effect` 内联边界、C-41 切回独立 `report_fired_function` 并将 `pending_fire.len` 移至独占借用后。默认 CGU=16 的 tag 33 读长位于 `cbnz` 冲突分支之后，单线程 `Rc<RefCell>` 与按值非别名入参下无可达分歧。
+- **C-45**：原件中 Linux（`+0xdd` 在 `+0xac` 空表判断后）、Windows（`+0xe1`）、Android（`+0x98`）缓存 `[self+8]`，Mac 双架构重读，五端空表均读 1 次。不改源码仅设 `-Ccodegen-units=1`，`1.96.0`/`1.99.1` 均在空表判断后缓存（`+0x109`/`+0x104`/`+0xb8`）；若在源码循环前显式绑定 `&RefCell`，两代编译器均提前至空表判断前（`+0x8f`/`+0x91`），使空表读数由 1 增至 2 并违背 Mac 形态，故保留 `src/` 洁净。13/13 篡改反例及 `23/23` 单测在 `-O -B` 下全过；六项重开条件均登记于台账。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/c37_c45_discrim_audit.py --check --negative
+"$P" -O -B -m unittest discover -s re/tools -p test_c37_c45_discrim_audit.py -v
+```
+
+## 1041. C-28 至 C-42 回环隔离配对压力复测与非吞没取证
+
+〔观测〕在基线 `6e2246f6`（集成提交 `250a80c8`）上，[配对压力取证工具](../tools/c28_c42_stress_forensics.py)于回环隔离环境（`ifaces=["lo"]`，逐次独立 `HOME`/`XDG_*`）对原版 Linux 2.0.60（`9a538115…`）与重建开发调试库（`245a2644…`）、`rustc 1.99.1` 玩家优化库（`94f15210…`）及 `serve_match`（`3fe28e81…`）共实跑 **46** 次配对/自检试验：**45/46 通过、1/46 失败**（零吞没，报告 JSON 经 `--check-report` 核验）：
+- **C-28 / C-29**：`bot_opening_scene --check --wire-only`（玩家 `5/5`）+ 全量（开发 `1/1`）、`paired_turn_scene --check --wire-only`（玩家 `5/5`）——24/24 次接入取号均为 `[228, 449]`，4 组参考分配摘要零漂移，20/20 间双房通知与基线一致；历史调度交错未复现，维持部分裁决与严格夹具。
+- **C-30 / C-31 / C-42**：`hashmap_order_scene --check --include-tier3 --p1-tail`（`p1_mid,p4_same_room_skip,p5_client_screens,p3_bot_case1`，开发 `5/5` + `--strict-main` 玩家 `3/3`）——32/32 场景对零守恒缺口、零信号中断、零 `dev_diag`（`p1_mid: 137/140`、`p3_bot_case1: 150/140`、`p4: 191`、`p5: 0`）；维持开放。
+- **C-32 / C-34**：`audio_frame_scene --check --negative`（开发 `5/5`）+ `--ui-only`（玩家 `2/2`）、`audio_exit_scene --check`（开发 `5/5`）、`replay_scene --check --check-life`（玩家 `5/5`，首轮含 `--check-teardown`）——零缺根帧、`24/24` 弱回调、20/20 负对照全拒、〔逐位，限公共区间〕`flat 3583..4991` / `slope 10879` 立体声帧一致、零音频泄漏。
+- **C-35 与 C-34 实测复现**：无插桩严格 `selftest`（`5/5`）与 `selftest_polygons --watch`（`4/5` 过、`1/5` 败）在 10/10 轮 `console.log` 均 **0 次** `Invalid polygon data, triangulation failed`；但 `watch_01` 在 34 组 **783/783**、`@@SELFTEST_DONE code=0` 及 `.drain` 屏障（`openDraws=0, openCalls=0`）后调用 `quit(0)` 超时 `>20 s`（`TimeoutExpired`），**实测复现 C-34**（`1/10` 合并自检频次）。〔未知〕`watch_01` 退出超时未挂 GDB 取线程栈，C-34 与 C-35 均维持开放与严格非吞没验收。`-O -B` 下 `30/30` 契约负控与 `9/9` 单测全过。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/c28_c42_stress_forensics.py --check-contract --negative
+"$P" -O -B -m unittest discover -s re/tools -p test_c28_c42_stress_forensics.py -v
+```
+
+## 1042. 基线 6e2246f6 的 G08 与 G09 候选交付复演和干净运行期隔离核验
+
+〔逐位 / 观测〕在 Wave 3 合并后基线 `6e2246f6`（集成提交 `4dddaf09`，Linux x86_64、`rustc 1.99.1`、Godot `4.7.2`、离线隔离）复演全部本机可执行 `G08`/`G09` 验收链路（不回写历史 `ba41fda7` 与 `50fc355e`）：
+- **干净导出与负对照（`逐位`）**：`clean_player.py --export` 与 `check_player_export.py` 核对 `479` 普通文件、`45` 符号链接、`479` 权限位及 `0` 份 `re/`；注入 `re/` 或篡改 `src/lib.rs` 1 字节均以退出码 `1` 拒收。`build_support/build_client.py::stage_views` 实际装配 `269` 份运行期文件，`0` 份包含 `g09_delivery_audit.py` 登记的 5 份 `.gitignore`/`client/run.sh`/`client/tools/*.sh` 开发默认脚本，运行期 `0` 处临时目录或本机路径引用。
+- **Linux 玩家构建与跨目标离线编译（`观测`）**：自备 `Graphwar.pck` 两版均从空目标目录通过导入并输出 `GW2_CLIENT_READY`——普通版（`sha256=a7436b7c…`，`src=82/compat=4/re=0`）与视频版（`sha256=94bcebbb…`，`src=83/compat=4/re=0`）；`native_ci.py` 的 `player`（86 输入、`dlopen`/`gdext_rust_init`）与合成素材 `smoke`（`sha256=599a2b54…`、`GW2_CLIENT_READY`）均过。同份干净导出另离线交叉编译 `x86_64-pc-windows-gnu`（`sha256=ee11ea47…`，PE32+、`src=82/compat=3/re=0`、仅导出 `gdext_rust_init`）与 `aarch64-linux-android`（`sha256=0ec3cf1f…`，API 29、16 KiB `PT_LOAD`、`src=82/compat=1/re=0`）。
+- **交付闸、负控与诚实未决项（`观测` / `未知`）**：`acceptance.py` 返回 `--inventory=0`、`--require-ready=1`（仍未决 `15` 开放 `C-`、`5` 部分 `C-`、`5` 开放 `SG-` 与 `--review`）、空模板 `=2`（`G01: decision`）。新增[候选复演核验器](../tools/g08_g09_candidate_rehearsal.py)与[单测](../tools/test_g08_g09_candidate_rehearsal.py)在 `-O -B` 下全绿（27 项负控 + `7/7` 单测）；`g09_delivery_audit.py --check --negative`（全仓 0 泄漏、`18/18` 负控）同步通过。〔未知〕`x86_64-pc-windows-msvc`、`x86_64/aarch64-apple-darwin`、`aarch64-apple-ios` 与真机实玩仍须各自原生宿主另验，离线交叉编译与启动烟测不替代真机对局签收。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/g08_g09_candidate_rehearsal.py --check --negative
+"$P" -O -B -m unittest discover -s re/tools -p 'test_g08_g09_candidate_rehearsal.py' -v
+```
