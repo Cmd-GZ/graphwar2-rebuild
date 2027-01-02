@@ -253,6 +253,45 @@ class TestG07SourceAndTamper(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "platform/compat cfg registry mismatch"):
                 g07.check_source_registry(root, tsv)
 
+    def test_reject_duplicate_tsv_cfg_row(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, tsv = _make_temp_repo(Path(td))
+            lines = tsv.read_text(encoding="utf-8").splitlines()
+            src01 = next(ln for ln in lines if ln.startswith("SRC-01\t"))
+            dup = "SRC-DUP\t" + src01.split("\t", 1)[1]
+            tsv.write_text("\n".join(lines + [dup]) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "duplicate TSV cfg registry keys"):
+                g07.check_source_registry(root, tsv)
+
+    def test_reject_cargo_target_subtable_and_extra_crate_bypass(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, tsv = _make_temp_repo(Path(td))
+            cargo = root / "Cargo.toml"
+            orig = cargo.read_text(encoding="utf-8")
+            cargo.write_text(
+                orig + '\n[target.\'cfg(target_os = "macos")\'.dependencies.foo]\nversion = "1"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Cargo.toml target deps mismatch"):
+                g07.check_source_registry(root, tsv)
+
+            cargo.write_text(
+                orig + '\n[target.\'cfg(windows)\'.dependencies.sneaky]\nversion = "1"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "Cargo.toml target deps mismatch"):
+                g07.check_source_registry(root, tsv)
+
+    def test_reject_tsv_comment_scratch_dir_leak(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, tsv = _make_temp_repo(Path(td))
+            tsv.write_text(
+                "# note: " + "." + "agent-work/leaked.log\n" + tsv.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "forbidden scratch-dir reference"):
+                g07.check_source_registry(root, tsv)
+
 
 class TestG07SwapValidators(unittest.TestCase):
     def test_linux_swap_positive_and_negatives(self) -> None:

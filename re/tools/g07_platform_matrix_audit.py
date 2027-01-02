@@ -29,6 +29,7 @@ import re
 import struct
 import subprocess
 import sys
+import tomllib
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -307,21 +308,37 @@ def scan_rust_cfgs(path: Path, rel: str) -> list[dict[str, object]]:
     return hits
 
 
-def scan_cargo_target_deps(cargo_toml: Path) -> list[str]:
-    """Return all [target.'...'.dependencies] headers from Cargo.toml."""
-    text = cargo_toml.read_text(encoding="utf-8")
-    headers: list[str] = []
-    for raw_line in text.splitlines():
-        line = raw_line.split("#", 1)[0].strip()
-        if re.fullmatch(r"\[target\.[^\]]+\.(?:dev-|build-)?dependencies\]", line):
-            headers.append(line)
-    return headers
+def scan_cargo_target_deps(cargo_toml: Path) -> list[tuple[str, tuple[str, ...]]]:
+    """Parse Cargo.toml via tomllib and return all (target_header, sorted_crate_names) pairs.
+
+    Using tomllib closes all TOML subtable and dotted-key bypasses such as
+    [target.'cfg(...)'.dependencies.foo] or target.'cfg(...)'.dependencies.foo = "1".
+    """
+    data = tomllib.loads(cargo_toml.read_text(encoding="utf-8"))
+    target_tbl = data.get("target", {})
+    require(isinstance(target_tbl, dict), "Cargo.toml [target] must be a table")
+    entries: list[tuple[str, tuple[str, ...]]] = []
+    for target_key, body in sorted(target_tbl.items()):
+        require(isinstance(body, dict), f"Cargo.toml [target.{target_key!r}] must be a table")
+        for section, deps in sorted(body.items()):
+            header = f"[target.'{target_key}'.{section}]"
+            if isinstance(deps, dict):
+                crates = tuple(sorted(deps.keys()))
+            else:
+                crates = ()
+            entries.append((header, crates))
+    return entries
 
 
 def load_tsv(tsv_path: Path) -> list[dict[str, str]]:
     require(tsv_path.is_file(), f"missing G07 branch registry: {tsv_path}")
+    raw_text = tsv_path.read_text(encoding="utf-8")
+    require(
+        ("." + "agent-work") not in raw_text,
+        f"forbidden scratch-dir reference in raw TSV (including comments): {tsv_path}",
+    )
     lines = [
-        line for line in tsv_path.read_text(encoding="utf-8").splitlines()
+        line for line in raw_text.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
     require(len(lines) >= 2, f"empty G07 branch registry: {tsv_path}")
@@ -356,24 +373,38 @@ def check_source_registry(repo_root: Path, tsv_path: Path) -> dict[str, object]:
     require(src_dir.is_dir() and compat_dir.is_dir() and cargo_toml.is_file(),
             f"invalid repo root: {repo_root}")
 
-    # 1. Exact 1-to-1 bijection of all files in compat/
+    # 1. Exact 1-to-1 bijection of all files in compat/ (no duplicates)
     actual_compat_files = sorted(
         p.relative_to(repo_root).as_posix()
         for p in compat_dir.rglob("*")
         if p.is_file()
     )
-    tsv_compat_files = sorted(r["file"] for r in rows if r["kind"] == "compat_file")
+    tsv_compat_raw = [r["file"] for r in rows if r["kind"] == "compat_file"]
+    require(
+        len(tsv_compat_raw) == len(set(tsv_compat_raw)),
+        f"duplicate compat_file rows in TSV: {tsv_compat_raw}",
+    )
+    tsv_compat_files = sorted(tsv_compat_raw)
     require(
         actual_compat_files == tsv_compat_files,
         f"compat/ file mismatch: actual={actual_compat_files} tsv={tsv_compat_files}",
     )
 
-    # 2. Exact 1-to-1 bijection of Cargo.toml target-specific dependency headers
-    actual_cargo_targets = scan_cargo_target_deps(cargo_toml)
-    tsv_cargo_targets = [r["predicate"] for r in rows if r["kind"] == "cargo_target_dep"]
+    # 2. Exact 1-to-1 bijection of Cargo.toml target-specific dependency tables & crate names
+    actual_cargo_entries = scan_cargo_target_deps(cargo_toml)
+    tsv_cargo_rows = [r for r in rows if r["kind"] == "cargo_target_dep"]
+    tsv_cargo_headers = [r["predicate"] for r in tsv_cargo_rows]
     require(
-        Counter(actual_cargo_targets) == Counter(tsv_cargo_targets),
-        f"Cargo.toml target deps mismatch: actual={actual_cargo_targets} tsv={tsv_cargo_targets}",
+        len(tsv_cargo_headers) == len(set(tsv_cargo_headers)),
+        f"duplicate cargo_target_dep rows in TSV: {tsv_cargo_headers}",
+    )
+    tsv_cargo_entries = sorted(
+        (r["predicate"], (r["symbol_or_item"].split()[0],))
+        for r in tsv_cargo_rows
+    )
+    require(
+        actual_cargo_entries == tsv_cargo_entries,
+        f"Cargo.toml target deps mismatch: actual={actual_cargo_entries} tsv={tsv_cargo_entries}",
     )
 
     # 3. Exhaustive scan of every #[cfg], #[cfg_attr], and cfg!() across src/ and compat/
@@ -410,11 +441,13 @@ def check_source_registry(repo_root: Path, tsv_path: Path) -> dict[str, object]:
         for r in rows
         if r["kind"] in ("cfg", "cfg_attr", "cfg_macro")
     ]
-    missing_from_tsv = sorted(set(scanned_registry_keys) - set(tsv_cfg_keys))
-    extra_in_tsv = sorted(set(tsv_cfg_keys) - set(scanned_registry_keys))
+    dup_tsv_keys = [k for k, cnt in Counter(tsv_cfg_keys).items() if cnt > 1]
+    require(not dup_tsv_keys, f"duplicate TSV cfg registry keys: {dup_tsv_keys}")
     require(
-        not missing_from_tsv and not extra_in_tsv,
-        f"platform/compat cfg registry mismatch: missing={missing_from_tsv} extra={extra_in_tsv}",
+        Counter(scanned_registry_keys) == Counter(tsv_cfg_keys),
+        f"platform/compat cfg registry mismatch: "
+        f"missing={sorted(set(scanned_registry_keys) - set(tsv_cfg_keys))} "
+        f"extra={sorted(set(tsv_cfg_keys) - set(scanned_registry_keys))}",
     )
 
     # 4. Verify runtime engineering-exception and OS-branch anchors
