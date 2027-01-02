@@ -196,17 +196,17 @@ pub fn revealed_points(fractional_tick: f64, active_tick: u32, total: usize) -> 
 
 #[cfg(feature = "gdext-bindings")]
 /// Godot `Control` node hosting the battlefield axes, obstacles, trajectories, entities, and effects.
-#[repr(C)]
+/// Default Rust layout keeps declaration-order drops while packing fields to exact binary offsets.
 #[derive(GodotClass)]
 #[class(base = Control)]
 pub struct GraphwarPlane {
-    pub(crate) obstacle_drawer: ObstacleDrawer,
-    partial_updates: Vec<ObstacleUpdateData>,
     base: Base<Control>,
     pub(crate) function_drawer: FunctionDrawer,
     axis_drawer: Gd<AxisDrawer>,
     entity_drawer: Gd<EntityDrawer>,
     effect_drawer: Gd<EffectDrawer>,
+    pub(crate) obstacle_drawer: ObstacleDrawer,
+    partial_updates: Vec<ObstacleUpdateData>,
     #[cfg(not(feature = "player-build"))]
     #[export]
     #[var(get = diag_get_board_scale, set = diag_set_board_scale)]

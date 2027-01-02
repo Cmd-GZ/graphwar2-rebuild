@@ -126,8 +126,8 @@ STRUCT_REGISTRY: tuple[StructRecord, ...] = (
     StructRecord(
         "gdext_class", "GraphwarPlane", "src/graphwar_plane.rs", 0x110,
         "272 B; GdCell 0x140",
-        "verified_full", "const offset_of! checks all 7 fields (+0x00,+0x50,+0x68,+0x80,+0xc8,+0xe0,+0xf8) vs Linux 0x4b7380/0x412510",
-        "verified_mismatch", "OPEN G03 FINDING: Linux 0x3b9dc0 & Mac 0x40920 drop base(+0x68)->func(+0x80)->obs(+0x00)->updates(+0x50); #[repr(C)] player drops obs->updates->base->func",
+        "verified_full", "const offset_of! checks all 7 fields (+0x00,+0x50,+0x68,+0x80,+0xc8,+0xe0,+0xf8) vs Linux 0x4b7380/0x412510 & Mac 0x151b90",
+        "verified_match", "FIXED IN WAVE 3: removed #[repr(C)], declared base->function_drawer->axis/entity/effect->obstacle_drawer->partial_updates -> 5/5 orig platforms (Linux 0x3b9dc0, Mac x64 0x40920, Mac arm64 0xe2c8c, Android 0x394f60, Win 0x1800e48b0) & player drop_in_place match",
         ("linux", "android", "windows", "mac_x86_64", "mac_arm64"), "观测",
     ),
     StructRecord(
@@ -608,6 +608,26 @@ def audit_registry_and_source_invariants(repo_root: Path) -> dict[str, Any]:
     offset_tiers = Counter(r.field_offset_tier for r in STRUCT_REGISTRY)
     grade_counts = Counter(r.evidence_grade for r in STRUCT_REGISTRY)
     drop_mismatches = [r.name for r in STRUCT_REGISTRY if r.drop_order_tier == "verified_mismatch"]
+    require(not drop_mismatches, f"open G03 drop-order mismatches remain: {drop_mismatches}")
+    require("GraphwarPlane" not in repr_c_structs, "GraphwarPlane must use #[repr(Rust)], not #[repr(C)]")
+    plane_src = (repo_root / "src/graphwar_plane.rs").read_text(encoding="utf-8")
+    plane_body = _extract_struct_body(plane_src, "GraphwarPlane")
+    plane_field_pos = [
+        plane_body.find(tok)
+        for tok in ("base:", "function_drawer:", "obstacle_drawer:", "partial_updates:")
+    ]
+    require(
+        all(p >= 0 for p in plane_field_pos) and plane_field_pos == sorted(plane_field_pos),
+        f"GraphwarPlane field declaration order must be base -> function_drawer -> obstacle_drawer -> partial_updates (pos={plane_field_pos})",
+    )
+    plane_child_pos = [
+        plane_body.find(tok)
+        for tok in ("axis_drawer:", "entity_drawer:", "effect_drawer:")
+    ]
+    require(
+        all(p >= 0 for p in plane_child_pos) and plane_child_pos == sorted(plane_child_pos),
+        f"GraphwarPlane child drawer declaration order must be axis_drawer -> entity_drawer -> effect_drawer (pos={plane_child_pos})",
+    )
 
     return {
         "total_structs": len(STRUCT_REGISTRY),
@@ -705,11 +725,71 @@ def _verify_setup_control_drop_order_x64(disasm: str, label: str) -> None:
         prev_pos = pos
 
 
-def _verify_plane_orig_drop_order_x64(disasm: str, label: str) -> None:
-    p_base = disasm.find("0x68(%rdi)")
-    p_func = disasm.find("0x88(%rbx)")
-    p_part = disasm.find("0x50(%rbx)")
-    require(0 <= p_base < p_func < p_part, f"{label} GraphwarPlane drop order check failed")
+def _verify_plane_drop_order_x64(disasm: str, label: str) -> None:
+    """Verify GraphwarPlane drops base(+0x68) -> function_drawer(+0x80/+0x88) -> obstacle_drawer(+0x00) -> partial_updates(+0x50).
+
+    Handles both SysV (rdi/rbx) and Win64 (rcx/rsi) calling conventions and rejects
+    the reversed #[repr(C)] order (obstacle_drawer -> partial_updates -> base -> function_drawer).
+    """
+    lines = disasm.splitlines()
+    idx_base = None
+    idx_func = None
+    idx_obs = None
+    idx_part = None
+    for idx, ln in enumerate(lines):
+        if idx_base is None and re.search(r"0x68\(%(?:rdi|rcx|rbx|rsi)\)", ln) is not None:
+            idx_base = idx
+        if idx_func is None and re.search(r"0x88\(%(?:rbx|rsi|rdi|rcx)\)", ln) is not None:
+            idx_func = idx
+        if idx_obs is None and re.search(
+            r"(?:\bmovq\s+%rbx,\s*%rdi\b|\bmovq\s+%rsi,\s*%rcx\b|0x8\(%(?:rbx|rsi)\))",
+            ln,
+        ) is not None:
+            idx_obs = idx
+        if idx_part is None and re.search(r"0x50\(%(?:rbx|rsi|rdi|rcx)\)", ln) is not None:
+            idx_part = idx
+    require(
+        idx_base is not None
+        and idx_func is not None
+        and idx_obs is not None
+        and idx_part is not None
+        and idx_base < idx_func < idx_obs < idx_part,
+        f"{label}: GraphwarPlane x64 drop order mismatch "
+        f"(base={idx_base}, func={idx_func}, obs={idx_obs}, part={idx_part})",
+    )
+
+
+def _verify_plane_drop_order_arm64(disasm: str, label: str) -> None:
+    """Verify ARM64 GraphwarPlane drops base(+0x68) -> function_drawer(+0x88) -> obstacle_drawer(+0x00) -> partial_updates(+0x50)."""
+    lines = disasm.splitlines()
+    idx_base = None
+    idx_func = None
+    idx_obs = None
+    idx_part = None
+    for idx, ln in enumerate(lines):
+        if idx_base is None and re.search(r"\[x\d+,\s*#0x68\]", ln) is not None:
+            idx_base = idx
+        if idx_func is None and re.search(r"\[x\d+,\s*#0x88\]", ln) is not None:
+            idx_func = idx
+        if idx_obs is None and re.search(
+            r"(?:\bmov\s+x0,\s*x19\b|\[x\d+,\s*#0x8\])",
+            ln,
+        ) is not None:
+            idx_obs = idx
+        if idx_part is None and re.search(r"\[x\d+,\s*#0x50\]", ln) is not None:
+            idx_part = idx
+    require(
+        idx_base is not None
+        and idx_func is not None
+        and idx_obs is not None
+        and idx_part is not None
+        and idx_base < idx_func < idx_obs < idx_part,
+        f"{label}: ARM64 GraphwarPlane drop order mismatch "
+        f"(base={idx_base}, func={idx_func}, obs={idx_obs}, part={idx_part})",
+    )
+
+
+_verify_plane_orig_drop_order_x64 = _verify_plane_drop_order_x64
 
 
 def _extract_store_offsets_x64(disasm: str, base_reg: str = "rbx") -> list[int]:
@@ -726,7 +806,12 @@ def _extract_store_offsets_x64(disasm: str, base_reg: str = "rbx") -> list[int]:
     return sorted(offs)
 
 
-def audit_binary_evidence(ref_dir: Path, *, player_so: Path | None = None) -> dict[str, Any]:
+def audit_binary_evidence(
+    ref_dir: Path,
+    *,
+    player_so: Path | None = None,
+    android_player_so: Path | None = None,
+) -> dict[str, Any]:
     linux = ref_dir / "game/libgraphwarrust.so"
     android = ref_dir / "steam/android-2.0.60/libgraphwarrust.so"
     windows = ref_dir / "windows/graphwarrust-2.0.60.dll"
@@ -804,27 +889,32 @@ def audit_binary_evidence(ref_dir: Path, *, player_so: Path | None = None) -> di
     )
     require(shared_mac_addrs["GraphwarLongPressAnimation"] == 0x417C0, "unexpected Mac LongPressAnimation drop_glue")
 
-    # 4. Verify GraphwarPlane drop order discrepancy honestly (Linux 0x3b9dc0 & Mac 0x40920 vs player)
-    linux_plane_drop = _disasm_slice(linux, 0x3B9DC0, 0x3B9E85)
-    mac_plane_drop = _disasm_slice(mac_x64, 0x40920, 0x409E0)
-    for lbl, txt in (("Linux 0x3b9dc0", linux_plane_drop), ("Mac 0x40920", mac_plane_drop)):
-        _verify_plane_orig_drop_order_x64(txt, lbl)
+    # 4. Verify GraphwarPlane drop order on ALL 5 original 2.0.60 platforms + compiled player-build
+    _verify_plane_drop_order_x64(_disasm_slice(linux, 0x3B9DC0, 0x3B9E85), "Linux 2.0.60")
+    _verify_plane_drop_order_x64(_disasm_slice(mac_x64, 0x40920, 0x409E0), "Mac x86_64 2.0.60")
+    _verify_plane_drop_order_arm64(_disasm_slice(mac_arm, 0xE2C8C, 0xE2D4C), "Mac arm64 2.0.60")
+    _verify_plane_drop_order_arm64(_disasm_slice(android, 0x394F60, 0x395020), "Android arm64 2.0.60")
+    _verify_plane_drop_order_x64(_disasm_slice(windows, 0x1800E48B0, 0x1800E4972), "Windows x64 2.0.60")
 
+    plane_player_verified = False
     plane_player_order = "not_checked"
     if player_so is not None:
         pl_plane_va = _find_sym_addr(
             player_so, ["drop_in_place", "GraphwarPlane"], exclude=["InstanceStorage", "Guard", "PosManager"]
         )
-        pl_plane_drop = _disasm_slice(player_so, pl_plane_va, pl_plane_va + 0x160)
-        p_obs = pl_plane_drop.find("0x8(%rbx)")
-        p_part = pl_plane_drop.find("0x50(%rbx)")
-        p_base = pl_plane_drop.find("0x68(%rbx)")
-        if 0 <= p_obs < p_part < p_base:
-            plane_player_order = "obstacle_drawer->partial_updates->base->function_drawer (repr(C) mismatch vs orig)"
-        elif 0 <= p_base < p_part:
-            plane_player_order = "base->function_drawer->obstacle_drawer->partial_updates (matched)"
-        else:
-            raise AuditError("unexpected GraphwarPlane player drop sequence")
+        pl_plane_drop = _disasm_slice(player_so, pl_plane_va, pl_plane_va + 0xE0)
+        _verify_plane_drop_order_x64(pl_plane_drop, "Player 1.96 v0")
+        plane_player_verified = True
+        plane_player_order = "base(+0x68) -> function_drawer(+0x80) -> obstacle_drawer(+0x00) -> partial_updates(+0x50) [matched]"
+
+    plane_android_player_verified = False
+    if android_player_so is not None:
+        an_plane_va = _find_sym_addr(
+            android_player_so, ["drop_in_place", "GraphwarPlane"], exclude=["InstanceStorage", "Guard", "PosManager"]
+        )
+        an_plane_drop = _disasm_slice(android_player_so, an_plane_va, an_plane_va + 0xD0)
+        _verify_plane_drop_order_arm64(an_plane_drop, "Android arm64 Player 1.96")
+        plane_android_player_verified = True
 
     return {
         "direct_disassembled_structs": 7,
@@ -836,7 +926,10 @@ def audit_binary_evidence(ref_dir: Path, *, player_so: Path | None = None) -> di
         "setup_control_player_verified": setup_player_verified,
         "setup_control_player_drop_verified": setup_player_drop_verified,
         "shared_base_drop_glue_mac": {k: hex(v) for k, v in shared_mac_addrs.items()},
+        "plane_drop_order_5_originals": "base(+0x68) -> function_drawer(+0x80) -> obstacle_drawer(+0x00) -> partial_updates(+0x50) [Linux, Android, Windows, Mac-x64, Mac-arm64]",
         "plane_drop_order_original": "base(+0x68) -> function_drawer(+0x80) -> obstacle_drawer(+0x00) -> partial_updates(+0x50)",
+        "plane_drop_order_player_verified": plane_player_verified,
+        "plane_drop_order_android_player_verified": plane_android_player_verified,
         "plane_drop_order_player": plane_player_order,
     }
 
@@ -934,6 +1027,70 @@ struct LoggerFixedReprRust {
 struct NonNullHandle16(NonZeroU64, u64);
 #[allow(dead_code)]
 struct NullableHandle16(u64, u64);
+
+// Pair 9: GraphwarPlane identical size (272B) AND identical 7 field offsets
+//         (+0x00,+0x50,+0x68,+0x80,+0xc8,+0xe0,+0xf8) but OPPOSITE Drop order:
+//         #[repr(C)] {obs, upd, base, func, ...} vs #[repr(Rust)] {base, func, ..., obs, upd}
+struct NonZeroTracked(NonZeroU64);
+impl Drop for NonZeroTracked {
+    fn drop(&mut self) {
+        log_drop(self.0.get());
+    }
+}
+#[repr(C)]
+#[allow(dead_code)]
+struct FakeGd16(u64, u64);
+#[repr(C)]
+#[allow(dead_code)]
+struct FakeGd24(u64, u64, u64);
+#[allow(dead_code)]
+struct FakeBase24 {
+    _obj: FakeGd16,
+    _init: NonZeroTracked,
+}
+#[allow(dead_code)]
+struct FakeFuncDrawer72 {
+    _ctrl: NonZeroTracked,
+    _table: [u64; 5],
+    _parent: FakeGd16,
+    _z: i32,
+}
+#[allow(dead_code)]
+struct FakeObsDrawer80 {
+    _tex: Option<FakeGd16>,
+    _spr: Option<FakeGd16>,
+    _pix: [u64; 2],
+    _img0: u64,
+    _img_tag: Tracked,
+}
+#[allow(dead_code)]
+struct FakeUpdates24(Vec<[i32; 4]>);
+impl Drop for FakeUpdates24 {
+    fn drop(&mut self) {
+        log_drop(40);
+    }
+}
+#[repr(C)]
+#[allow(dead_code)]
+struct PlaneWrongReprC {
+    obstacle_drawer: FakeObsDrawer80,
+    partial_updates: FakeUpdates24,
+    base: FakeBase24,
+    function_drawer: FakeFuncDrawer72,
+    axis_drawer: FakeGd24,
+    entity_drawer: FakeGd24,
+    effect_drawer: FakeGd24,
+}
+#[allow(dead_code)]
+struct PlaneFixedReprRust {
+    base: FakeBase24,
+    function_drawer: FakeFuncDrawer72,
+    axis_drawer: FakeGd24,
+    entity_drawer: FakeGd24,
+    effect_drawer: FakeGd24,
+    obstacle_drawer: FakeObsDrawer80,
+    partial_updates: FakeUpdates24,
+}
 
 fn main() {
     // Pair 1: Option<u32> vs (bool, u32) vs (u8, u32)
@@ -1039,7 +1196,55 @@ fn main() {
     assert_eq!(size_of::<Option<NonNullHandle16>>(), 16);
     assert_eq!(size_of::<Option<NullableHandle16>>(), 24);
 
-    println!("DISCRIMINATED_PAIRS=8");
+    // Pair 9: GraphwarPlane identical size (272B) & identical all 7 offsets -> OPPOSITE Drop order!
+    assert_eq!(size_of::<FakeObsDrawer80>(), 0x50);
+    assert_eq!(size_of::<FakeUpdates24>(), 0x18);
+    assert_eq!(size_of::<FakeBase24>(), 0x18);
+    assert_eq!(size_of::<FakeFuncDrawer72>(), 0x48);
+    assert_eq!(size_of::<PlaneWrongReprC>(), 0x110);
+    assert_eq!(size_of::<PlaneFixedReprRust>(), 0x110);
+    assert_eq!(offset_of!(PlaneWrongReprC, obstacle_drawer), 0x00);
+    assert_eq!(offset_of!(PlaneWrongReprC, partial_updates), 0x50);
+    assert_eq!(offset_of!(PlaneWrongReprC, base), 0x68);
+    assert_eq!(offset_of!(PlaneWrongReprC, function_drawer), 0x80);
+    assert_eq!(offset_of!(PlaneWrongReprC, axis_drawer), 0xc8);
+    assert_eq!(offset_of!(PlaneWrongReprC, entity_drawer), 0xe0);
+    assert_eq!(offset_of!(PlaneWrongReprC, effect_drawer), 0xf8);
+    assert_eq!(offset_of!(PlaneFixedReprRust, obstacle_drawer), 0x00);
+    assert_eq!(offset_of!(PlaneFixedReprRust, partial_updates), 0x50);
+    assert_eq!(offset_of!(PlaneFixedReprRust, base), 0x68);
+    assert_eq!(offset_of!(PlaneFixedReprRust, function_drawer), 0x80);
+    assert_eq!(offset_of!(PlaneFixedReprRust, axis_drawer), 0xc8);
+    assert_eq!(offset_of!(PlaneFixedReprRust, entity_drawer), 0xe0);
+    assert_eq!(offset_of!(PlaneFixedReprRust, effect_drawer), 0xf8);
+    {
+        let wrong = PlaneWrongReprC {
+            obstacle_drawer: FakeObsDrawer80 { _tex: None, _spr: None, _pix: [0; 2], _img0: 0, _img_tag: Tracked(30) },
+            partial_updates: FakeUpdates24(Vec::new()),
+            base: FakeBase24 { _obj: FakeGd16(0, 0), _init: NonZeroTracked(NonZeroU64::new(10).unwrap()) },
+            function_drawer: FakeFuncDrawer72 { _ctrl: NonZeroTracked(NonZeroU64::new(20).unwrap()), _table: [0; 5], _parent: FakeGd16(0, 0), _z: 0 },
+            axis_drawer: FakeGd24(0, 0, 0),
+            entity_drawer: FakeGd24(0, 0, 0),
+            effect_drawer: FakeGd24(0, 0, 0),
+        };
+        drop(wrong);
+        assert_eq!(take_log(), vec![30, 40, 10, 20]);
+    }
+    {
+        let fixed = PlaneFixedReprRust {
+            base: FakeBase24 { _obj: FakeGd16(0, 0), _init: NonZeroTracked(NonZeroU64::new(10).unwrap()) },
+            function_drawer: FakeFuncDrawer72 { _ctrl: NonZeroTracked(NonZeroU64::new(20).unwrap()), _table: [0; 5], _parent: FakeGd16(0, 0), _z: 0 },
+            axis_drawer: FakeGd24(0, 0, 0),
+            entity_drawer: FakeGd24(0, 0, 0),
+            effect_drawer: FakeGd24(0, 0, 0),
+            obstacle_drawer: FakeObsDrawer80 { _tex: None, _spr: None, _pix: [0; 2], _img0: 0, _img_tag: Tracked(30) },
+            partial_updates: FakeUpdates24(Vec::new()),
+        };
+        drop(fixed);
+        assert_eq!(take_log(), vec![10, 20, 30, 40]);
+    }
+
+    println!("DISCRIMINATED_PAIRS=9");
 }
 """
 
@@ -1062,8 +1267,8 @@ def run_substitute_type_experiments(ref_dir: Path) -> dict[str, Any]:
             require(proc_c.returncode == 0, f"{label} compile failed: {proc_c.stderr}")
             proc_r = subprocess.run([str(bin_path)], capture_output=True, text=True, check=False)
             require(proc_r.returncode == 0, f"{label} run failed: {proc_r.stderr}")
-            require("DISCRIMINATED_PAIRS=8" in proc_r.stdout, f"{label} unexpected output: {proc_r.stdout}")
-            results[label] = {"pairs_verified": 8, "status": "pass"}
+            require("DISCRIMINATED_PAIRS=9" in proc_r.stdout, f"{label} unexpected output: {proc_r.stdout}")
+            results[label] = {"pairs_verified": 9, "status": "pass"}
     return {
         "compilers": results,
         "pairs": [
@@ -1075,6 +1280,7 @@ def run_substitute_type_experiments(ref_dir: Path) -> dict[str, Any]:
             "Vec<u32> vs Vec<FuncData32> vs String (all 24B, distinct stride)",
             "#[repr(C)] LoggerWrong vs #[repr(Rust)] LoggerFixed (identical 160B & offsets +0/+24, OPPOSITE drop order)",
             "NonNullHandle16 (Option=16B) vs NullableHandle16 (Option=24B)",
+            "#[repr(C)] PlaneWrong vs #[repr(Rust)] PlaneFixed (identical 272B & all 7 offsets, OPPOSITE drop order)",
         ],
     }
 
@@ -1161,14 +1367,31 @@ def run_negative_controls(ref_dir: Path, report: dict[str, Any]) -> list[str]:
 
     expect_fail("missing_core_struct_from_53_registry", _neg_missing_core_struct)
 
-    # 9. Tamper: Linux GraphwarPlane drop order reversed via real _verify_plane_orig_drop_order_x64
+    # 9. Tamper: x64 GraphwarPlane reversed drop order (old #[repr(C)] obs->updates->base->func)
     def _neg_false_plane_orig_order() -> None:
-        fake_asm = "movq 0x50(%rbx), %rsi\nmovq 0x88(%rbx), %rdx\nmovq 0x68(%rdi), %rax\n"
-        _verify_plane_orig_drop_order_x64(fake_asm, "tampered_plane")
+        fake_asm = (
+            "movq 0x8(%rbx), %rdi\n"
+            "movq 0x50(%rbx), %rsi\n"
+            "movq 0x68(%rbx), %rax\n"
+            "movq 0x88(%rbx), %rdx\n"
+        )
+        _verify_plane_drop_order_x64(fake_asm, "tampered_plane_x64")
 
     expect_fail("tampered_plane_original_drop_order", _neg_false_plane_orig_order)
 
-    require(len(rejected) == 9, f"expected 9 rejected negative controls, got {len(rejected)}")
+    # 10. Tamper: ARM64 GraphwarPlane reversed drop order (obs->updates->base->func)
+    def _neg_reversed_arm64_plane() -> None:
+        bad_arm = (
+            "ldr x8, [x19, #0x8]\n"
+            "ldr x9, [x19, #0x50]\n"
+            "ldr x10, [x19, #0x68]\n"
+            "ldr x11, [x19, #0x88]\n"
+        )
+        _verify_plane_drop_order_arm64(bad_arm, "tampered_plane_arm64")
+
+    expect_fail("reversed_arm64_plane_drop_order", _neg_reversed_arm64_plane)
+
+    require(len(rejected) == 10, f"expected 10 rejected negative controls, got {len(rejected)}")
     return rejected
 
 
@@ -1181,12 +1404,13 @@ def run_audit(
     repo_root: Path = REPO_ROOT,
     ref_dir: Path | None = None,
     player_so: Path | None = None,
+    android_player_so: Path | None = None,
     compiler_proof: bool = True,
     negative: bool = False,
 ) -> dict[str, Any]:
     ref = resolve_reference_dir(repo_root, ref_dir)
     reg = audit_registry_and_source_invariants(repo_root)
-    bin_ev = audit_binary_evidence(ref, player_so=player_so)
+    bin_ev = audit_binary_evidence(ref, player_so=player_so, android_player_so=android_player_so)
     sub_ev = run_substitute_type_experiments(ref) if compiler_proof else {"skipped": True}
     report: dict[str, Any] = {
         "registry_summary": reg,
@@ -1206,12 +1430,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-compiler-proof", action="store_true", help="skip live rustc substitute-type probe")
     parser.add_argument("--reference", type=Path, help="path to read-only .reference directory")
     parser.add_argument("--player-so", type=Path, help="Linux 1.96 v0 player-build libgw2_rebuild.so")
+    parser.add_argument("--android-player-so", type=Path, help="Android arm64 1.96 player-build libgw2_rebuild.so")
     parser.add_argument("--json-out", type=Path, help="write full JSON report to path")
     args = parser.parse_args(argv)
 
     report = run_audit(
         ref_dir=args.reference,
         player_so=args.player_so,
+        android_player_so=args.android_player_so,
         compiler_proof=not args.no_compiler_proof,
         negative=args.negative,
     )
@@ -1235,19 +1461,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"[G03] Binary checks ({bv['direct_disassembled_structs']} structs disassembled, "
         f"{bv['registry_citation_structs']} citation-tracked): "
         f"GraphwarLogger 5-platform drop=OK (player={bv['logger_drop_order_player_verified']}); "
+        f"GraphwarPlane 5-platform drop=OK (player={bv['plane_drop_order_player_verified']}, "
+        f"android_player={bv['plane_drop_order_android_player_verified']}); "
         f"GraphwarSetupControl 26-field init/drop=OK (player_init={bv['setup_control_player_verified']}, "
         f"player_drop={bv['setup_control_player_drop_verified']}); "
         f"AxisDrawer/Showcase/AdSwitch shared drop_glue={bv['shared_base_drop_glue_mac']['AxisDrawer']}"
     )
-    print(
-        f"[G03] Open G03 drop-order debt: GraphwarPlane orig=({bv['plane_drop_order_original']}) "
-        f"vs player=({bv['plane_drop_order_player']})"
-    )
     if not args.no_compiler_proof:
         comp = report["substitute_type_discrimination"]["compilers"]
-        print(f"[G03] Same-size substitute-type discrimination: 8/8 pairs passed on {list(comp.keys())}")
+        print(f"[G03] Same-size substitute-type discrimination: 9/9 pairs passed on {list(comp.keys())}")
     if args.negative:
-        print(f"[G03] Negative controls rejected: {len(report['negative_controls_rejected'])}/9")
+        print(f"[G03] Negative controls rejected: {len(report['negative_controls_rejected'])}/10")
     return 0
 
 

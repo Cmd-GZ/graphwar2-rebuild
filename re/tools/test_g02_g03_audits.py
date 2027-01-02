@@ -241,17 +241,17 @@ class TestG03TypeLifetimeAudit(unittest.TestCase):
         self.assertEqual(reg["payload_data_structs"], 8)
         self.assertEqual(reg["size_only_count"], 0)
         self.assertEqual(reg["parasitic_player_build_fields"], [])
-        self.assertEqual(reg["drop_mismatches"], ["GraphwarPlane"])
-        self.assertEqual(reg["drop_tiers"]["verified_match"], 51)
-        self.assertEqual(reg["drop_tiers"]["verified_mismatch"], 1)
+        self.assertEqual(reg["drop_mismatches"], [])
+        self.assertEqual(reg["drop_tiers"]["verified_match"], 52)
+        self.assertEqual(reg["drop_tiers"].get("verified_mismatch", 0), 0)
         self.assertEqual(reg["drop_tiers"]["trivial_no_drop"], 1)
 
         sub = report["substitute_type_discrimination"]
         self.assertGreaterEqual(len(sub["compilers"]), 1)
         for info in sub["compilers"].values():
-            self.assertEqual(info["pairs_verified"], 8)
+            self.assertEqual(info["pairs_verified"], 9)
             self.assertEqual(info["status"], "pass")
-        self.assertEqual(len(report["negative_controls_rejected"]), 9)
+        self.assertEqual(len(report["negative_controls_rejected"]), 10)
 
     def test_cli_check_negative_with_dash_O(self) -> None:
         proc = subprocess.run(
@@ -271,7 +271,7 @@ class TestG03TypeLifetimeAudit(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
         self.assertIn("size_only=0", proc.stdout)
-        self.assertIn("Negative controls rejected: 9/9", proc.stdout)
+        self.assertIn("Negative controls rejected: 10/10", proc.stdout)
 
     def test_rejects_reversed_logger_drop_order_all_abis_and_rsp_false_positive(self) -> None:
         sysv_reversed = "  movq 0x28(%rbx), %rax\n  addq $0x30, %rdi\n"
@@ -340,6 +340,64 @@ class TestG03TypeLifetimeAudit(unittest.TestCase):
         self.assertNotIn("#[repr(C)]", src)
         body = g03._extract_struct_body(src, "GraphwarLogger")
         self.assertLess(body.index("server:"), body.index("lines:"))
+
+    def test_graphwar_plane_is_repr_rust_with_original_drop_order(self) -> None:
+        src = (REPO_ROOT / "src" / "graphwar_plane.rs").read_text(encoding="utf-8")
+        self.assertNotIn("#[repr(C)]", src)
+        body = g03._extract_struct_body(src, "GraphwarPlane")
+        self.assertLess(body.index("base:"), body.index("function_drawer:"))
+        self.assertLess(body.index("function_drawer:"), body.index("obstacle_drawer:"))
+        self.assertLess(body.index("obstacle_drawer:"), body.index("partial_updates:"))
+        self.assertLess(body.index("axis_drawer:"), body.index("entity_drawer:"))
+        self.assertLess(body.index("entity_drawer:"), body.index("effect_drawer:"))
+
+    def test_rejects_reversed_plane_drop_order_all_abis_and_source_tamper(self) -> None:
+        repr_c_sysv = (
+            "  movq 0x8(%rbx), %rdi\n"
+            "  movq 0x50(%rbx), %rsi\n"
+            "  movq 0x68(%rbx), %rax\n"
+            "  movq 0x88(%rbx), %rdx\n"
+        )
+        repr_c_win64 = (
+            "  movq 0x8(%rsi), %rcx\n"
+            "  movq 0x50(%rsi), %rdx\n"
+            "  movq 0x68(%rcx), %rax\n"
+            "  movq 0x88(%rsi), %r8\n"
+        )
+        repr_c_arm64 = (
+            "  ldr x8, [x19, #0x8]\n"
+            "  ldr x9, [x19, #0x50]\n"
+            "  ldr x10, [x19, #0x68]\n"
+            "  ldr x11, [x19, #0x88]\n"
+        )
+        with self.assertRaises(g03.AuditError):
+            g03._verify_plane_drop_order_x64(repr_c_sysv, "plane-sysv-neg")
+        with self.assertRaises(g03.AuditError):
+            g03._verify_plane_drop_order_x64(repr_c_win64, "plane-win64-neg")
+        with self.assertRaises(g03.AuditError):
+            g03._verify_plane_drop_order_arm64(repr_c_arm64, "plane-arm64-neg")
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = _make_temp_repo_copy(Path(td))
+            p = tmp / "src" / "graphwar_plane.rs"
+            base = p.read_text(encoding="utf-8")
+            # Re-introducing #[repr(C)] must be rejected by audit_registry_and_source_invariants.
+            p.write_text(base.replace("#[derive(GodotClass)]", "#[repr(C)]\n#[derive(GodotClass)]", 1), encoding="utf-8")
+            with self.assertRaises(g03.AuditError):
+                g03.audit_registry_and_source_invariants(tmp)
+
+            # Reversing obstacle_drawer before base must also be rejected.
+            reordered = base.replace(
+                "    base: Base<Control>,\n",
+                "    pub(crate) obstacle_drawer: ObstacleDrawer,\n    base: Base<Control>,\n",
+                1,
+            )
+            idx_first = reordered.index("    pub(crate) obstacle_drawer: ObstacleDrawer,\n")
+            idx_second = reordered.index("    pub(crate) obstacle_drawer: ObstacleDrawer,\n", idx_first + 1)
+            reordered = reordered[:idx_second] + reordered[idx_second + len("    pub(crate) obstacle_drawer: ObstacleDrawer,\n"):]
+            p.write_text(reordered, encoding="utf-8")
+            with self.assertRaises(g03.AuditError):
+                g03.audit_registry_and_source_invariants(tmp)
 
 
 class TestToolHygiene(unittest.TestCase):
