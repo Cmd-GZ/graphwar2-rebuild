@@ -1,5 +1,73 @@
 //! Board entity rendering: turn-indicator rings, directional arrows, layered cosmetic `Sprite2D` nodes, and fading name labels.
 
+#[cfg(feature = "gdext-bindings")]
+use {
+    crate::entity_drawer::{self, Vec2 as BoardVec2},
+    crate::graphwar_game_client::GraphwarGameClient,
+    crate::graphwar_life_manager::LifeState,
+    crate::graphwar_nodes::GraphwarNodes,
+    crate::graphwar_plane_pos_manager::GraphwarPlanePosManager,
+    crate::graphwar_root_node::GraphwarRootNode,
+    crate::graphwar_texture_loader::GraphwarTextureLoader,
+    godot::classes::{
+        canvas_item::TextureFilter, Control, IControl, PackedScene, RichTextLabel, Sprite2D,
+    },
+    godot::prelude::*,
+    std::collections::HashMap,
+};
+
+#[cfg(feature = "gdext-bindings")]
+/// Manages 3 `Sprite2D` layers and 1 `RichTextLabel` per positioned entity, and draws turn rings/arrows.
+#[derive(GodotClass)]
+#[class(base = Control)]
+#[repr(C)]
+pub struct EntityDrawer {
+    base: Base<Control>,
+    closing_ticks: HashMap<u32, f64>,
+    sprites: [HashMap<u32, Gd<Sprite2D>>; 3],
+    name_labels: HashMap<u32, Gd<RichTextLabel>>,
+    pub(crate) kernel_dirty: bool,
+    #[cfg(not(feature = "player-build"))]
+    #[export]
+    #[var(get = diag_get_team_color, set = diag_set_team_color)]
+    team_color: PhantomVar<i64>,
+    #[cfg(not(feature = "player-build"))]
+    #[export]
+    #[var(get = diag_get_team_overview, set = diag_set_team_overview)]
+    team_overview: PhantomVar<i64>,
+    #[cfg(not(feature = "player-build"))]
+    #[export]
+    #[var(get = diag_get_texture_size, set = diag_set_texture_size)]
+    texture_size: PhantomVar<i64>,
+    #[cfg(not(feature = "player-build"))]
+    #[export]
+    #[var(get = diag_get_assets_root, set = diag_set_assets_root)]
+    assets_root: PhantomVar<GString>,
+    #[cfg(not(feature = "player-build"))]
+    #[export]
+    #[var(get = diag_get_pos_table_enabled, set = diag_set_pos_table_enabled)]
+    pos_table_enabled: PhantomVar<bool>,
+    #[cfg(not(feature = "player-build"))]
+    #[export]
+    #[var(get = diag_get_gate_query_enabled, set = diag_set_gate_query_enabled)]
+    gate_query_enabled: PhantomVar<bool>,
+    #[cfg(not(feature = "player-build"))]
+    #[export]
+    #[var(get = diag_get_show_ring_arrows, set = diag_set_show_ring_arrows)]
+    show_ring_arrows: PhantomVar<bool>,
+}
+
+#[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
+const _: () = {
+    use std::mem::{offset_of, size_of};
+    let base = size_of::<Base<Control>>();
+    assert!(matches!(base, 24 | 32));
+    assert!(offset_of!(EntityDrawer, closing_ticks) == base);
+    assert!(offset_of!(EntityDrawer, sprites) == base + 0x30);
+    assert!(offset_of!(EntityDrawer, name_labels) == base + 0xc0);
+    assert!(offset_of!(EntityDrawer, kernel_dirty) == base + 0xf0);
+    assert!(size_of::<EntityDrawer>() == base + 0xf8);
+};
 
 /// Vertex count per arc segment passed to `CanvasItem::draw_arc`.
 pub const ARC_POINT_COUNT: u32 = 10;
@@ -40,49 +108,19 @@ pub const ARROW_HALF_SPREAD_RAD: f64 = 0.20943951023931953;
 /// Radial thickness added to the ring radius for the outer base vertices of each arrow (`0.5` board units).
 pub const ARROW_RADIUS_DELTA: f64 = 0.5;
 
-/// Double-precision 2D point in board or control coordinates.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Vec2 {
-    pub x: f64,
-    pub y: f64,
-}
-
-impl Vec2 {
-    pub const fn new(x: f64, y: f64) -> Self {
-        Self { x, y }
-    }
-
-    /// Offsets `self` by polar coordinates `(r, theta)`: `self + r * (cos theta, sin theta)`.
-    pub fn polar(self, r: f64, theta: f64) -> Self {
-        Self {
-            x: self.x + r * theta.cos(),
-            y: self.y + r * theta.sin(),
-        }
+fn vec2_polar(origin: Vec2, r: f64, theta: f64) -> Vec2 {
+    Vec2 {
+        x: origin.x + r * theta.cos(),
+        y: origin.y + r * theta.sin(),
     }
 }
 
-/// Normalized `[0, 1]` RGBA color matching Godot's `Color`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Color {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-    pub a: f32,
-}
-
-impl Color {
-    pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
-        Self { r, g, b, a }
-    }
-
-    /// Unpacks a 24-bit RGB integer (low byte = R) into an opaque `Color`.
-    pub fn from_packed_rgb(packed: u32) -> Self {
-        Self {
-            r: (packed & 0xff) as f32 / 255.0,
-            g: ((packed >> 8) & 0xff) as f32 / 255.0,
-            b: ((packed >> 16) & 0xff) as f32 / 255.0,
-            a: 1.0,
-        }
+fn color_from_packed_rgb(packed: u32) -> Color {
+    Color {
+        r: (packed & 0xff) as f32 / 255.0,
+        g: ((packed >> 8) & 0xff) as f32 / 255.0,
+        b: ((packed >> 16) & 0xff) as f32 / 255.0,
+        a: 1.0,
     }
 }
 
@@ -118,31 +156,18 @@ pub fn drawn_radius(pos_radius: f64) -> f64 {
 pub fn arrow_head(center: Vec2, r: f64, theta: f64) -> [Vec2; 3] {
     let r_outer = r + ARROW_RADIUS_DELTA;
     [
-        center.polar(r, theta),
-        center.polar(r_outer, theta - ARROW_HALF_SPREAD_RAD),
-        center.polar(r_outer, theta + ARROW_HALF_SPREAD_RAD),
+        vec2_polar(center, r, theta),
+        vec2_polar(center, r_outer, theta - ARROW_HALF_SPREAD_RAD),
+        vec2_polar(center, r_outer, theta + ARROW_HALF_SPREAD_RAD),
     ]
 }
 
-/// Per-soldier ring and arrow drawing parameters.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EntityRingInput {
-    pub center: Vec2,
-    pub pos_radius: f64,
-    pub v: f64,
-    pub base: Option<f64>,
-    pub color: Color,
-}
-
-impl EntityRingInput {
-    pub(crate) fn arcs(self) -> [(f64, f64); SEGMENT_COUNT] {
-        let half = half_angle(self.v, self.base);
-        let first = self.v / ANGLE_DIVISOR;
-        let second = first + SEGMENT_STEP_RAD;
-        // The arcs advance one segment at a time. Arrows use the doubled step.
-        [first, second, second + SEGMENT_STEP_RAD]
-            .map(|center| (center - half, center + half))
-    }
+fn ring_arcs(input: EntityRingInput) -> [(f64, f64); SEGMENT_COUNT] {
+    let half = half_angle(input.v, input.base);
+    let first = input.v / ANGLE_DIVISOR;
+    let second = first + SEGMENT_STEP_RAD;
+    // The arcs advance one segment at a time. Arrows use the doubled step.
+    [first, second, second + SEGMENT_STEP_RAD].map(|center| (center - half, center + half))
 }
 
 pub(crate) fn ring_input(
@@ -169,13 +194,13 @@ pub(crate) fn ring_input(
     }
     let color = soldiers.get_soldier_owner(id)
         .and_then(|owner| colors.get_color(owner))
-        .map(|color| Color::from_packed_rgb(color.to_u32()))
-        .unwrap_or_else(|| Color::from_packed_rgb(0));
+        .map(|color| color_from_packed_rgb(color.to_u32()))
+        .unwrap_or_else(|| color_from_packed_rgb(0));
     if !on_turn {
         return None;
     }
     Some(EntityRingInput {
-        center: Vec2::new(pos.pos_x, pos.pos_y),
+        center: Vec2 { x: pos.pos_x, y: pos.pos_y },
         pos_radius: pos.radius,
         v: tick,
         base: closing_ticks.get(&id).copied(),
@@ -233,14 +258,6 @@ pub const SPRITE_SCALE_DIVISOR: f32 = 60.0;
 /// Vertical sprite scale divisor (`-60.0`, flipping screen Y relative to board Y).
 pub const SPRITE_SCALE_DIVISOR_NEG: f32 = -60.0;
 
-/// Computed `Node2D` transform and horizontal flip state for an entity's `Sprite2D` layers.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpriteTransform {
-    pub position: Vec2,
-    pub scale: Vec2,
-    pub flip_h: bool,
-}
-
 /// Computes `position`, `scale`, and `flip_h` for an entity sprite at board coordinates `(x, y)`.
 pub fn sprite_transform(
     size: Vec2,
@@ -256,23 +273,16 @@ pub fn sprite_transform(
     let tex = tex_width as f32;
     let unit = SPRITE_BASE_SIZE / tex;
     SpriteTransform {
-        position: Vec2::new(
-            (size.x as f32 * 0.5 + s * k * fx) as f64,
-            (size.y as f32 * 0.5 - k * fy) as f64,
-        ),
-        scale: Vec2::new(
-            ((s * k / SPRITE_SCALE_DIVISOR) * unit) as f64,
-            ((k / SPRITE_SCALE_DIVISOR_NEG) * unit) as f64,
-        ),
+        position: Vec2 {
+            x: (size.x as f32 * 0.5 + s * k * fx) as f64,
+            y: (size.y as f32 * 0.5 - k * fy) as f64,
+        },
+        scale: Vec2 {
+            x: ((s * k / SPRITE_SCALE_DIVISOR) * unit) as f64,
+            y: ((k / SPRITE_SCALE_DIVISOR_NEG) * unit) as f64,
+        },
         flip_h: x > 0.0,
     }
-}
-
-/// Computed control position and modulation color for a soldier's `RichTextLabel`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NameLabelLayout {
-    pub position: Vec2,
-    pub modulate: Color,
 }
 
 /// Computes horizontal clamping, top-edge flip placement, and fade modulation for a soldier's name label.
@@ -299,8 +309,8 @@ pub fn name_label_layout(
     let y_pos = if base < 0.0 { alt } else { base };
 
     NameLabelLayout {
-        position: Vec2::new(x_pos as f64, y_pos as f64),
-        modulate: Color::new(1.0, 1.0, 1.0, alpha as f32),
+        position: Vec2 { x: x_pos as f64, y: y_pos as f64 },
+        modulate: Color { r: 1.0, g: 1.0, b: 1.0, a: alpha as f32 },
     }
 }
 
@@ -322,22 +332,6 @@ pub fn death_alpha(dead_ticks: u32) -> f64 {
         0.0
     }
 }
-
-#[cfg(feature = "gdext-bindings")]
-use {
-    crate::entity_drawer::{self, Vec2 as BoardVec2},
-    crate::graphwar_game_client::GraphwarGameClient,
-    crate::graphwar_life_manager::LifeState,
-    crate::graphwar_nodes::GraphwarNodes,
-    crate::graphwar_plane_pos_manager::GraphwarPlanePosManager,
-    crate::graphwar_root_node::GraphwarRootNode,
-    crate::graphwar_texture_loader::GraphwarTextureLoader,
-    godot::classes::{
-        canvas_item::TextureFilter, Control, IControl, PackedScene, RichTextLabel, Sprite2D,
-    },
-    godot::prelude::*,
-    std::collections::HashMap,
-};
 
 #[cfg(feature = "gdext-bindings")]
 /// Candidate container extensions probed when resolving `res://<dir>/<name>.svg` under `assets_root`.
@@ -369,59 +363,6 @@ fn color_of(c: entity_drawer::Color) -> godot::builtin::Color {
 }
 
 #[cfg(feature = "gdext-bindings")]
-/// Manages 3 `Sprite2D` layers and 1 `RichTextLabel` per positioned entity, and draws turn rings/arrows.
-#[derive(GodotClass)]
-#[class(base = Control)]
-#[repr(C)]
-pub struct EntityDrawer {
-    base: Base<Control>,
-    closing_ticks: HashMap<u32, f64>,
-    sprites: [HashMap<u32, Gd<Sprite2D>>; 3],
-    name_labels: HashMap<u32, Gd<RichTextLabel>>,
-    pub(crate) kernel_dirty: bool,
-    #[cfg(not(feature = "player-build"))]
-    #[export]
-    #[var(get = diag_get_team_color, set = diag_set_team_color)]
-    team_color: PhantomVar<i64>,
-    #[cfg(not(feature = "player-build"))]
-    #[export]
-    #[var(get = diag_get_team_overview, set = diag_set_team_overview)]
-    team_overview: PhantomVar<i64>,
-    #[cfg(not(feature = "player-build"))]
-    #[export]
-    #[var(get = diag_get_texture_size, set = diag_set_texture_size)]
-    texture_size: PhantomVar<i64>,
-    #[cfg(not(feature = "player-build"))]
-    #[export]
-    #[var(get = diag_get_assets_root, set = diag_set_assets_root)]
-    assets_root: PhantomVar<GString>,
-    #[cfg(not(feature = "player-build"))]
-    #[export]
-    #[var(get = diag_get_pos_table_enabled, set = diag_set_pos_table_enabled)]
-    pos_table_enabled: PhantomVar<bool>,
-    #[cfg(not(feature = "player-build"))]
-    #[export]
-    #[var(get = diag_get_gate_query_enabled, set = diag_set_gate_query_enabled)]
-    gate_query_enabled: PhantomVar<bool>,
-    #[cfg(not(feature = "player-build"))]
-    #[export]
-    #[var(get = diag_get_show_ring_arrows, set = diag_set_show_ring_arrows)]
-    show_ring_arrows: PhantomVar<bool>,
-}
-
-#[cfg(all(feature = "gdext-bindings", target_pointer_width = "64"))]
-const _: () = {
-    use std::mem::{offset_of, size_of};
-    let base = size_of::<Base<Control>>();
-    assert!(matches!(base, 24 | 32));
-    assert!(offset_of!(EntityDrawer, closing_ticks) == base);
-    assert!(offset_of!(EntityDrawer, sprites) == base + 0x30);
-    assert!(offset_of!(EntityDrawer, name_labels) == base + 0xc0);
-    assert!(offset_of!(EntityDrawer, kernel_dirty) == base + 0xf0);
-    assert!(size_of::<EntityDrawer>() == base + 0xf8);
-};
-
-#[cfg(feature = "gdext-bindings")]
 impl EntityDrawer {
     /// Queues all cached sprites and name labels for deletion when the client disconnects.
     #[cfg(not(feature = "player-build"))]
@@ -449,7 +390,7 @@ impl EntityDrawer {
         let center = Vector2::new(input.center.x as f32, input.center.y as f32);
         let radius = entity_drawer::drawn_radius(input.pos_radius) as f32;
         let color = color_of(input.color);
-        for (start, end) in input.arcs() {
+        for (start, end) in ring_arcs(input) {
             self.base_mut()
                 .draw_arc_ex(
                     center,
@@ -524,7 +465,7 @@ impl EntityDrawer {
             };
             self.layout_entity(
                 id,
-                BoardVec2::new(pos.pos_x, pos.pos_y),
+                BoardVec2 { x: pos.pos_x, y: pos.pos_y },
                 self.kernel_dirty,
                 life.get_alive(id) != Some(false),
                 show_names,
@@ -580,7 +521,7 @@ impl EntityDrawer {
         let team_overview = self.layout_team_overview(client);
         let tex_width = sprite.get_texture().unwrap().get_width() as u32;
         let transform = entity_drawer::sprite_transform(
-            BoardVec2::new(size.x as f64, size.y as f64),
+            BoardVec2 { x: size.x as f64, y: size.y as f64 },
             team_overview,
             tex_width,
             board.x,
@@ -610,8 +551,8 @@ impl EntityDrawer {
         let team_overview = self.layout_team_overview(client);
         let min_size = label.get_minimum_size();
         let layout = entity_drawer::name_label_layout(
-            BoardVec2::new(size.x as f64, size.y as f64),
-            BoardVec2::new(min_size.x as f64, min_size.y as f64),
+            BoardVec2 { x: size.x as f64, y: size.y as f64 },
+            BoardVec2 { x: min_size.x as f64, y: min_size.y as f64 },
             team_overview,
             board.x,
             board.y,
@@ -916,7 +857,7 @@ impl EntityDrawer {
         let rgb = colors.get_color(owner).map_or(0, |color| color.to_u32());
         let scene = load::<PackedScene>(entity_drawer::NAME_LABEL_SCENE);
         let mut label = scene.instantiate_as::<RichTextLabel>();
-        label.push_color(color_of(entity_drawer::Color::from_packed_rgb(rgb)));
+        label.push_color(color_of(color_from_packed_rgb(rgb)));
         let width = self.base().get_size().x;
         label.push_font_size((width / entity_drawer::PIXELS_PER_UNIT_DIVISOR) as i32);
         label.push_outline_size(2);
@@ -1187,6 +1128,78 @@ impl IControl for EntityDrawer {
         #[cfg(not(feature = "player-build"))]
         self.diag_finish_draw_record();
     }
+}
+
+/// Double-precision 2D point in board or control coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Vec2 {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[cfg(not(feature = "player-build"))]
+impl Vec2 {
+    pub const fn new(x: f64, y: f64) -> Self {
+        Self { x, y }
+    }
+
+    /// Offsets `self` by polar coordinates `(r, theta)`: `self + r * (cos theta, sin theta)`.
+    pub fn polar(self, r: f64, theta: f64) -> Self {
+        vec2_polar(self, r, theta)
+    }
+}
+
+/// Normalized `[0, 1]` RGBA color matching Godot's `Color`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Color {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+#[cfg(not(feature = "player-build"))]
+impl Color {
+    pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Self { r, g, b, a }
+    }
+
+    /// Unpacks a 24-bit RGB integer (low byte = R) into an opaque `Color`.
+    pub fn from_packed_rgb(packed: u32) -> Self {
+        color_from_packed_rgb(packed)
+    }
+}
+
+/// Per-soldier ring and arrow drawing parameters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntityRingInput {
+    pub center: Vec2,
+    pub pos_radius: f64,
+    pub v: f64,
+    pub base: Option<f64>,
+    pub color: Color,
+}
+
+#[cfg(not(feature = "player-build"))]
+impl EntityRingInput {
+    pub(crate) fn arcs(self) -> [(f64, f64); SEGMENT_COUNT] {
+        ring_arcs(self)
+    }
+}
+
+/// Computed `Node2D` transform and horizontal flip state for an entity's `Sprite2D` layers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpriteTransform {
+    pub position: Vec2,
+    pub scale: Vec2,
+    pub flip_h: bool,
+}
+
+/// Computed control position and modulation color for a soldier's `RichTextLabel`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NameLabelLayout {
+    pub position: Vec2,
+    pub modulate: Color,
 }
 
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]

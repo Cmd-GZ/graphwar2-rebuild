@@ -450,21 +450,26 @@ pub struct Color {
     pub a: f32,
 }
 
+#[cfg(not(feature = "player-build"))]
 impl Color {
     pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
     }
     pub fn with_alpha(self, a: f32) -> Color {
-        Color { a, ..self }
+        color_with_alpha(self, a)
     }
 }
 
-pub const COLOR_PHASE0: Color = Color::new(0.6, 0.2, 0.1, 1.0);
-pub const COLOR_POLYGON_TIP: Color = Color::new(1.0, 0.8, 0.0, 1.0);
-pub const COLOR_POLYGON_BASE: Color = Color::new(1.0, 0.3, 0.0, 1.0);
-pub const COLOR_PHASE23: Color = Color::new(0.7, 0.0, 0.0, 1.0);
-pub const COLOR_PHASE45: Color = Color::new(0.9, 0.6, 0.1, 1.0);
-pub const COLOR_PHASE6: Color = Color::new(0.1, 0.1, 0.1, 1.0);
+fn color_with_alpha(color: Color, a: f32) -> Color {
+    Color { a, ..color }
+}
+
+pub const COLOR_PHASE0: Color = Color { r: 0.6, g: 0.2, b: 0.1, a: 1.0 };
+pub const COLOR_POLYGON_TIP: Color = Color { r: 1.0, g: 0.8, b: 0.0, a: 1.0 };
+pub const COLOR_POLYGON_BASE: Color = Color { r: 1.0, g: 0.3, b: 0.0, a: 1.0 };
+pub const COLOR_PHASE23: Color = Color { r: 0.7, g: 0.0, b: 0.0, a: 1.0 };
+pub const COLOR_PHASE45: Color = Color { r: 0.9, g: 0.6, b: 0.1, a: 1.0 };
+pub const COLOR_PHASE6: Color = Color { r: 0.1, g: 0.1, b: 0.1, a: 1.0 };
 /// Initial alpha multiplier for large circle phases (2, 3, and 6).
 pub const ALPHA_PHASE6: f32 = 0.7;
 
@@ -481,25 +486,34 @@ pub enum Phase {
     CircleDark = 6,
 }
 
+#[cfg(not(feature = "player-build"))]
 impl Phase {
     /// Circle radius for circular phases, or `None` for polygon and line phases.
     pub fn circle_radius(self) -> Option<f32> {
-        match self {
-            Phase::CircleSmall => Some(RADIUS_SMALL),
-            Phase::CircleLargeA | Phase::CircleLargeB | Phase::CircleDark => Some(RADIUS_LARGE),
-            Phase::Polygon | Phase::LineA | Phase::LineB => None,
-        }
+        phase_circle_radius(self)
     }
 
     /// Base color of the phase (polygon tip color for `Phase::Polygon`; base vertices use [`COLOR_POLYGON_BASE`]).
     pub fn base_color(self) -> Color {
-        match self {
-            Phase::CircleSmall => COLOR_PHASE0,
-            Phase::Polygon => COLOR_POLYGON_TIP,
-            Phase::CircleLargeA | Phase::CircleLargeB => COLOR_PHASE23,
-            Phase::LineA | Phase::LineB => COLOR_PHASE45,
-            Phase::CircleDark => COLOR_PHASE6,
-        }
+        phase_base_color(self)
+    }
+}
+
+fn phase_circle_radius(phase: Phase) -> Option<f32> {
+    match phase {
+        Phase::CircleSmall => Some(RADIUS_SMALL),
+        Phase::CircleLargeA | Phase::CircleLargeB | Phase::CircleDark => Some(RADIUS_LARGE),
+        Phase::Polygon | Phase::LineA | Phase::LineB => None,
+    }
+}
+
+fn phase_base_color(phase: Phase) -> Color {
+    match phase {
+        Phase::CircleSmall => COLOR_PHASE0,
+        Phase::Polygon => COLOR_POLYGON_TIP,
+        Phase::CircleLargeA | Phase::CircleLargeB => COLOR_PHASE23,
+        Phase::LineA | Phase::LineB => COLOR_PHASE45,
+        Phase::CircleDark => COLOR_PHASE6,
     }
 }
 
@@ -559,6 +573,77 @@ fn color_of(c: Color) -> godot::builtin::Color {
 #[cfg(feature = "gdext-bindings")]
 fn v2(p: (f32, f32)) -> Vector2 {
     Vector2::new(p.0, p.1)
+}
+
+#[cfg(feature = "gdext-bindings")]
+impl EffectDrawer {
+    pub fn effect_info_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
+        self.pending_effects.push(Self::effect_id(event));
+    }
+
+    fn on_tick(&mut self) {
+        let (Some(obstacles), Some(clock)) = (&self.obstacles, &self.clock) else {
+            return;
+        };
+        Self::step_cached_groups(&mut self.groups, obstacles, clock);
+        #[cfg(not(feature = "player-build"))]
+        self.diag_inc_actual_tick_steps();
+    }
+
+    #[track_caller]
+    fn live_root(node: Gd<Node>) -> Option<Gd<GraphwarRootNode>> {
+        use crate::graphwar_nodes::GraphwarNodes;
+
+        #[cfg(not(feature = "player-build"))]
+        if !node.is_inside_tree() {
+            return None;
+        }
+        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
+        #[cfg(feature = "player-build")]
+        let root = Some(root.unwrap());
+        root
+    }
+
+    /// Discard active groups without cancelling queued effect IDs.
+    pub(crate) fn clear_state(&mut self) {
+        self.groups = Groups::new();
+    }
+}
+
+/// Single 48-byte particle record within an [`EffectData`] group.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct EffectParticle {
+    pub pos: Vec2D,
+    pub vel: Vec2D,
+    /// Motion cutoff/transition tick and draw fade origin.
+    pub start_tick: u32,
+    /// Draw duration in ticks; never read during physics integration.
+    pub duration_ticks: u32,
+    pub phase: Phase,
+}
+
+impl EffectParticle {
+    /// Unsigned wrapped deadline comparison shared across all seven draw branches.
+    pub fn is_alive_at(&self, now_tick: u32) -> bool {
+        self.start_tick.wrapping_add(self.duration_ticks) >= now_tick
+    }
+
+    fn transition(&mut self) {
+        self.phase = match self.phase {
+            Phase::CircleLargeA => Phase::CircleLargeB,
+            Phase::LineB => Phase::CircleDark,
+            _ => return,
+        };
+        self.start_tick = self.start_tick.wrapping_add(PHASE_TICKS);
+    }
+
+    fn has_motion_cutoff(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Polygon | Phase::CircleLargeA | Phase::LineB
+        )
+    }
 }
 
 /// 56-byte particle effect group (`EffectData`).
@@ -652,41 +737,6 @@ impl EffectData {
     }
 }
 
-#[cfg(feature = "gdext-bindings")]
-impl EffectDrawer {
-    pub fn effect_info_event(&mut self, event: &crate::graphwar_event::GraphwarEvent) {
-        self.pending_effects.push(Self::effect_id(event));
-    }
-
-    fn on_tick(&mut self) {
-        let (Some(obstacles), Some(clock)) = (&self.obstacles, &self.clock) else {
-            return;
-        };
-        Self::step_cached_groups(&mut self.groups, obstacles, clock);
-        #[cfg(not(feature = "player-build"))]
-        self.diag_inc_actual_tick_steps();
-    }
-
-    #[track_caller]
-    fn live_root(node: Gd<Node>) -> Option<Gd<GraphwarRootNode>> {
-        use crate::graphwar_nodes::GraphwarNodes;
-
-        #[cfg(not(feature = "player-build"))]
-        if !node.is_inside_tree() {
-            return None;
-        }
-        let root = GraphwarNodes::get_node_by_name::<GraphwarRootNode>(node, "GraphwarRootNode");
-        #[cfg(feature = "player-build")]
-        let root = Some(root.unwrap());
-        root
-    }
-
-    /// Discard active groups without cancelling queued effect IDs.
-    pub(crate) fn clear_state(&mut self) {
-        self.groups = Groups::new();
-    }
-}
-
 #[cfg(all(feature = "gdext-bindings", not(feature = "player-build")))]
 #[godot_api]
 impl EffectDrawer {
@@ -718,42 +768,6 @@ mod tests {
 #[cfg(all(test, not(feature = "player-build")))]
 #[path = "../re/scaffold/unit_tests/effect_drawer__denom_step_effect_tests.rs"]
 mod denom_step_effect_tests;
-
-/// Single 48-byte particle record within an [`EffectData`] group.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(C)]
-pub struct EffectParticle {
-    pub pos: Vec2D,
-    pub vel: Vec2D,
-    /// Motion cutoff/transition tick and draw fade origin.
-    pub start_tick: u32,
-    /// Draw duration in ticks; never read during physics integration.
-    pub duration_ticks: u32,
-    pub phase: Phase,
-}
-
-impl EffectParticle {
-    /// Unsigned wrapped deadline comparison shared across all seven draw branches.
-    pub fn is_alive_at(&self, now_tick: u32) -> bool {
-        self.start_tick.wrapping_add(self.duration_ticks) >= now_tick
-    }
-
-    fn transition(&mut self) {
-        self.phase = match self.phase {
-            Phase::CircleLargeA => Phase::CircleLargeB,
-            Phase::LineB => Phase::CircleDark,
-            _ => return,
-        };
-        self.start_tick = self.start_tick.wrapping_add(PHASE_TICKS);
-    }
-
-    fn has_motion_cutoff(&self) -> bool {
-        matches!(
-            self.phase,
-            Phase::Polygon | Phase::CircleLargeA | Phase::LineB
-        )
-    }
-}
 
 #[inline]
 pub(crate) fn integrate(
@@ -820,14 +834,14 @@ pub(crate) fn primitive(center: Vec2D, p: &EffectParticle, now_tick: u32) -> Opt
             let left = Vec2D::new(sign_flip(dy), dx).normalise() * 0.2;
             let right = Vec2D::new(dy, sign_flip(dx)).normalise() * 0.2;
             let a = fade(p, now_tick, ALPHA_GAIN);
-            let base = COLOR_POLYGON_BASE.with_alpha(a);
+            let base = color_with_alpha(COLOR_POLYGON_BASE, a);
             Primitive::Polygon {
                 points: [
                     position,
                     narrow(left + center),
                     narrow(center + right),
                 ],
-                colors: [COLOR_POLYGON_TIP.with_alpha(a), base, base],
+                colors: [color_with_alpha(COLOR_POLYGON_TIP, a), base, base],
             }
         }
         Phase::LineA | Phase::LineB => {
@@ -844,7 +858,7 @@ pub(crate) fn primitive(center: Vec2D, p: &EffectParticle, now_tick: u32) -> Opt
             Primitive::Line {
                 from: position,
                 to: narrow(offset + p.pos),
-                color: COLOR_PHASE45.with_alpha(a),
+                color: color_with_alpha(COLOR_PHASE45, a),
                 width: WIDTH_UNUSED,
                 antialiased: ANTIALIASED,
             }
@@ -857,8 +871,8 @@ pub(crate) fn primitive(center: Vec2D, p: &EffectParticle, now_tick: u32) -> Opt
             };
             Primitive::Circle {
                 center: position,
-                radius: phase.circle_radius().unwrap(),
-                color: phase.base_color().with_alpha(fade(p, now_tick, gain)),
+                radius: phase_circle_radius(phase).unwrap(),
+                color: color_with_alpha(phase_base_color(phase), fade(p, now_tick, gain)),
                 filled: true,
                 width: WIDTH_UNUSED,
                 antialiased: ANTIALIASED,
