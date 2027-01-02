@@ -26829,3 +26829,65 @@ P=.reference/venv/bin/python
 "$P" -O -B re/tools/clean_player.py --check "$REF/game/Graphwar.pck" --godot "$GODOT"
 "$P" -O -B re/tools/clean_player.py --check "$REF/game/Graphwar.pck" --godot "$GODOT" --video-codecs
 ```
+
+## 1031. G02 逆向包装器审计与 G03 五十三结构体布局析构实证
+
+〔观测 / 逐位〕在基线 `824197a4`（集成提交 `a24232ec`/`c1837f8f`）以[逆向包装器审计](../tools/g02_reverse_wrapper_audit.py)、[类型与生命周期审计](../tools/g03_type_lifetime_audit.py)及[单测](../tools/test_g02_g03_audits.py)（`-O -B` 下 `20/20` 通过）复核全部 82 个模块与 53 个核心结构体：
+- **`G02` 82 模块边界与逆向包装器审计（`逐位` + `观测`）**：`src/` 严格等于 `lib.rs` + 82 个原版扁平模块（`66 graphwar + 16 other`，`0` 子目录、`0` 非 `.rs`、`0` `re_meta`）。全量解析 `2,082` 项与 `1,044` 处 `#[cfg]`（40 种谓词）；Linux Rust 1.96 v0 `player-build` 含 `3,674` 符号（`_scaffold=0`，对比研究版 `10,020` 符号含 `_scaffold=2,356`），`0` 个未解释包装器泄漏进 `player-build`（全部 `32` 个非原版已编译实体均归入双模式共享接缝或平台兼容层，`compat` 仅含 `bot_workers`/`linux_signals`）。客户端 `GraphwarGameClient::new`（22 管理器 / 69 订阅，`player-build` 内联 `with_transport`）与服务端 `GameServerData::assemble`（20 管理器 / `79+9=88` 订阅）与五端真值 `1:1` 对齐。`C-44` 余下 `24` 键按 Rust 1.96 先普通 `impl` 后 `derive`/宏 `impl` 规则全部以 `0` 残差精算：`entity_drawer`（7 键，Mac `#1(Xs_)`→我方 `#34(Xsw_)`，4 plain + 30 derive）、`effect_drawer`（1 键，`#3(Xs1_)`→`#5(Xs3_)`，5 plain + 0 derive）、`graphwar_setup_control`（10 键，`#1(Xs_)`→`#13(Xsb_)`，6 plain + 7 derive）、`graphwar_root_node`（6 键，`#7(Xs5_)`→`#63(XsZ_)`，19 plain + 44 derive）；因双模式宿主 trait 与既有门禁依赖当前布局，维持 `C-44` 在案。CLI 负对照 `9/9` 拒判。
+- **`G03` 53 结构体布局、析构序与替代类型区分（`逐位` 5 / `观测` 48）**：全部 `53` 结构体（`45` 运行时 + `8` 载荷，其中 `7` 个由 `g03_type_lifetime_audit.py` 直接反汇编对比原件与玩家库、其余 `46` 个关联专项对拍与布局真值测试）均达 `verified_full`（`0` 项 `size_only`、`0` 寄生单侧 `player-build` 字段）。补齐 5 个偏尺寸类：`GraphwarSetupControl`（512 B）在 Mac x64 `init 0x152c70` 与 `drop_glue 0x413f0` 及玩家库 `0x472860` 核实全部 26 字段偏移与 6 字段析构序（`base->scenes->maps->chat`）；`AxisDrawer`/`PlayerShowcase`/`GraphwarAdSwitch` 共用 Mac `0x402e0`（仅析构 `Base<Control>`）；`GraphwarLongPressAnimation` 核实 Mac `0x417c0`。
+- **`GraphwarLogger` 五平台析构序修复与 `GraphwarPlane` 公开在案项**：Linux `0x525200`、Mac x64 `0x117960`、Mac arm64 `0x15bbe8`、Android `0x3ad6a0`、Windows `0x1801da0a0` 五端均先析构 `server (+0x30)` 后析构 `lines (+0x18)`；原 `#[repr(C)] { lines, server }` 顺序颠倒。改为默认 `#[repr(Rust)] { server, lines }`（`src/graphwar_logger.rs`）后，1.96/1.99 均保持 `160 B`、`lines=+0x00`、`server=+0x18` 与零行号漂移，玩家库 `drop_in_place`（`0x3bc310`）与五端一致。同时诚实登记 `GraphwarPlane`（`1/45` 核心结构体）析构序差异：原版 Linux `0x3b9dc0`/Mac `0x40920` 析构 `base(+0x68)->function_drawer(+0x80)->obstacle_drawer(+0x00)->partial_updates(+0x50)`，当前 `#[repr(C)]` 先析构 `obstacle_drawer->partial_updates`，因 `struct_audit2.tsv`/`struct_audit4.tsv` 锁定声明暂未改动。`8/8` 同尺寸替代类型实验在 `rustc 1.96.0` 与 `rustc stable` 全过，CLI 负对照 `9/9` 拒判。〔观测〕基线 `824197a4` 下 `re/tests/non_gdext_controller_layout_truth.rs:449` 在 `player-build` 存在既有编译漂移，`struct_audit.tsv` 存在既有的 `graphwar_function_evolutionator.rs` 行号偏移（118→91）。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/g02_reverse_wrapper_audit.py --check --negative
+"$P" -O -B re/tools/g03_type_lifetime_audit.py --check --negative
+PYTHONPATH=re/tools "$P" -O -B -m unittest -v test_g02_g03_audits
+```
+
+## 1032. 四模式、错误分支、跨回合与退出的无挂钩双端成对实证（G04）
+
+〔观测〕在基线 `824197a4`（集成提交 `8c219f38`/`216702ac`，Linux x86_64、Godot `4.7.2`、零二进制挂钩、纯环回 `127.0.0.1`/`::1`、隔离 `HOME`）对原版 Linux 2.0.60（`libgraphwarrust.so` `9a538115…` + `Graphwar.pck` `24fe9ec5…`）与干净 `player-build`（`libgw2_rebuild.so` `6952cde2…`，仅原版 2 导出）执行[四模式成对核对器](../tools/g04_four_mode_parity.py)（含[辅助模块](../tools/g04_four_mode_harness.py)与[单测](../tools/test_g04_four_mode_parity.py)），四套件全过（退出码 `0`、`violations=[]`、`0` 处行为分歧）：
+- **战役多轮与边界（`campaign`）**：`level_0` 畸形 `"((("` 双端均补为 `"((()))"` 并按空词元求值 `0.0` 输出 `format_offset(y0)`，二发击杀写 `campaign.save = b"level_0"`（7 B 无换行）并解锁 `level_1`（卸载 `0` 泄漏）；`level_6`（C-04 活体靶子复原）Xvfb 实读 `1000×600` 掩膜，首轮单靶命中 `LifeInfo(false)` → 回合末复原 `LifeInfo(true)` 续局，次轮双杀写 `b"level_6"`；`level_16` 验证 `FunctionModeInfo(DiffEqFunction)` 与 RK4 直线击杀并写 `b"level_16"`；`level_5` 实测机器人搜索提交并经 `ConfirmPlayExitPopUp` 退出且 `campaign.save` 保持 `b"level_4"`。
+- **LAN 房主与 TCP 客端跨回合及错误分支（`lan_tcp`）**：占口重试双端均滞留 `LanLobby` 并各输出 1 条 `graphwar_game_server.rs:175`（`os error 98`）与 `graphwar_backend.rs:142` 日志，释口后建房成功；实机负向握手双端一致返回错版本 `"Incompatible version."` + EOF、异址 `127.0.0.1` 被踢后 `EntityRemoved` 且重连 `"You have been kicked."` + EOF、锁房后 `::1` 接入 `reason=null` + EOF。双向跨端互通（`orig_host_rebuilt_peer` `264` 帧 / `rebuilt_host_orig_peer` `273` 帧，透明抓包 `injected=0, modified=0`）验证 4 模式轮切序列逐帧一致、畸形 `"((("` 匹配 `y0`、次轮挖洞 `r=0.5` 且 `queue_tick == sim_expected_queue_tick == explosion_tick`（复测 `541/541/541` 与 `511/511/511`）、第四轮用无洞离线必撞障的同一公式穿透旧洞击杀（`LifeQueuedDeath` 落于 `[active_tick, explosion_tick]`）且双端 `EndGamePopUp` 对齐；同时回合 + DiffEq + `Timer30s` + 回合中断连（双向）验证 `2` 同轮士兵、`+1801/+1800` 刻截止、同 `active_tick` 双发及强断即触发 `EntityRemoved` + `EndingGame`。
+- **录制→自动存档→重播→跳转/暂停/实播/退出（`replay`）**：对 4 份活体自动保存录像（`level_6` `139`/`133` 行、`5` 检查点；`lan_crater` `217`/`216` 行、`9` 检查点）在原版与复原端交叉回放（8 次运行），核对 gzip/JSONL、`ReplayLobby` 元数据与四图标、全部检查点与 `⏮︎`/`⏭` 寻址、暂停冻结、实播与末刻排空一致、`EndGamePopUp` 回放抑制（`0x3a6f50`）及 `queue_free()` 零泄漏。
+- **原版既有缺陷成对观测与负对照**：① `EndingGame` 同秒内 `exit_play` 以空缓冲覆写同秒录像为 20 B 空 gzip；② 首回合（`turn=0`）投降退出后立即重进关卡因 `GraphwarFunctionInput.last_turn_number=Some(0)` 未清而锁定 `editable=false`。两项双端一致复现。`-O -B` 下 CLI 8/8 故障注入与 `9/9` 单测全拦截。〔未知〕本次仅覆盖 Linux x86_64 环回，不替代非 Linux 平台及既有 `C-28..C-31`/`C-36..C-42`/`C-45` 专项议题。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/g04_four_mode_parity.py --suites all --rebuilt-so <release_player_so>
+"$P" -O -B -m unittest discover -s re/tools -p 'test_g04_*.py' -v
+```
+
+## 1033. 平台分支、兼容层清单与三端单条件特性对拍（G07）
+
+〔观测〕在基线 `824197a4`（集成提交 `37aa65e5`/`97272d12`），[G07 平台矩阵审计](../tools/g07_platform_matrix_audit.py)以注释和字符串感知词法器穷举全部 83 份 `src/*.rs` 与 5 份 `compat/` 中的 **1,107** 处 `#[cfg]`/`#[cfg_attr]`/`cfg!()`、`Cargo.toml` 目标依赖与运行时工程例外，在[分支台账](../fixtures/g07_platform_branches.tsv)逐条登记 **82** 行（`5 compat_file`、`2 cargo_target_dep`、`67` 处平台/特性/兼容层条件编译、`8` 处运行时例外与 OS 分派；`逐位` 28、`观测` 54）；其余 `1,040` 处非平台构建/测试/64 位断言受封闭 33 项白名单约束。[单测](../tools/test_g07_platform_matrix_audit.py)在 `-O -B` 下通过 `18/18` 项（含未登记 cfg、TSV 重复键、`compat/` 增删、`Cargo.toml` 子表与多余 crate 注入、注释临时路径泄漏、删去 `GW2_CRASH_REPORTS` 与注释字符串假阳性对照）。
+- **六份原件静态复核（`--check-originals` 6/6）揭示两项非数学工程差异**：① **Windows TLS**：五份未加密 2.0.60 原件均编入 `rustls` + `webpki` + `ring`（Windows 原件 `2,404` 处 `rustls` 串、`0` 处 `schannel`、无 `crypt32/secur32`），复原端 Windows 改用 `reqwest native-tls`（引入 `crypt32:30`、`secur32:10`、`ncrypt:1`；`win96_plain.dll` 仍含 45 处共享 `rustls_pki_types` 串，无 `rustls` TLS 引擎）以避开便携 GNU 编译 `ring`；② **录像 C++ 运行库**：Linux 原件静态链接 C++（无 `libstdc++.so.6`），复原录像版动态链接 `libstdc++.so.6`；Windows 原件用 MinGW-GCC `libstdc++-6.dll`（12 项），交叉录像版用 LLVM-MinGW `libc++.dll`（14 项 + 运行期 `libunwind.dll`）；Android 原件动态链接 `libc++_shared.so` 且用 API 21/22 `__sF`（126 `UND`）。
+- **三端单条件特性对拍（`逐位` / `观测`）**：`player-build` 切至 `player-build,video-codecs` 后三端 `GraphwarRootNode` 均由 `520 B`（`0x208`/`0x238`）升至 **`5,896 B`**（`0x1708`/`0x1738`，`+5,376 B` = `Option<GraphwarVideoWriter>`），与三份 2.0.60 原件一致：
+
+| 目标与单条件切换 | `.d` (`src`/`compat`/`re`) | 运行库/导入变化 | 原件对照结果 |
+|---|---:|---|---|
+| Linux `linux99_plain` → `video` | `82/4/0` → `83/4/0` | `DT_NEEDED` 新增 `libstdc++.so.6`；`UND` `126→157` | 两版均保留 2 项动态导出与 `log/exp/pow@GLIBC_2.2.5`；录像版含 OpenH264/minimp4 |
+| Android `arm96_plain` → `video29` → `video21` | `82/1/0` → `83/1/0`（仅 `bot_workers.rs`） | `DT_NEEDED` 新增 `libc++_shared.so`；`UND` `96→127→126` | `video21` 与原件 `8a612e95…` 1:1 一致：`126` UND、`__sF`、`855` 符号、`814` 函数/`384,324 B` 零重定位外差（`video29` 仅 `welsStderrTrace` 7 处） |
+| Windows `win96_plain` → `video`（UCRT） | `82/3/0` → `83/3/0` | PE IAT 新增 30 项（`libc++.dll:14`、`kernel32:7`、UCRT `9`） | Wine 11.23 实测：两库 `027f`/`037f` 各 **`0/30,106`** 差、`36/36` `errno` 不变；`win96_video` H.264 码流逐位相同（`1,729 B`，`275dca1f…`，1 px 反例 `1,741 B`） |
+
+- **不外推边界**：〔未知〕交叉编译与 Wine 11.23/Unicorn 不外推至未在 `824197a4` 实机的原生 Win11 KVM、ARM64 Android 实体机、macOS 自备包实玩及加密（`cryptid=1`）iOS 运行时；`bot_workers`/`linux_signals`/`GW2_CRASH_REPORTS` 仍按 §1025–§1026 记作 `G07` 工程例外。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/g07_platform_matrix_audit.py --check-source --check-originals --ref-dir .reference
+PYTHONPATH=re/tools "$P" -O -B -m unittest -v test_g07_platform_matrix_audit
+```
+
+## 1034. 剩余 G01 分母（604 L4-prop 与 671 非 F2 分母外 FDE）及 G09 交付预检
+
+〔观测〕在基线 `824197a4`（集成提交 `91a94b29`）上以[传播与分母外核验](../tools/g01_prop_offdenom_audit.py)直扫 Linux 2.0.60 原件（`9a538115…`，先验 GOT 阳性 `0x3c30c1 → 0x9bac98 → 0x3c2530`）并联合 Android 2.0.60（`8a612e95…`）与 Linux 2.0.50（`6eee7bb8…`）`.symtab` 收口最后两片 `G01` 分母（冻结分母 `527 / 13,263 / 13,426 / 1,545` 未改）：
+- **604 条 `L4-prop`**（`sha256=e570df81…`，`477 prop:third + 85 prop:gdext + 42 prop:std`，含 `108` 条 `<0x528000`）：`604/604` 为 `.text` FDE 起点且在 `teamwork_coverage.tsv` 为 `confirmed-non-game`；在排除 `implemented` 的调用+虚表图中 `604/604` 连通至已证非游戏锚点（`529/604` 仅凭出边可达）；对 `implemented` 出边 `0`，对未核 `<0x528000` 出边 `0`（4 个低址分母外目标均为已核析构胶水）；`implemented` 入边命中 `23` 个已核非游戏目标；共享全局写 `0`（唯一非共享写 `0x70a0f0 → 0x9c38c0` 属 OpenH264 `__cxa_guard_acquire` 单例），共享读仅 `0x9c3988`/`0x9c18f0` 与 3 处 `gdext` `ClassName` 缓存槽；游戏字串 `0`、`2/2` `panic::Location` 非游戏；跨平台锚点全中（`clap_builder` 为 2.0.50 后新增：Android 2.0.60 `337` / Linux 2.0.50 `0`）。
+- **671 条非 F2 分母外 `.text` FDE**（`sha256=313ef3d9…`）：无重叠划分为 `6 c1 + 19 c23 + 177 c48 + 21 f_c5 + 90 f1 + 358 f2_resolved`，与 `874` 条 `f2_preclass` 拼满 `1,545/1,545`（`0` 重叠、`0` 重复键、`0` 区间差）；`.data`/`.bss` 写 `0`，共享读仅 `0x9c18f0`（4 函 12 点），`29/29` `panic::Location` 非游戏；对 `implemented` 出边 `63` 项全数归位（`58` 弱订阅虚表垫片、`3` `call_once` 垫片、`0x3b7dd0` `SG-01` 已关且 `src/graphwar_backend.rs` 含 `Drop`、`0x3dcb90` ICF 闭包无缺口）；资源/游戏字串例外 `0`、未归属游戏助手 `0`、未闭源码缺口 `0`。`-O -B` 下拒 `12` 项 CLI 篡改，与[单测](../tools/test_g01_g09_audits.py)等 `test_g01_*.py` 共过 `13/13`。〔未知〕历史 `13,503` 差额 240 项仍缺逐址枚举，`SG-09..SG-11` 仍缺原版目录宿主。
+- **`G09` 交付预检与全量 `self_audit.py` 基线（`55 过 / 29 败 / 0 跳 / 84 项`，`1000.14 s`，零吞错）**：[交付扫描器](../tools/g09_delivery_audit.py)证实干净玩家导出（`479` 文件、`45` 符号链接、`0 re/`）与全仓 `git archive HEAD`（`4,168` 文件、`45` 符号链接）均含 **0** 原版二进制、**0** 付费资源（白名单为空）、**0** 玩家存档/私有日志/凭据与 **0** 越界符号链接（`-O -B` 拒 17 项合成篡改）；同时如实检出 2 项遗留净度债（`--strict-legacy` 拒收：玩家辅助脚本含 5 处临时目录默认配置，全仓 `re/` 遗留 30 份历史本机路径引用，`src/`/`client/` 均 0）。全量 `self_audit.py` 中 `merge`(4/4)、`dual_end_unit`(6/6)、`docs`(5/5，含攻略 9 章 `187/423/34/21` 与 `§991–§1030` 零事实冲突)、`isolation`(3/3)、`godot`(3/3：`24/24` 脚本 + `selftest 783/783`)、`replays`(7/7 三轴 `652/1080`) 及 `cargo test --offline`（`2,320/15`）与 `--features gdext-bindings`（`2,491/15`）全过；29 项失败拆为 **7 项真实 `player-build` 测试/夹具漂移**（`non_gdext_controller_layout_truth.rs:449`、`remote_output_truth.rs`、4 份管理器测试编译失败，及 `self_audit.py:1550` 过期期望 `8 passed` vs 实测 `9 passed`）与 **22 项 worktree `.reference` 路径解析失败**。`acceptance.py --inventory` 仍余 15 项开放 `C-`、5 项部分裁决 `C-` 与 5 项开放 `SG-`，尚未满足 `--require-ready` 返回 `0`。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/g01_prop_offdenom_audit.py --check --negative --originals .reference
+"$P" -O -B re/tools/g09_delivery_audit.py --check --negative
+"$P" -O -B -m unittest discover -s re/tools -p 'test_g01_*.py' -v
+```
