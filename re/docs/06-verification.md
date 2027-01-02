@@ -26891,3 +26891,42 @@ P=.reference/venv/bin/python
 "$P" -O -B re/tools/g09_delivery_audit.py --check --negative
 "$P" -O -B -m unittest discover -s re/tools -p 'test_g01_*.py' -v
 ```
+
+## 1035. GraphwarPlane 五平台析构次序修复与 G03 收口
+
+〔观测〕在基线 `ea792d56`（集成提交 `00ffc511`）核实五份 2.0.60 原件并收口 [§1031](#1031-g02-逆向包装器审计与-g03-五十三结构体布局析构实证) 登记的最后 `1/45` 项 `G03` 析构次序债：
+- **五端原件取证**：Linux（`0x3b9dc0`）、Mac x86_64（`0x40920`）、Mac arm64（`0xe2c8c`）、Android arm64（`0x394f60`）与 Windows x64（`0x1800e48b0`）中 `GraphwarPlane` 均为 `272 B`（`0x110`：`obstacle_drawer +0x00`、`partial_updates +0x50`、`base +0x68`、`function_drawer +0x80`、`axis_drawer +0xc8`、`entity_drawer +0xe0`、`effect_drawer +0xf8`），但 `drop_in_place<GraphwarPlane>` 五端一致按 `base (+0x68) -> function_drawer (+0x80/+0x88) -> obstacle_drawer (+0x00) -> partial_updates (+0x50)` 顺序析构；旧版因 `#[repr(C)]` 将 `obstacle_drawer`/`partial_updates` 置前致析构逆序。
+- **零行号漂移源码修复与跨编译器/架构验证**：移除 `src/graphwar_plane.rs` 的 `#[repr(C)]`（保持 `pub struct GraphwarPlane` 位于第 202 行不变），按原版声明顺序改为 `base -> function_drawer -> axis_drawer -> entity_drawer -> effect_drawer -> obstacle_drawer -> partial_updates`，同步更新 `struct_audit2.tsv`、`struct_audit4.tsv` 与 `coverage-matrix.{tsv,md}`。在 `rustc 1.96.0` 与 `rustc 1.99.1`（Linux x86_64 `player-build`/`gdext-bindings`、`x86_64-pc-windows-gnu` 与 `aarch64-linux-android` `player-build`）下全部 7 项 `const offset_of!` 与 `0x110` 尺寸断言通过；反汇编我方 `rustc 1.96.0` 玩家库，Linux（`0x4fce90`）与 Android（`0x4dec0c`）的 `drop_in_place<GraphwarPlane>` 与原件逐指令一致（含展开落地块），Windows 独立 `--emit=asm` 同序通过。
+- **审计收口与回归（`-O -B`）**：[类型与生命周期审计](../tools/g03_type_lifetime_audit.py) `--check --negative` 达 `53/53` `verified_full`、**`52/52` 非 POD 结构体析构次序一致（`0` 错序）**、`9/9` 同尺寸替代类型对（新增 Pair 9 `GraphwarPlane` 同尺寸同偏移异析构对照）在 `rustc-1.96.0` 与 `rustc-stable` 全过、`10/10` CLI 负例拒收；[单测](../tools/test_g02_g03_audits.py) `22/22`、`struct_audit2`/`tsv4`、`file_structure.py check`、`method_boundaries.py --check`、`project_types.py --check` 与五份派生台账全部通过。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/g03_type_lifetime_audit.py --check --negative
+PYTHONPATH=re/tools "$P" -O -B -m unittest -v test_g02_g03_audits
+```
+
+## 1036. G09 遗留本机路径清零与二轮工具收口
+
+〔观测〕在基线 `ea792d56`（集成提交 `89f41bb2`，34 文件，`0` 处改动 `src/`、`client/`、共享文档、数据行或冻结分母）将 [§1034](#1034-剩余-g01-分母604-l4-prop-与-671-非-f2-分母外-fde及-g09-交付预检) 检出的 30 份遗留 `re/` 本机路径引用全部清零（`LEGACY_RE_HOME_FILES` `30 -> 0`）：
+- **4 份 `re/tools/*.py`**：`evidence_swap75.py` 将硬编码路径替换为 `_find_repo_root()`（环境变量 → 本树 `.reference` → `git --git-common-dir` 父目录 `.reference` 回退，worktree 内实跑 `feas1` 通过）；`coverage_matrix.py` 注释与 `frida_cadence.py`/`frida_replay_clock.py` 用法示例改为相对路径；`g09_delivery_audit.py` 的 `LOCAL_HOME_RE` 仅精确豁免 `<data>/home/data/`（`frida_replay_clock.py:303`），仍严拒 `>/home/<user>/`、`-->/home/<user>/`、`<b>/Users/<user>/</b>` 等绝对路径。
+- **26 份 `re/fixtures/*`**：13 份 `.tsv` 仅改 `#` 注释头示例命令或 `# so=.reference/...`（数据行与 `# sha256=9a538115…` 未变）；12 份历史计划 `.txt` 改用 `$PWD`/`<worktree>`；`pr1_evidence_absorb_plan.txt` 外部贡献者 Windows 用户名脱敏为 `C:/Users/<user>/…`。
+- **防回潮与二轮小修**：`g09_delivery_audit.py` 新增第 18 项篡改负例 `N6d_former_legacy_re_home_leak`（向原豁免文件回注路径即拒收），`--check --negative` 在合并树上实测全仓 `4,178` 文件 / `45` 符号链接与玩家导出 `479` 文件 / `45` 符号链接均 `0` 本机路径泄漏、`18/18` 负例全拒；同步修正 `g01_prop_offdenom_audit.py --negative` 帮助文案（`10 -> 12`）并删除 `r01_sg0304_signal_live.py` 死分支；`test_g01_g09_audits`（`8/8`）与 `test_r01_sg0304_suite`（`10/10`）在 `-O -B` 下全过。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/g09_delivery_audit.py --check --negative
+PYTHONPATH=re/tools "$P" -O -B -m unittest -v test_g01_g09_audits test_r01_sg0304_suite
+```
+
+## 1037. self_audit 全量收口与 Worktree 参考路径自动解析
+
+〔观测〕在基线 `ea792d56`（集成提交 `09a10a9d` 与合并后夹具刷新 `d0627d9c`，`0` 处改动 `src/`）关闭 [§1034](#1034-剩余-g01-分母604-l4-prop-与-671-非-f2-分母外-fde及-g09-交付预检) 暴露的全部 `29` 项 `self_audit.py` 失败（零弱化断言）：
+- **`player-build` 测试与 `self_audit.py` 漂移修复（7 项）**：补齐 `non_gdext_controller_layout_truth.rs`（`player-build` 下验证默认 `GraphwarPlayerConfig` 与 `GraphwarPlayerScreenControl` 尺寸，保留 `not(player-build)` 原断言与全 9 控制器布局）、`remote_output_truth.rs`（补显式 `GameInfo` 构造并在 `player-build` 下用真实回环 `TcpStream` 验证 52 项未处理上行零字节写出及 7 组 `TickReply` 帧字节与时钟借用释放）及全部 10 份管理器测试套件（以 `GraphwarPlanePosManager::new`、`Rc::weak_count`、真实 `subscribe_to_event`/`process_events` 与 `serde_json` 9 字段校验覆盖 `player-build`，非 `player-build` 原断言零删减）；`self_audit.py` 的 `cargo_test_release_player_lifecycle` 更新为精确 `9 passed; 0 failed; 0 ignored` 并锁定 `position_callbacks_follow_the_registered_manager`（`test_self_audit.py` 负例拒绝 `8 passed`）；`self_audit_live.py` 的 `broker_cli_probe` 改为执行期分配空闲 Xvfb 显示号；在合入 `00ffc511` 后以 `rustc 1.99.1` 玩家库（`fe211b4e…`）实机刷新 [dual_end_pilot_truth.jsonl](../fixtures/dual_end_pilot_truth.jsonl)（`d0627d9c`，sha256 `e22869a4…`，四场景 `177/177` 确定性字段零分歧）。
+- **Worktree `.reference` 公共解析（22 项）**：新增零依赖 [ref_paths.py](../tools/ref_paths.py)（优先本树 `.reference`，缺失时沿 `git rev-parse --git-common-dir` 回退父目录 `.reference`，两处皆缺则显式报错），接入 `self_audit.py`、`dual_end_pilot.py`、`godot_pair.py`、`frame_capture.py`、`dual_end_diffeq_room.py`、`global_triage.py`、`naming_android.py` 与 `coverage_matrix.py`；`test_self_audit.py` 在 `-O -B` 下 `39/39` 通过（含真实 `git worktree` 正对照与缺 `.reference` 负例）。
+- **实跑记录**：① 独立 worktree 单独复跑 `09a10a9d` 对应 `self_audit.py --mode full --auto-unshare` 全量 **`84/84 PASS`**（`984.43 s`，`0` 败 `0` 跳）；② 合并树 `d0627d9c` 实跑 `self_audit.py --mode full --auto-unshare` 得 `83/84 PASS`（`979 s`：`merge 4/4`、`dual_end_unit 6/6`、`ledgers 10/10`、`docs 5/5`、`isolation 3/3`、`layout_archive 1/1`、`dual_end_live 9/9` 含 `rebuilt_so_sha256_exact=True`、`negatives 22/22`、`cross_target 8/8`、`rust 6/6`、`replays 7/7` 三轴 `652/1080`），唯一非零步 `godot_headless_24_and_selftest`（`24/24` 脚本通过、`selftest 783/783` 全过）触发 [§176](#176-粒子绘制的调用顺序与三角剖分)/[§1008](#1008-实体绘制的正常帧和偶发三角化错误) 已登记的随机近共线粒子三角化诊断（`polygon errors=3` 位于 `fire_fx`）；同提交 `--only godot` 复跑 **`3/3 PASS`**（`24/24` + `selftest=PASS 783/783, groups=34, missing=0`）。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/test_self_audit.py -v
+"$P" -B re/tools/self_audit.py --mode full --auto-unshare
+```
