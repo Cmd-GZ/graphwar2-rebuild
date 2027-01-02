@@ -507,8 +507,66 @@ def _extract_struct_body(src: str, struct_name: str) -> str:
     return src[m.end() : i - 1]
 
 
-def audit_registry_and_source_invariants(repo_root: Path) -> dict[str, Any]:
-    counts = Counter(r.group for r in STRUCT_REGISTRY)
+def _strip_rust_comments(src: str) -> str:
+    """Replace // and nested /* ... */ comments with spaces while preserving newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch == "/" and i + 1 < n and src[i + 1] == "/":
+            nl = src.find("\n", i + 2)
+            end = n if nl < 0 else nl
+            out.append(" " * (end - i))
+            i = end
+            continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "*":
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if src[j] == "/" and j + 1 < n and src[j + 1] == "*":
+                    depth += 1
+                    j += 2
+                elif src[j] == "*" and j + 1 < n and src[j + 1] == "/":
+                    depth -= 1
+                    j += 2
+                else:
+                    j += 1
+            out.append("".join("\n" if c == "\n" else " " for c in src[i:j]))
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _find_parasitic_player_fields(struct_name: str, body: str) -> list[str]:
+    """Return any single-sided non-PhantomVar player-build gated fields in a struct body."""
+    cleaned = _strip_rust_comments(body)
+    if "player-build" not in cleaned:
+        return []
+    lines = cleaned.splitlines()
+    pb_fields: set[str] = set()
+    not_pb_fields: set[str] = set()
+    for idx, ln in enumerate(lines):
+        if "player-build" in ln and "cfg(" in ln:
+            window = " ".join(lines[idx : idx + 6])
+            if "PhantomVar<" in window:
+                continue
+            fm = re.search(
+                r"(?:pub(?:\([^)]*\))?\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*:",
+                " ".join(lines[idx + 1 : idx + 4]),
+            )
+            fname = fm.group(1) if fm else f"line_{idx}"
+            if 'not(feature = "player-build")' in ln:
+                not_pb_fields.add(fname)
+            else:
+                pb_fields.add(fname)
+    return [f"{struct_name}.{fname}" for fname in sorted(pb_fields ^ not_pb_fields)]
+
+
+def _validate_registry(records: Sequence[StructRecord]) -> Counter[str]:
+    counts = Counter(r.group for r in records)
     require(
         counts == Counter({
             "gdext_class": 12,
@@ -519,14 +577,18 @@ def audit_registry_and_source_invariants(repo_root: Path) -> dict[str, Any]:
         }),
         f"unexpected struct group counts: {dict(counts)}",
     )
-    require(len(STRUCT_REGISTRY) == 53, f"expected 53 tracked structs, got {len(STRUCT_REGISTRY)}")
+    require(len(records) == 53, f"expected 53 tracked structs, got {len(records)}")
     require(
-        len({r.name for r in STRUCT_REGISTRY}) == len(STRUCT_REGISTRY),
+        len({r.name for r in records}) == len(records),
         "duplicate struct names in STRUCT_REGISTRY",
     )
-
-    size_only = [r.name for r in STRUCT_REGISTRY if r.field_offset_tier == "size_only"]
+    size_only = [r.name for r in records if r.field_offset_tier == "size_only"]
     require(not size_only, f"unresolved size-only structs remain: {size_only}")
+    return counts
+
+
+def audit_registry_and_source_invariants(repo_root: Path) -> dict[str, Any]:
+    counts = _validate_registry(STRUCT_REGISTRY)
 
     parasitic_hits: list[str] = []
     repr_c_structs: list[str] = []
@@ -536,31 +598,7 @@ def audit_registry_and_source_invariants(repo_root: Path) -> dict[str, Any]:
         src = path.read_text(encoding="utf-8")
         bare = rec.name.split("::")[-1]
         body = _extract_struct_body(src, bare)
-        # No single-sided non-PhantomVar field may be gated on player-build.
-        # Mutually-exclusive paired declarations of the same field name
-        # (e.g., GraphwarTurnData::end_of_turn_tick under cfg vs cfg(not)) are
-        # explicitly verified to keep the field set identical across profiles.
-        if "player-build" in body:
-            lines = body.splitlines()
-            pb_fields: set[str] = set()
-            not_pb_fields: set[str] = set()
-            for idx, ln in enumerate(lines):
-                if "player-build" in ln and "cfg(" in ln:
-                    window = " ".join(lines[idx : idx + 6])
-                    if "PhantomVar<" in window:
-                        continue
-                    fm = re.search(
-                        r"(?:pub(?:\([^)]*\))?\s+)?([a-zA-Z_][a-zA-Z0-9_]*)\s*:",
-                        " ".join(lines[idx + 1 : idx + 4]),
-                    )
-                    fname = fm.group(1) if fm else f"line_{idx}"
-                    if 'not(feature = "player-build")' in ln:
-                        not_pb_fields.add(fname)
-                    else:
-                        pb_fields.add(fname)
-            unpaired = pb_fields ^ not_pb_fields
-            for fname in sorted(unpaired):
-                parasitic_hits.append(f"{rec.name}.{fname}")
+        parasitic_hits.extend(_find_parasitic_player_fields(rec.name, body))
         if re.search(rf"#\[repr\(C\)\]\s*(?:#\[[^\]]+\]\s*)*pub\s+struct\s+{re.escape(bare)}\b", src):
             repr_c_structs.append(rec.name)
 
@@ -580,7 +618,7 @@ def audit_registry_and_source_invariants(repo_root: Path) -> dict[str, Any]:
         "drop_tiers": dict(drop_tiers),
         "drop_mismatches": drop_mismatches,
         "grade_counts": dict(grade_counts),
-        "size_only_count": len(size_only),
+        "size_only_count": 0,
         "repr_c_structs": repr_c_structs,
         "parasitic_player_build_fields": parasitic_hits,
     }
@@ -612,15 +650,19 @@ def _find_sym_addr(path: Path, substrs: Sequence[str], *, exclude: Sequence[str]
 
 
 def _verify_logger_drop_order_x64(disasm: str, label: str) -> None:
-    """Verify RcInner<RefCell<GraphwarLogger>> drops Server (+0x30) BEFORE Vec<String> (+0x18/+0x28)."""
+    """Verify RcInner<RefCell<GraphwarLogger>> drops Server (+0x30) BEFORE Vec<String> (+0x18/+0x28).
+
+    Specifically matches base-register pointer arithmetic/loads on rdi/rcx/rbx/rsi
+    and rejects unrelated stack-frame instructions such as `subq $0x30, %rsp`.
+    """
     lines = disasm.splitlines()
     server_idx = None
     lines_idx = None
     for idx, ln in enumerate(lines):
-        if server_idx is None and (
-            "$0x30" in ln
-            or re.search(r"0x30\(%(?:rbx|rdi|rsi)\)", ln) is not None
-        ):
+        if server_idx is None and re.search(
+            r"\b(?:addq\s+\$0x30,\s+%(?:rdi|rcx|rbx|rsi)\b|leaq\s+0x30\(%(?:rbx|rdi|rsi|rcx)\)|0x30\(%(?:rbx|rdi|rsi)\))",
+            ln,
+        ) is not None:
             server_idx = idx
         if lines_idx is None and re.search(r"0x(?:28|18)\(%(?:rbx|rdi|rsi)\)", ln) is not None:
             lines_idx = idx
@@ -635,14 +677,39 @@ def _verify_logger_drop_order_arm64(disasm: str, label: str) -> None:
     server_idx = None
     lines_idx = None
     for idx, ln in enumerate(lines):
-        if server_idx is None and "#0x30" in ln:
+        if server_idx is None and re.search(r"\badd\s+x\d+,\s*x\d+,\s*#0x30\b", ln) is not None:
             server_idx = idx
-        if lines_idx is None and "#0x28]" in ln:
+        if lines_idx is None and re.search(r"\[x\d+,\s*#0x28\]", ln) is not None:
             lines_idx = idx
     require(
         server_idx is not None and lines_idx is not None and server_idx < lines_idx,
         f"{label}: ARM64 GraphwarLogger drop order mismatch (server_idx={server_idx}, lines_idx={lines_idx})",
     )
+
+
+SETUP_DROP_ANCHORS: tuple[tuple[str, str], ...] = (
+    ("base", "0x158(%rdi)"),
+    ("team1_scene", "0x1d0(%rbx)"),
+    ("team2_scene", "0x1e0(%rbx)"),
+    ("team1_entries", "0x178(%rbx)"),
+    ("team2_entries", "0x1a8(%rbx)"),
+    ("chat_messages", "0x150(%rbx)"),
+)
+
+
+def _verify_setup_control_drop_order_x64(disasm: str, label: str) -> None:
+    prev_pos = -1
+    for fname, tok in SETUP_DROP_ANCHORS:
+        pos = disasm.find(tok)
+        require(pos > prev_pos, f"{label} GraphwarSetupControl drop order broken at {fname} ({tok})")
+        prev_pos = pos
+
+
+def _verify_plane_orig_drop_order_x64(disasm: str, label: str) -> None:
+    p_base = disasm.find("0x68(%rdi)")
+    p_func = disasm.find("0x88(%rbx)")
+    p_part = disasm.find("0x50(%rbx)")
+    require(0 <= p_base < p_func < p_part, f"{label} GraphwarPlane drop order check failed")
 
 
 def _extract_store_offsets_x64(disasm: str, base_reg: str = "rbx") -> list[int]:
@@ -695,21 +762,10 @@ def audit_binary_evidence(ref_dir: Path, *, player_so: Path | None = None) -> di
 
     # Verify Mac SetupControl drop order: base(+0x158) -> scene1(+0x1d0) -> scene2(+0x1e0) -> map1(+0x170) -> map2(+0x1a0) -> chat(+0x140)
     mac_setup_drop = _disasm_slice(mac_x64, 0x413F0, 0x41648)
-    setup_drop_anchors = [
-        ("base", "0x158(%rdi)"),
-        ("team1_scene", "0x1d0(%rbx)"),
-        ("team2_scene", "0x1e0(%rbx)"),
-        ("team1_entries", "0x178(%rbx)"),
-        ("team2_entries", "0x1a8(%rbx)"),
-        ("chat_messages", "0x150(%rbx)"),
-    ]
-    prev_pos = -1
-    for fname, tok in setup_drop_anchors:
-        pos = mac_setup_drop.find(tok)
-        require(pos > prev_pos, f"Mac GraphwarSetupControl drop order broken at {fname} ({tok})")
-        prev_pos = pos
+    _verify_setup_control_drop_order_x64(mac_setup_drop, "Mac x64 2.0.60")
 
     setup_player_verified = False
+    setup_player_drop_verified = False
     if player_so is not None:
         pl_setup_init_va = _find_sym_addr(player_so, ["GraphwarSetupControl", "IControl", "4init"], exclude=["closure"])
         pl_setup_offs = _extract_store_offsets_x64(_disasm_slice(player_so, pl_setup_init_va, pl_setup_init_va + 0x220), "rbx")
@@ -719,6 +775,17 @@ def audit_binary_evidence(ref_dir: Path, *, player_so: Path | None = None) -> di
                 f"Player GraphwarSetupControl::init missing offset 0x{required_off:x} (got {[hex(x) for x in pl_setup_offs]})",
             )
         setup_player_verified = True
+
+        pl_setup_drop_va = _find_sym_addr(
+            player_so,
+            ["drop_in_place", "GraphwarSetupControl"],
+            exclude=["InstanceStorage", "Guard", "IControl", "connect_entry_buttons", ".llvm."],
+        )
+        _verify_setup_control_drop_order_x64(
+            _disasm_slice(player_so, pl_setup_drop_va, pl_setup_drop_va + 0x280),
+            "Player 1.96 v0",
+        )
+        setup_player_drop_verified = True
 
     # 3. Verify AxisDrawer / PlayerShowcase / GraphwarAdSwitch shared Base<Control> drop glue + LongPressAnimation
     nm_mac = subprocess.check_output(["llvm-nm", "--defined-only", str(mac_x64)], text=True)
@@ -741,10 +808,7 @@ def audit_binary_evidence(ref_dir: Path, *, player_so: Path | None = None) -> di
     linux_plane_drop = _disasm_slice(linux, 0x3B9DC0, 0x3B9E85)
     mac_plane_drop = _disasm_slice(mac_x64, 0x40920, 0x409E0)
     for lbl, txt in (("Linux 0x3b9dc0", linux_plane_drop), ("Mac 0x40920", mac_plane_drop)):
-        p_base = txt.find("0x68(%rdi)")
-        p_func = txt.find("0x88(%rbx)")
-        p_part = txt.find("0x50(%rbx)")
-        require(0 <= p_base < p_func < p_part, f"{lbl} GraphwarPlane drop order check failed")
+        _verify_plane_orig_drop_order_x64(txt, lbl)
 
     plane_player_order = "not_checked"
     if player_so is not None:
@@ -763,11 +827,14 @@ def audit_binary_evidence(ref_dir: Path, *, player_so: Path | None = None) -> di
             raise AuditError("unexpected GraphwarPlane player drop sequence")
 
     return {
+        "direct_disassembled_structs": 7,
+        "registry_citation_structs": len(STRUCT_REGISTRY) - 7,
         "logger_drop_order_5_originals": "server(+0x30) -> lines(+0x18) [Linux, Android, Windows, Mac-x64, Mac-arm64]",
         "logger_drop_order_player_verified": logger_player_verified,
         "setup_control_26_field_offsets_mac": len(mac_setup_offs),
-        "setup_control_drop_order_mac": [name for name, _ in setup_drop_anchors],
+        "setup_control_drop_order_mac": [name for name, _ in SETUP_DROP_ANCHORS],
         "setup_control_player_verified": setup_player_verified,
+        "setup_control_player_drop_verified": setup_player_drop_verified,
         "shared_base_drop_glue_mac": {k: hex(v) for k, v in shared_mac_addrs.items()},
         "plane_drop_order_original": "base(+0x68) -> function_drawer(+0x80) -> obstacle_drawer(+0x00) -> partial_updates(+0x50)",
         "plane_drop_order_player": plane_player_order,
@@ -1034,56 +1101,74 @@ def run_negative_controls(ref_dir: Path, report: dict[str, Any]) -> list[str]:
 
     expect_fail("reversed_logger_drop_order", _neg_reversed_logger_drop)
 
-    # 2. Tamper: missing offset in GraphwarSetupControl::init
-    def _neg_missing_setup_offset() -> None:
-        fake_offs = [0x00, 0x18, 0x38]
-        require(0x1F8 in fake_offs, "missing chat_icon_state +0x1f8")
+    # 2. Tamper: unrelated stack-frame `subq $0x30, %rsp` must NOT satisfy server +0x30
+    def _neg_logger_subq_rsp_false_positive() -> None:
+        bad_asm = "subq $0x30, %rsp\nmovq 0x28(%rbx), %rax\n"
+        _verify_logger_drop_order_x64(bad_asm, "rsp_false_positive")
 
-    expect_fail("missing_setup_control_offset", _neg_missing_setup_offset)
+    expect_fail("logger_subq_rsp_false_positive", _neg_logger_subq_rsp_false_positive)
 
-    # 3. Tamper: struct downgraded to size_only
-    def _neg_size_only_struct() -> None:
-        bad_list = [r.name for r in STRUCT_REGISTRY if r.field_offset_tier == "size_only"] + ["AxisDrawer"]
-        require(not bad_list, f"size-only struct: {bad_list}")
-
-    expect_fail("size_only_struct_gap", _neg_size_only_struct)
-
-    # 4. Tamper: parasitic non-PhantomVar player-build field
-    def _neg_parasitic_field() -> None:
-        fake_body = '#[cfg(not(feature = "player-build"))]\ndiag_counter: u64,\n'
-        lines = fake_body.splitlines()
-        bad = []
-        for idx, ln in enumerate(lines):
-            if "player-build" in ln and "cfg(" in ln:
-                if "PhantomVar<" not in " ".join(lines[idx : idx + 3]):
-                    bad.append(ln)
-        require(not bad, f"parasitic field: {bad}")
-
-    expect_fail("parasitic_player_build_field", _neg_parasitic_field)
-
-    # 5. Tamper: missing one of the 45 core tracked runtime structs
-    def _neg_missing_core_struct() -> None:
-        require(len(STRUCT_REGISTRY) - 1 == 53, "missing core struct")
-
-    expect_fail("missing_core_struct_from_53_registry", _neg_missing_core_struct)
-
-    # 6. Tamper: Linux GraphwarPlane drop order falsely claimed to drop obstacle_drawer first
-    def _neg_false_plane_orig_order() -> None:
-        fake_asm = "movq 0x50(%rbx), %rsi\nmovq 0x68(%rdi), %rax\n"
-        p_base = fake_asm.find("0x68(%rdi)")
-        p_part = fake_asm.find("0x50(%rbx)")
-        require(0 <= p_base < p_part, "plane orig drop order")
-
-    expect_fail("tampered_plane_original_drop_order", _neg_false_plane_orig_order)
-
-    # 7. Tamper: ARM64 GraphwarLogger drop order reversed
+    # 3. Tamper: ARM64 GraphwarLogger drop order reversed
     def _neg_reversed_arm64_logger() -> None:
         bad_arm = "ldr x20, [x19, #0x28]\nadd x0, x0, #0x30\n"
         _verify_logger_drop_order_arm64(bad_arm, "tampered_arm64_logger")
 
     expect_fail("reversed_arm64_logger_drop_order", _neg_reversed_arm64_logger)
 
-    require(len(rejected) == 7, f"expected 7 rejected negative controls, got {len(rejected)}")
+    # 4. Tamper: reversed GraphwarSetupControl drop disassembly
+    def _neg_reversed_setup_drop() -> None:
+        bad_setup = "movq 0x150(%rbx), %rax\nmovq 0x158(%rdi), %rcx\n"
+        _verify_setup_control_drop_order_x64(bad_setup, "tampered_setup")
+
+    expect_fail("reversed_setup_control_drop_order", _neg_reversed_setup_drop)
+
+    # 5. Tamper: struct downgraded to size_only via real _validate_registry
+    def _neg_size_only_struct() -> None:
+        tampered = list(STRUCT_REGISTRY)
+        first = tampered[0]
+        tampered[0] = StructRecord(
+            first.group, first.name, first.src_path, first.orig_size_linux, first.orig_size_note,
+            "size_only", first.offset_evidence, first.drop_order_tier, first.drop_evidence,
+            first.platforms, first.evidence_grade,
+        )
+        _validate_registry(tampered)
+
+    expect_fail("size_only_struct_gap", _neg_size_only_struct)
+
+    # 6. Tamper: parasitic non-PhantomVar player-build field via real _find_parasitic_player_fields
+    def _neg_parasitic_field() -> None:
+        fake_body = '#[cfg(not(feature = "player-build"))]\ndiag_counter: u64,\n'
+        hits = _find_parasitic_player_fields("GraphwarLogger", fake_body)
+        require(not hits, f"parasitic field: {hits}")
+
+    expect_fail("parasitic_player_build_field", _neg_parasitic_field)
+
+    # 7. Tamper: comment `// not PhantomVar<u8>` decoy must NOT bypass parasitic field check
+    def _neg_comment_phantomvar_bypass() -> None:
+        fake_body = (
+            '#[cfg(feature = "player-build")]\n'
+            '// not PhantomVar<u8>\n'
+            'sneaky_pad: u64,\n'
+        )
+        hits = _find_parasitic_player_fields("GraphwarLogger", fake_body)
+        require(not hits, f"comment decoy parasitic field: {hits}")
+
+    expect_fail("comment_phantomvar_bypass", _neg_comment_phantomvar_bypass)
+
+    # 8. Tamper: missing one of the 53 tracked structs via real _validate_registry
+    def _neg_missing_core_struct() -> None:
+        _validate_registry(STRUCT_REGISTRY[:-1])
+
+    expect_fail("missing_core_struct_from_53_registry", _neg_missing_core_struct)
+
+    # 9. Tamper: Linux GraphwarPlane drop order reversed via real _verify_plane_orig_drop_order_x64
+    def _neg_false_plane_orig_order() -> None:
+        fake_asm = "movq 0x50(%rbx), %rsi\nmovq 0x88(%rbx), %rdx\nmovq 0x68(%rdi), %rax\n"
+        _verify_plane_orig_drop_order_x64(fake_asm, "tampered_plane")
+
+    expect_fail("tampered_plane_original_drop_order", _neg_false_plane_orig_order)
+
+    require(len(rejected) == 9, f"expected 9 rejected negative controls, got {len(rejected)}")
     return rejected
 
 
@@ -1147,9 +1232,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         f"parasitic_player_fields={len(reg['parasitic_player_build_fields'])}"
     )
     print(
-        f"[G03] Binary checks: GraphwarLogger 5-platform drop=OK (player={bv['logger_drop_order_player_verified']}); "
-        f"GraphwarSetupControl 26-field init/drop=OK (player={bv['setup_control_player_verified']}); "
-        f"AxisDrawer/Showcase/AdSwitch shared drop_glue=0x402e0"
+        f"[G03] Binary checks ({bv['direct_disassembled_structs']} structs disassembled, "
+        f"{bv['registry_citation_structs']} citation-tracked): "
+        f"GraphwarLogger 5-platform drop=OK (player={bv['logger_drop_order_player_verified']}); "
+        f"GraphwarSetupControl 26-field init/drop=OK (player_init={bv['setup_control_player_verified']}, "
+        f"player_drop={bv['setup_control_player_drop_verified']}); "
+        f"AxisDrawer/Showcase/AdSwitch shared drop_glue={bv['shared_base_drop_glue_mac']['AxisDrawer']}"
     )
     print(
         f"[G03] Open G03 drop-order debt: GraphwarPlane orig=({bv['plane_drop_order_original']}) "
@@ -1159,7 +1247,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         comp = report["substitute_type_discrimination"]["compilers"]
         print(f"[G03] Same-size substitute-type discrimination: 8/8 pairs passed on {list(comp.keys())}")
     if args.negative:
-        print(f"[G03] Negative controls rejected: {len(report['negative_controls_rejected'])}/7")
+        print(f"[G03] Negative controls rejected: {len(report['negative_controls_rejected'])}/9")
     return 0
 
 

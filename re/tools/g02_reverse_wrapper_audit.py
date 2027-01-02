@@ -73,6 +73,7 @@ def resolve_reference_dir(repo_root: Path = REPO_ROOT, override: Path | None = N
 # ---------------------------------------------------------------------------
 
 def _skip_rust_string(src: str, i: int) -> int:
+    start = i
     n = len(src)
     if src[i] == "b" and i + 1 < n and src[i + 1] == "r":
         i += 1
@@ -87,7 +88,7 @@ def _skip_rust_string(src: str, i: int) -> int:
             closing = '"' + ("#" * hashes)
             pos = src.find(closing, j)
             return n if pos < 0 else pos + len(closing)
-        return i + 1
+        return start
     if src[i] == "b" and i + 1 < n and src[i + 1] == '"':
         i += 1
     if src[i] == '"':
@@ -100,7 +101,7 @@ def _skip_rust_string(src: str, i: int) -> int:
                 return j + 1
             j += 1
         return n
-    return i + 1
+    return start
 
 
 def _skip_block_comment(src: str, i: int) -> int:
@@ -137,9 +138,14 @@ def mask_comments_and_strings(src: str) -> str:
             out.append("".join("\n" if c == "\n" else " " for c in src[i:end]))
             i = end
             continue
-        if ch == '"' or (ch in ("b", "r") and i + 1 < n and src[i + 1] in ('"', "#", "r")):
+        if ch == '"' or (
+            ch in ("b", "r")
+            and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_"))
+            and i + 1 < n
+            and src[i + 1] in ('"', "#", "r")
+        ):
             end = _skip_rust_string(src, i)
-            if end > i + 1:
+            if end > i:
                 out.append("".join("\n" if c == "\n" else " " for c in src[i:end]))
                 i = end
                 continue
@@ -806,7 +812,84 @@ AUDITED_PLAYER_NON_ORIGINAL_ITEMS: dict[tuple[str, str], str] = {
     ("graphwar_video_writer", "VideoSummary"): "platform-compat",
     ("obstacle_drawer", "ObstacleUpdateData"): "dual-mode-shared-seam",
     ("polish_notation_converter", "Token"): "dual-mode-shared-seam",
+    # Audited player-active non-original `pub fn` free functions (pure shared helpers / compat)
+    ("axis_drawer", "unit_px"): "dual-mode-shared-seam",
+    ("backtracer", "panic_log_line"): "platform-compat",
+    ("backtracer", "version_line"): "platform-compat",
+    ("backtracer", "merged_panic_log"): "platform-compat",
+    ("effect_drawer", "board_draw_transform"): "dual-mode-shared-seam",
+    ("entity_drawer", "segment_angles"): "dual-mode-shared-seam",
+    ("entity_drawer", "half_angle"): "dual-mode-shared-seam",
+    ("entity_drawer", "drawn_radius"): "dual-mode-shared-seam",
+    ("entity_drawer", "arrow_head"): "dual-mode-shared-seam",
+    ("entity_drawer", "team_mirror"): "dual-mode-shared-seam",
+    ("entity_drawer", "team_mirror_sign"): "dual-mode-shared-seam",
+    ("entity_drawer", "sprite_transform"): "dual-mode-shared-seam",
+    ("entity_drawer", "name_label_layout"): "dual-mode-shared-seam",
+    ("entity_drawer", "death_alpha"): "dual-mode-shared-seam",
+    ("entity_drawer", "ring_transform"): "dual-mode-shared-seam",
+    ("function_drawer", "append_window"): "dual-mode-shared-seam",
+    ("function_drawer", "comet_head_samples"): "dual-mode-shared-seam",
+    ("graphwar_ad_switch", "ads_enabled_from_owned"): "dual-mode-shared-seam",
+    ("graphwar_audio_control", "slot_for_effect_kind"): "dual-mode-shared-seam",
+    ("graphwar_audio_control", "normalize_pcm"): "dual-mode-shared-seam",
+    ("graphwar_audio_control", "humm_phase_step"): "dual-mode-shared-seam",
+    ("graphwar_audio_control", "sample_humm_pcm_i16"): "dual-mode-shared-seam",
+    ("graphwar_campaign_control", "save_action"): "dual-mode-shared-seam",
+    ("graphwar_computer_player_manager", "tier_for_level"): "dual-mode-shared-seam",
+    ("graphwar_computer_player_manager", "skin_for_level"): "dual-mode-shared-seam",
+    ("graphwar_computer_player_manager", "elite_for_level"): "dual-mode-shared-seam",
+    ("graphwar_computer_player_manager", "limit_for_level"): "dual-mode-shared-seam",
+    ("graphwar_computer_player_manager", "bot_name"): "dual-mode-shared-seam",
+    ("graphwar_crash_reporter", "clear_report_error_message"): "platform-compat",
+    ("graphwar_crash_reporter", "clear_report_log_line"): "platform-compat",
+    ("graphwar_crash_reporter", "sender_log_line"): "platform-compat",
+    ("graphwar_function_evolutionator", "is_friendly"): "dual-mode-shared-seam",
+    ("graphwar_function_evolutionator", "variant_b_converged"): "dual-mode-shared-seam",
+    ("graphwar_function_evolutionator", "score_from_terms"): "dual-mode-shared-seam",
+    ("graphwar_function_manager", "is_active_on_tick"): "dual-mode-shared-seam",
+    ("graphwar_function_manager", "is_active_on_tick_no_fade"): "dual-mode-shared-seam",
+    ("graphwar_function_manager", "function_fade_on_tick"): "dual-mode-shared-seam",
+    ("graphwar_lan_broadcaster_v6", "local_broadcast_address"): "dual-mode-shared-seam",
+    ("graphwar_plane", "to_pixel"): "dual-mode-shared-seam",
+    ("graphwar_plane", "queued_obstacle_rect"): "dual-mode-shared-seam",
+    ("graphwar_plane", "reset_partial_updates"): "dual-mode-shared-seam",
+    ("graphwar_plane", "obstacle_partial_update_rect"): "dual-mode-shared-seam",
+    ("graphwar_plane", "board_transform_args"): "dual-mode-shared-seam",
+    ("graphwar_plane", "board_scale_xy"): "dual-mode-shared-seam",
+    ("graphwar_plane", "revealed_points"): "dual-mode-shared-seam",
+    ("graphwar_play_screen_control", "font_size_for_width"): "dual-mode-shared-seam",
+    ("graphwar_play_screen_control", "end_game_banner_texts"): "dual-mode-shared-seam",
+    ("graphwar_play_screen_control", "rgb_to_entry_color"): "dual-mode-shared-seam",
+    ("graphwar_replay_control", "replay_entry"): "dual-mode-shared-seam",
+    ("graphwar_root_node", "screen_swap"): "dual-mode-shared-seam",
+    ("graphwar_root_node", "process_game_state_transition"): "dual-mode-shared-seam",
+    ("graphwar_root_node", "process_button_pressed"): "dual-mode-shared-seam",
+    ("graphwar_root_node", "user_args_from"): "dual-mode-shared-seam",
+    ("graphwar_server_broker_handler", "resolve_global_server_address_with_transport"): "dual-mode-shared-seam",
+    ("graphwar_setup_control", "play_chat_button_disabled"): "dual-mode-shared-seam",
+    ("graphwar_setup_control", "chat_font_size_for_width"): "dual-mode-shared-seam",
+    ("graphwar_setup_control", "soldier_slots"): "dual-mode-shared-seam",
+    ("graphwar_shot_calculator", "point_budget"): "dual-mode-shared-seam",
+    ("graphwar_shot_calculator", "sqrt_sumsq"): "dual-mode-shared-seam",
+    ("graphwar_stream_buffer", "encode_len"): "dual-mode-shared-seam",
+    ("graphwar_stream_buffer", "decode_len"): "dual-mode-shared-seam",
+    ("graphwar_texture_loader", "path_of"): "dual-mode-shared-seam",
+    ("graphwar_texture_loader", "mute_button_icon_name"): "dual-mode-shared-seam",
+    ("graphwar_texture_loader", "names_button_icon_name"): "dual-mode-shared-seam",
+    ("graphwar_texture_loader", "view_functions_button_icon_name"): "dual-mode-shared-seam",
+    ("graphwar_texture_loader", "play_pause_icon_name"): "dual-mode-shared-seam",
+    ("graphwar_texture_loader", "lock_button_icon_name"): "dual-mode-shared-seam",
+    ("graphwar_texture_loader", "ui_icon_path"): "dual-mode-shared-seam",
+    ("graphwar_texture_loader", "rank_icon_path"): "dual-mode-shared-seam",
+    ("obstacle_drawer", "alpha_of"): "dual-mode-shared-seam",
+    ("obstacle_drawer", "update_alpha"): "dual-mode-shared-seam",
+    ("obstacle_drawer", "sprite_transform"): "dual-mode-shared-seam",
 }
+
+# Expected player-active `include!(...)` targets across `src/*.rs`: strictly empty
+# (all 35 `include!` invocations in `src/` are gated out of `player-build`).
+AUDITED_PLAYER_INCLUDES: dict[tuple[str, str], str] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -932,7 +1015,20 @@ def audit_reverse_inventory(
 
         if item.kind == "include":
             if item.active_player:
-                categories["platform-compat"] += 1
+                cls = AUDITED_PLAYER_INCLUDES.get((item.module, item.name))
+                if cls is not None:
+                    categories[cls] += 1
+                else:
+                    categories["unexplained-player-wrapper"] += 1
+                    unexplained_player_types.append(
+                        {
+                            "module": item.module,
+                            "kind": "include",
+                            "name": item.name,
+                            "line": item.line,
+                            "visibility": item.visibility,
+                        }
+                    )
             else:
                 categories["research-test-hook"] += 1
                 research_gated_items.append(
@@ -996,18 +1092,21 @@ def audit_reverse_inventory(
             cls = AUDITED_PLAYER_NON_ORIGINAL_ITEMS.get(key)
             if cls is not None:
                 categories[cls] += 1
+                if item.visibility == "pub":
+                    player_non_orig_free_fns.append(
+                        {"module": item.module, "name": item.name, "line": item.line, "visibility": item.visibility, "class": cls}
+                    )
             elif item.visibility == "private" or item.visibility.startswith("pub("):
                 categories["dual-mode-shared-seam"] += 1
             else:
-                # Public free function active in player-build: record for visibility & audit
-                categories["dual-mode-shared-seam"] += 1
-                player_non_orig_free_fns.append(
-                    {"module": item.module, "name": item.name, "line": item.line, "visibility": item.visibility}
+                categories["unexplained-player-wrapper"] += 1
+                unexplained_player_types.append(
+                    {"module": item.module, "kind": "fn", "name": item.name, "line": item.line, "visibility": item.visibility}
                 )
 
     require(
         len(unexplained_player_types) == 0,
-        f"unexplained non-original pub types/traits leaking into player-build: {unexplained_player_types}",
+        f"unexplained non-original player-build wrappers found: {unexplained_player_types}",
     )
 
     compiled_report: dict[str, Any] = {"checked": False}
@@ -1425,8 +1524,35 @@ def audit_c44_macro_offsets(
 # Negative tamper self-tests (must reject every injected defect)
 # ---------------------------------------------------------------------------
 
+def _make_shadow_repo(repo_root: Path, dst: Path) -> Path:
+    """Create a lightweight symlinked repo copy so negative controls call real audit functions."""
+    (dst / "src").mkdir(parents=True, exist_ok=True)
+    for p in (repo_root / "src").iterdir():
+        (dst / "src" / p.name).symlink_to(p)
+    (dst / "re" / "docs").mkdir(parents=True, exist_ok=True)
+    (dst / "re" / "docs" / "coverage-matrix.tsv").symlink_to(repo_root / "re" / "docs" / "coverage-matrix.tsv")
+    (dst / "re" / "fixtures").mkdir(parents=True, exist_ok=True)
+    for fname in (
+        "manager_constructor_truth.jsonl",
+        "game_client_truth.jsonl",
+        "server_connection_truth.jsonl",
+    ):
+        (dst / "re" / "fixtures" / fname).symlink_to(repo_root / "re" / "fixtures" / fname)
+    return dst
+
+
+def _replace_shadow_file(shadow_root: Path, rel_path: str, content: str) -> None:
+    target = shadow_root / rel_path
+    if target.is_symlink() or target.exists():
+        target.unlink()
+    target.write_text(content, encoding="utf-8")
+
+
 def run_negative_controls(repo_root: Path, ref_dir: Path, report: dict[str, Any]) -> list[str]:
+    import tempfile
+
     rejected: list[str] = []
+    mods = list(report["src_boundaries"]["modules"])
 
     def expect_fail(label: str, fn) -> None:
         try:
@@ -1436,74 +1562,115 @@ def run_negative_controls(repo_root: Path, ref_dir: Path, report: dict[str, Any]
             return
         raise AuditError(f"negative control FAILED to reject: {label}")
 
-    # 1. Tamper: inject an unexplained pub struct active in player-build
+    # 1. Tamper: inject unexplained pub struct containing "br" (regression for lexer bug)
     def _neg_unexplained_pub_struct() -> None:
-        fake_src = "pub struct PhantomUnexplainedWrapper { pub x: u32 }\n"
-        items = parse_module_items("axis_drawer", fake_src)
-        bad = [
-            it for it in items
-            if it.kind == "struct" and it.active_player and (it.module, it.name) not in AUDITED_PLAYER_NON_ORIGINAL_ITEMS
-        ]
-        require(not bad, f"unexplained pub struct detected: {[b.name for b in bad]}")
+        with tempfile.TemporaryDirectory() as td:
+            sh = _make_shadow_repo(repo_root, Path(td))
+            base = (repo_root / "src/graphwar_logger.rs").read_text(encoding="utf-8")
+            _replace_shadow_file(
+                sh,
+                "src/graphwar_logger.rs",
+                base + "\npub struct FabricBrokerWrapper { pub x: u32 }\n",
+            )
+            audit_reverse_inventory(sh, ref_dir, mods)
 
-    expect_fail("unexplained_pub_struct_in_player_build", _neg_unexplained_pub_struct)
+    expect_fail("unexplained_pub_struct_with_br_in_player_build", _neg_unexplained_pub_struct)
 
-    # 2. Tamper: cfg(not(feature = "player-build")) evaluated wrongly as active in player-build
+    # 2. Tamper: inject unexplained pub fn free function active in player-build
+    def _neg_unexplained_pub_fn() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sh = _make_shadow_repo(repo_root, Path(td))
+            base = (repo_root / "src/graphwar_logger.rs").read_text(encoding="utf-8")
+            _replace_shadow_file(
+                sh,
+                "src/graphwar_logger.rs",
+                base + "\npub fn totally_unexplained_player_wrapper() -> u32 { 42 }\n",
+            )
+            audit_reverse_inventory(sh, ref_dir, mods)
+
+    expect_fail("unexplained_pub_fn_in_player_build", _neg_unexplained_pub_fn)
+
+    # 3. Tamper: inject unexplained include!(...) active in player-build
+    def _neg_unexplained_include() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sh = _make_shadow_repo(repo_root, Path(td))
+            base = (repo_root / "src/graphwar_logger.rs").read_text(encoding="utf-8")
+            _replace_shadow_file(
+                sh,
+                "src/graphwar_logger.rs",
+                base + '\ninclude!("sneaky_wrapper.rs");\n',
+            )
+            audit_reverse_inventory(sh, ref_dir, mods)
+
+    expect_fail("unexplained_include_in_player_build", _neg_unexplained_include)
+
+    # 4. Tamper: cfg(not(feature = "player-build")) evaluated in PLAYER_ENV must be False
     def _neg_cfg_leak() -> None:
         active = eval_cfg_list(['#[cfg(not(feature = "player-build"))]'], PLAYER_ENV)
         require(active, "expected false in PLAYER_ENV")
 
     expect_fail("research_hook_excluded_from_player_build", _neg_cfg_leak)
 
-    # 3. Tamper: swapped client manager order must be rejected
+    # 5. Tamper: swapped client manager order via real audit_assembly_closures
     def _neg_swapped_client_slot() -> None:
-        truth = [
-            json.loads(ln)["name"]
-            for ln in (repo_root / "re/fixtures/manager_constructor_truth.jsonl").read_text(encoding="utf-8").splitlines()
-            if ln.strip()
-        ]
-        swapped = list(truth)
-        swapped[0], swapped[1] = swapped[1], swapped[0]
-        require(swapped == truth, "swapped client manager order")
+        with tempfile.TemporaryDirectory() as td:
+            sh = _make_shadow_repo(repo_root, Path(td))
+            lines = (repo_root / "src/graphwar_game_client.rs").read_text(encoding="utf-8").splitlines(keepends=True)
+            i1 = next(i for i, ln in enumerate(lines) if "add_module(GraphwarPlayerManager::new(" in ln)
+            i2 = next(i for i, ln in enumerate(lines) if "add_module(GraphwarPlanePosManager::new(" in ln)
+            lines[i1], lines[i2] = lines[i2], lines[i1]
+            _replace_shadow_file(sh, "src/graphwar_game_client.rs", "".join(lines))
+            audit_assembly_closures(sh)
 
     expect_fail("swapped_client_manager_slot", _neg_swapped_client_slot)
 
-    # 4. Tamper: dropped server room subscription must be rejected
+    # 6. Tamper: dropped server room subscription via real audit_assembly_closures
     def _neg_missing_room_sub() -> None:
-        srv_rows = [
-            json.loads(ln)
-            for ln in (repo_root / "re/fixtures/server_connection_truth.jsonl").read_text(encoding="utf-8").splitlines()
-            if ln.strip()
-        ]
-        room_subs = [r for r in srv_rows if r.get("op") == "room"][0]["subs"]
-        require(len(room_subs[:-1]) == 9, "missing server room subscription")
+        with tempfile.TemporaryDirectory() as td:
+            sh = _make_shadow_repo(repo_root, Path(td))
+            txt = (repo_root / "src/graphwar_game_server.rs").read_text(encoding="utf-8")
+            _replace_shadow_file(sh, "src/graphwar_game_server.rs", txt.replace('"lock_info_event",', "", 1))
+            audit_assembly_closures(sh)
 
     expect_fail("missing_server_room_subscription", _neg_missing_room_sub)
 
-    # 5. Tamper: C-44 derive impl arithmetic drift (forgetting TrivialClone) must be rejected
-    def _neg_c44_wrong_derive_count() -> None:
-        actual = report["c44_macro_offsets"]["modules"]["entity_drawer"]["predicted_player_class_id_ord"]
-        wrong_without_trivial_clone = actual - 5
-        require(wrong_without_trivial_clone == actual, "C-44 TrivialClone drift")
+    # 7. Tamper: C-44 derive impl shift detected by real audit_c44_macro_offsets
+    def _neg_c44_derive_shift() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sh = _make_shadow_repo(repo_root, Path(td))
+            txt = (repo_root / "src/entity_drawer.rs").read_text(encoding="utf-8")
+            tampered = txt.replace(
+                "#[derive(GodotClass)]",
+                "#[derive(Debug)]\nstruct TamperPreClass;\n\n#[derive(GodotClass)]",
+                1,
+            )
+            _replace_shadow_file(sh, "src/entity_drawer.rs", tampered)
+            orig_ord = report["c44_macro_offsets"]["modules"]["entity_drawer"]["predicted_player_class_id_ord"]
+            new_ord = audit_c44_macro_offsets(sh, ref_dir)["modules"]["entity_drawer"]["predicted_player_class_id_ord"]
+            require(new_ord == orig_ord, f"C-44 ordinal shifted: {orig_ord} -> {new_ord}")
 
-    expect_fail("c44_missing_trivial_clone_accounting", _neg_c44_wrong_derive_count)
+    expect_fail("c44_pre_class_derive_ordinal_shift", _neg_c44_derive_shift)
 
-    # 6. Tamper: extra 83rd module in src/ must be rejected
+    # 8. Tamper: extra 83rd module in src/ rejected by real audit_src_boundaries
     def _neg_extra_src_module() -> None:
-        mods = list(report["src_boundaries"]["modules"]) + ["extra_fake_module"]
-        require(len(mods) == 82, "extra module in src/")
+        with tempfile.TemporaryDirectory() as td:
+            sh = _make_shadow_repo(repo_root, Path(td))
+            _replace_shadow_file(sh, "src/extra_fake_module.rs", "pub fn leak() {}\n")
+            audit_src_boundaries(sh)
 
     expect_fail("extra_83rd_module_in_src", _neg_extra_src_module)
 
-    # 7. Tamper: _scaffold symbol in player-build must be rejected
-    def _neg_scaffold_leak() -> None:
-        fake_syms = ["gw2_rebuild::_scaffold::diagnostics::leak"]
-        leaks = [s for s in fake_syms if "_scaffold" in s]
-        require(not leaks, f"scaffold leak: {leaks}")
+    # 9. Tamper: re_meta leak in src/ rejected by real audit_src_boundaries
+    def _neg_re_meta_leak() -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sh = _make_shadow_repo(repo_root, Path(td))
+            base = (repo_root / "src/graphwar_logger.rs").read_text(encoding="utf-8")
+            _replace_shadow_file(sh, "src/graphwar_logger.rs", base + "\n// re_meta: leaked\n")
+            audit_src_boundaries(sh)
 
-    expect_fail("scaffold_symbol_leak_in_player_build", _neg_scaffold_leak)
+    expect_fail("re_meta_leak_in_src", _neg_re_meta_leak)
 
-    require(len(rejected) == 7, f"expected 7 rejected negative controls, got {len(rejected)}")
+    require(len(rejected) == 9, f"expected 9 rejected negative controls, got {len(rejected)}")
     return rejected
 
 
@@ -1609,7 +1776,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for row in rv["player_non_original_pub_free_fns"]:
             print(f"  {row['module']}:{row['line']} {row['visibility']} fn {row['name']}")
     if args.negative:
-        print(f"[G02] Negative controls rejected: {len(report['negative_controls_rejected'])}/7")
+        print(f"[G02] Negative controls rejected: {len(report['negative_controls_rejected'])}/9")
     return 0
 
 

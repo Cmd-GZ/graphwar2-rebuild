@@ -66,7 +66,7 @@ class TestG02ReverseWrapperAudit(unittest.TestCase):
 
         c44 = report["c44_macro_offsets"]
         self.assertEqual(c44["total_residual_keys"], 24)
-        self.assertEqual(len(report["negative_controls_rejected"]), 7)
+        self.assertEqual(len(report["negative_controls_rejected"]), 9)
 
     def test_cli_check_negative_with_dash_O(self) -> None:
         proc = subprocess.run(
@@ -85,7 +85,59 @@ class TestG02ReverseWrapperAudit(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
         self.assertIn("unexplained_player_wrappers=0", proc.stdout)
-        self.assertIn("Negative controls rejected: 7/7", proc.stdout)
+        self.assertIn("Negative controls rejected: 9/9", proc.stdout)
+
+    def test_lexer_preserves_br_identifiers_and_rejects_fabric_broker_wrapper(self) -> None:
+        sample = (
+            "pub fn local_broadcast_address() {}\n"
+            "pub fn start_broker() {}\n"
+            'const RAW: &str = br#"kept"#;\n'
+            "pub struct FabricBrokerWrapper { pub x: u32 }\n"
+        )
+        masked = g02.mask_comments_and_strings(sample)
+        self.assertIn("local_broadcast_address", masked)
+        self.assertIn("start_broker", masked)
+        self.assertIn("FabricBrokerWrapper", masked)
+        self.assertNotIn("kept", masked)
+
+        ref_dir = g02.resolve_reference_dir()
+        with tempfile.TemporaryDirectory() as td:
+            tmp = _make_temp_repo_copy(Path(td))
+            mods = g02.audit_src_boundaries(tmp)["modules"]
+            p = tmp / "src" / "graphwar_logger.rs"
+            p.write_text(
+                p.read_text(encoding="utf-8") + "\npub struct FabricBrokerWrapper { pub x: u32 }\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(g02.AuditError):
+                g02.audit_reverse_inventory(tmp, ref_dir, mods)
+
+    def test_rejects_unexplained_player_pub_fn(self) -> None:
+        ref_dir = g02.resolve_reference_dir()
+        with tempfile.TemporaryDirectory() as td:
+            tmp = _make_temp_repo_copy(Path(td))
+            mods = g02.audit_src_boundaries(tmp)["modules"]
+            p = tmp / "src" / "graphwar_logger.rs"
+            p.write_text(
+                p.read_text(encoding="utf-8")
+                + "\npub fn totally_unexplained_player_wrapper() -> u32 { 42 }\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(g02.AuditError):
+                g02.audit_reverse_inventory(tmp, ref_dir, mods)
+
+    def test_rejects_unexplained_player_include(self) -> None:
+        ref_dir = g02.resolve_reference_dir()
+        with tempfile.TemporaryDirectory() as td:
+            tmp = _make_temp_repo_copy(Path(td))
+            mods = g02.audit_src_boundaries(tmp)["modules"]
+            p = tmp / "src" / "graphwar_logger.rs"
+            p.write_text(
+                p.read_text(encoding="utf-8") + '\ninclude!("sneaky_wrapper.rs");\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(g02.AuditError):
+                g02.audit_reverse_inventory(tmp, ref_dir, mods)
 
     def test_rejects_extra_rs_file_in_src(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -199,7 +251,7 @@ class TestG03TypeLifetimeAudit(unittest.TestCase):
         for info in sub["compilers"].values():
             self.assertEqual(info["pairs_verified"], 8)
             self.assertEqual(info["status"], "pass")
-        self.assertEqual(len(report["negative_controls_rejected"]), 7)
+        self.assertEqual(len(report["negative_controls_rejected"]), 9)
 
     def test_cli_check_negative_with_dash_O(self) -> None:
         proc = subprocess.run(
@@ -219,18 +271,44 @@ class TestG03TypeLifetimeAudit(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
         self.assertIn("size_only=0", proc.stdout)
-        self.assertIn("Negative controls rejected: 7/7", proc.stdout)
+        self.assertIn("Negative controls rejected: 9/9", proc.stdout)
 
-    def test_rejects_reversed_logger_drop_order_all_abis(self) -> None:
+    def test_rejects_reversed_logger_drop_order_all_abis_and_rsp_false_positive(self) -> None:
         sysv_reversed = "  movq 0x28(%rbx), %rax\n  addq $0x30, %rdi\n"
         win64_reversed = "  movq 0x28(%rsi), %rdi\n  addq $0x30, %rcx\n"
         arm64_reversed = "  ldr x8, [x19, #0x28]\n  add x0, x19, #0x30\n"
+        rsp_decoy = "  subq $0x30, %rsp\n  movq 0x28(%rbx), %rax\n"
         with self.assertRaises(g03.AuditError):
             g03._verify_logger_drop_order_x64(sysv_reversed, "sysv-neg")
         with self.assertRaises(g03.AuditError):
             g03._verify_logger_drop_order_x64(win64_reversed, "win64-neg")
         with self.assertRaises(g03.AuditError):
             g03._verify_logger_drop_order_arm64(arm64_reversed, "arm64-neg")
+        with self.assertRaises(g03.AuditError):
+            g03._verify_logger_drop_order_x64(rsp_decoy, "rsp-decoy")
+
+    def test_rejects_comment_phantomvar_bypass(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = _make_temp_repo_copy(Path(td))
+            p = tmp / "src" / "graphwar_logger.rs"
+            base = p.read_text(encoding="utf-8")
+            line_comment_tamper = base.replace(
+                "    lines: Vec<String>,",
+                '    lines: Vec<String>,\n    #[cfg(feature = "player-build")]\n    // not PhantomVar<u8>\n    sneaky_pad: u64,',
+                1,
+            )
+            p.write_text(line_comment_tamper, encoding="utf-8")
+            with self.assertRaises(g03.AuditError):
+                g03.audit_registry_and_source_invariants(tmp)
+
+            block_comment_tamper = base.replace(
+                "    lines: Vec<String>,",
+                '    lines: Vec<String>,\n    #[cfg(feature = "player-build")]\n    /* PhantomVar<u8> */\n    sneaky_pad2: u64,',
+                1,
+            )
+            p.write_text(block_comment_tamper, encoding="utf-8")
+            with self.assertRaises(g03.AuditError):
+                g03.audit_registry_and_source_invariants(tmp)
 
     def test_rejects_parasitic_single_sided_player_field(self) -> None:
         with tempfile.TemporaryDirectory() as td:
