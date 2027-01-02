@@ -168,7 +168,7 @@ class TestG04FourModeParity(unittest.TestCase):
             self.assertEqual(bare_asserts, [], f"bare asserts in {fn.name}: {bare_asserts}")
 
     def test_additional_adversarial_validator_bypasses_rejected(self) -> None:
-        # 1. Crater explosion_tick < queue_tick or queue_tick <= active_tick must fail even if queue_tick == expected
+        # 1. Crater queue_tick <= active_tick must fail
         bad_order = {
             "axis_cycle": list(g04.EXPECTED_AXIS_CYCLE),
             "function_cycle": list(g04.EXPECTED_FUNCTION_CYCLE),
@@ -178,17 +178,24 @@ class TestG04FourModeParity(unittest.TestCase):
             "malformed_offset_matches_y0": True,
             "crater": {
                 "queue_present": True, "destroy_present": True, "radius": 0.5,
-                "queue_tick": 120, "expected_queue_tick": 120, "explosion_tick": 120, "active_tick": 120,
-                "destroy_tick_matches_queue": True,
+                "queue_tick": 120, "sim_expected_queue_tick": 120, "explosion_tick": 120, "active_tick": 120,
+                "destroy_coords_match_queue": True,
             },
             "penetration_blocked_without_crater": True,
             "penetration_killed_target": True,
-            "death_tick_matches_formula": True,
+            "death_tick_in_active_explosion_window": True,
             "host_peer_endgame_parity": True,
         }
         self.assertTrue(g04.validate_crater_interop_result(bad_order))
 
-        # 2. Malformed offset mismatching shooter y0 must fail even when regex matches
+        # 2. Circularly shifted (active=120, queue=121, exp=122) vs sim_expected_queue_tick=180 must fail!
+        bad_sim_drift = json.loads(json.dumps(bad_order))
+        bad_sim_drift["crater"]["queue_tick"] = 121
+        bad_sim_drift["crater"]["explosion_tick"] = 122
+        bad_sim_drift["crater"]["sim_expected_queue_tick"] = 180
+        self.assertTrue(g04.validate_crater_interop_result(bad_sim_drift))
+
+        # 3. Malformed offset mismatching shooter y0 must fail even when regex matches
         bad_mal = {
             "save_bytes_hex": b"level_0".hex(), "next_level_visible": True,
             "endgame_team_label": "Team 1 Victory!", "endgame_self_label": "YOU WON",
@@ -196,7 +203,7 @@ class TestG04FourModeParity(unittest.TestCase):
         }
         self.assertTrue(g04.validate_campaign_level_result("level_0", bad_mal))
 
-        # 3. Replay popup unexpectedly visible in AppMode::Replay must fail
+        # 4. Replay popup unexpectedly visible in AppMode::Replay must fail
         cp0 = {"popup_visible": True, "entities": [{"x": 1}], "line_summary": {"lines": []}}
         bad_pop = {
             "lobby_meta": {"entry_count": 1},
@@ -210,6 +217,19 @@ class TestG04FourModeParity(unittest.TestCase):
             "teardown": {"alive_after_free": 0, "valid_ids_after_free": 0, "leaked_sounds": 0, "leaked_generators": 0},
         }
         self.assertTrue(g04.compare_replay_playback_pair(bad_pop, json.loads(json.dumps(bad_pop))))
+
+        # 5. Empty checkpoints (checkpoint_count=0, checkpoints=[]) on BOTH sides must NOT silently pass!
+        empty_rp = json.loads(json.dumps(bad_pop))
+        empty_rp["checkpoint_count"] = 0
+        empty_rp["checkpoints"] = []
+        empty_rp["final_realtime"]["popup_visible"] = False
+        self.assertTrue(g04.compare_replay_playback_pair(empty_rp, json.loads(json.dumps(empty_rp))))
+
+        # 6. checkpoint_count != len(checkpoints) mismatch must fail!
+        mismatch_cnt = json.loads(json.dumps(empty_rp))
+        mismatch_cnt["checkpoint_count"] = 2
+        mismatch_cnt["checkpoints"] = [{"popup_visible": False, "entities": [{"x": 1}], "line_summary": {"lines": []}}]
+        self.assertTrue(g04.compare_replay_playback_pair(mismatch_cnt, json.loads(json.dumps(mismatch_cnt))))
 
 
 if __name__ == "__main__":

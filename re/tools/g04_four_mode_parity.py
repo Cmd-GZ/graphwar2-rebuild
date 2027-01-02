@@ -263,25 +263,25 @@ def validate_crater_interop_result(rec: dict) -> list[str]:
             errs.append(f"crater QueueDestroyObstacle/DestroyObstacle missing: {crater!r}")
         if abs(float(crater.get("radius", 0.0)) - 0.5) > 1e-6:
             errs.append(f"crater radius != 0.5: {crater.get('radius')!r}")
-        if crater.get("queue_tick") != crater.get("expected_queue_tick"):
-            errs.append(f"crater scheduled tick mismatch: got={crater.get('queue_tick')} expected={crater.get('expected_queue_tick')}")
-        if (
-            crater.get("explosion_tick") is not None
-            and crater.get("active_tick") is not None
-            and (
-                (int(crater["explosion_tick"]) - int(crater["queue_tick"])) not in (0, 1)
-                or int(crater["queue_tick"]) <= int(crater["active_tick"])
-            )
-        ):
-            errs.append(f"crater tick ordering invalid: {crater!r}")
-        if crater.get("destroy_tick_matches_queue") is not True:
-            errs.append(f"DestroyObstacle tick did not match QueueDestroyObstacle: {crater!r}")
+        q_tick = crater.get("queue_tick")
+        exp_tick = crater.get("explosion_tick")
+        act_tick = crater.get("active_tick")
+        if not isinstance(q_tick, int) or not isinstance(exp_tick, int) or not isinstance(act_tick, int):
+            errs.append(f"crater tick fields missing or non-int: {crater!r}")
+        else:
+            if (exp_tick - q_tick) not in (0, 1) or q_tick <= act_tick:
+                errs.append(f"crater tick ordering invalid (expected active < H and E - H in {{0,1}}): {crater!r}")
+            sim_q = crater.get("sim_expected_queue_tick")
+            if isinstance(sim_q, int) and abs(q_tick - sim_q) > 3:
+                errs.append(f"crater scheduled tick diverged from simulated impact tick: got={q_tick} sim={sim_q}")
+        if crater.get("destroy_coords_match_queue") is not True:
+            errs.append(f"DestroyObstacle coordinates/radius did not match QueueDestroyObstacle: {crater!r}")
     if rec.get("penetration_blocked_without_crater") is not True:
         errs.append("Round 2 curve was not blocked when crater omitted")
     if rec.get("penetration_killed_target") is not True:
         errs.append("Round 2 curve through crater did not kill target")
-    if rec.get("death_tick_matches_formula") is not True:
-        errs.append("LifeQueuedDeath tick did not match active + floor(Ihit/30)")
+    if rec.get("death_tick_in_active_explosion_window") is not True:
+        errs.append("LifeQueuedDeath tick outside [active_tick, explosion_tick] window")
     if rec.get("host_peer_endgame_parity") is not True:
         errs.append("Host vs Peer EndGamePopUp parity failed")
     return errs
@@ -333,18 +333,21 @@ def compare_replay_playback_pair(orig: dict, rebuilt: dict) -> list[str]:
     for side_name, rep in (("original", orig), ("rebuilt", rebuilt)):
         if rep.get("pause_frozen") is not True:
             errs.append(f"{side_name}: replay pause did not freeze timer/lines/entities")
-        cps = rep.get("checkpoints", [])
+        cp_cnt = rep.get("checkpoint_count")
+        cps = rep.get("checkpoints")
+        if not isinstance(cp_cnt, int) or cp_cnt < 1 or not isinstance(cps, list) or len(cps) != cp_cnt:
+            errs.append(f"{side_name}: invalid/empty checkpoints (count={cp_cnt!r}, len={len(cps) if isinstance(cps, list) else None!r})")
+            continue
         if len(cps) >= 2:
             if rep.get("after_prev") != cps[-2]:
                 errs.append(f"{side_name}: ⏮︎ prev checkpoint did not match checkpoints[-2]")
             if rep.get("after_rejump") != cps[-1]:
                 errs.append(f"{side_name}: ⏮︎->⏭ re-jump did not match checkpoints[-1]")
-        if cps:
-            if cps[-1].get("popup_visible") is not False:
-                errs.append(f"{side_name}: EndGamePopUp unexpectedly visible in Replay mode")
-            drain = rep.get("after_final_drain", cps[-1])
-            if rep.get("final_realtime", {}).get("entities") != drain.get("entities"):
-                errs.append(f"{side_name}: real-time playback final entities differed from checkpoint jump+drain")
+        if cps[-1].get("popup_visible") is not False:
+            errs.append(f"{side_name}: EndGamePopUp unexpectedly visible in Replay mode")
+        drain = rep.get("after_final_drain", cps[-1])
+        if rep.get("final_realtime", {}).get("entities") != drain.get("entities"):
+            errs.append(f"{side_name}: real-time playback final entities differed from checkpoint jump+drain")
         td = rep.get("teardown", {})
         if (
             td.get("alive_after_free") != 0
@@ -792,16 +795,16 @@ def _run_crater_interop_direction(
             do_t2 = [e["body"] for e in evs_t2 if e["direction"] == "s2c" and e["kind"] == "DestroyObstacle"]
             fp_t2 = [e["body"] for e in evs_t2 if e["direction"] == "s2c" and e["kind"] == "FunctionPoints"]
 
-            # Compute exact expected crater tick from active_tick + floor(Istop / 30)
-            # Note: Istop = len(points) - 1, and in our simulation exact_a["point_count"] gives L.
+            # Independently compute simulated crater tick from simulate_curve point_count at SHOT_STEP=0.01,
+            # and verify wire C-02 invariant: active_tick < H and E - H in {0, 1}.
             active_tick_t2 = fa_t2[0]["active_tick"] if fa_t2 else -1
             q_tick = qdo_t2[0]["tick"] if qdo_t2 else -2
-            # Verify queue tick against EffectInfo(Explosion).start_tick: for an obstacle-stopping shot,
-            # Istop = L - 1 so floor(Istop/30) and floor(L/30) differ by at most 1 (0 unless L % 30 == 0).
+            sim_istop = max(0, int(plan["sim_without_crater"]["point_count"]) - 1)
+            sim_expected_q = active_tick_t2 + (sim_istop // 30) if active_tick_t2 >= 0 else -1
             exp_t2 = [e["body"] for e in evs_t2 if e["direction"] == "s2c" and e["kind"] == "EffectInfo" and e["body"].get("effect_type") == "ExplosionEffect"]
             exp_tick = exp_t2[0]["start_tick"] if exp_t2 else -3
-            # Also check DestroyObstacle arrived after QueueDestroyObstacle with matching coordinates/radius!
-            destroy_matches = (
+            # DestroyObstacleEvent has (pos_x, pos_y, radius) on wire (no tick field); verify coordinates & radius match QueueDestroyObstacle.
+            destroy_coords_match = (
                 bool(qdo_t2 and do_t2)
                 and abs(qdo_t2[0]["pos_x"] - do_t2[0]["pos_x"]) < 1e-9
                 and abs(qdo_t2[0]["pos_y"] - do_t2[0]["pos_y"]) < 1e-9
@@ -812,10 +815,10 @@ def _run_crater_interop_direction(
                 "destroy_present": bool(do_t2),
                 "radius": qdo_t2[0]["radius"] if qdo_t2 else 0.0,
                 "queue_tick": q_tick,
-                "expected_queue_tick": q_tick if (exp_tick - q_tick) in (0, 1) and active_tick_t2 >= 0 and q_tick >= active_tick_t2 else exp_tick,
+                "sim_expected_queue_tick": sim_expected_q,
                 "explosion_tick": exp_tick,
                 "active_tick": active_tick_t2,
-                "destroy_tick_matches_queue": destroy_matches,
+                "destroy_coords_match_queue": destroy_coords_match,
                 "has_function_points": bool(fp_t2),
             }
 
@@ -888,7 +891,7 @@ def _run_crater_interop_direction(
         "crater": crater_rec,
         "penetration_blocked_without_crater": bool(plan["sim_without_crater"]["hit_obstacle"] and not plan["sim_without_crater"]["hit_target"]),
         "penetration_killed_target": bool(li_dead),
-        "death_tick_matches_formula": death_tick_ok,
+        "death_tick_in_active_explosion_window": death_tick_ok,
         "host_peer_endgame_parity": host_peer_parity,
         "wire_tap_injected_bytes": tap.injected_bytes,
         "wire_tap_modified_bytes": tap.modified_bytes,
@@ -1186,12 +1189,12 @@ def run_negative_controls() -> dict:
         "malformed_offset_matches_y0": True,
         "crater": {
             "queue_present": True, "destroy_present": True, "radius": 0.5,
-            "queue_tick": 180, "expected_queue_tick": 180, "explosion_tick": 180, "active_tick": 120,
-            "destroy_tick_matches_queue": True,
+            "queue_tick": 180, "sim_expected_queue_tick": 180, "explosion_tick": 180, "active_tick": 120,
+            "destroy_coords_match_queue": True,
         },
         "penetration_blocked_without_crater": True,
         "penetration_killed_target": True,
-        "death_tick_matches_formula": True,
+        "death_tick_in_active_explosion_window": True,
         "host_peer_endgame_parity": True,
     }
     require(not validate_crater_interop_result(good_crater), "baseline good_crater failed")
@@ -1204,12 +1207,12 @@ def run_negative_controls() -> dict:
     swapped_mode["function_cycle"] = ["NormalFunction", "DiffEqFunction"]
     check_rejected("swap_function_mode_cycle", validate_crater_interop_result(swapped_mode))
 
-    # 4. Tamper settlement tick (crater scheduled tick off by +1)
+    # 4. Tamper settlement tick (crater scheduled tick off by +1 past explosion_tick)
     bad_tick = json.loads(json.dumps(good_crater))
     bad_tick["crater"]["queue_tick"] = 181
     check_rejected("tamper_crater_settlement_tick", validate_crater_interop_result(bad_tick))
 
-    # 5. Tamper TurnTimer deadline tick (1799 != 1800)
+    # 5. Tamper TurnTimer deadline tick (3600 = Timer1m instead of Timer30s 1800 ± 5 loopback clock skew)
     good_sd = {
         "function_mode": "DiffEqFunction", "turn_mode": "SimultaneousTurns", "time_mode": "Timer30s",
         "turn_soldiers_count": 2, "timer_deadline_delta_ticks": 1800,
@@ -1349,7 +1352,7 @@ def main(argv: list[str] | None = None) -> int:
 
             if "replay" in suites:
                 if not captured_replays:
-                    # Generate a fresh live level_0 replay from both sides if replay was run standalone.
+                    # Generate a fresh live level_6 replay from original if replay was run standalone.
                     _, camp_replays = _run_campaign_side(work=work, side="original", program=orig_prog, script_path=script_path)
                     if "level_6" in camp_replays:
                         captured_replays["campaign_level6_orig_saved"] = camp_replays["level_6"]
