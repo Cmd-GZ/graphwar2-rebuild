@@ -2177,3 +2177,27 @@ run=(python3 -B re/tools/frame_capture.py "${args[@]}")
 "${run[@]}" --side ours --out "$d/ours" --display-num 262 --client "$PLAYER" --ours-mode project --engine "$GODOT" || exit 2
 python3 -B re/tools/replay_frame_evidence.py --pair "$d" --profile vulkan --flow obstacle
 ```
+
+## 125. 障碍实播像素分项归因与十五屏无挂钩重入对照
+
+〔观测〕在 `50fc355e` 上沿用 §124 条件对冻结回放 `1783413739` 实播 9 秒复采。
+[分项核对器](../tools/g05_obstacle_replay_rootcause.py)按事件坐标与棋盘变换将 1920×1160（`2,227,200 px`）整帧分为三处粒子框（`180491` 灰烬 `[1294,1344)×[804,854)`、`180492` 死亡 `[857,907)×[850,900)`、`180493` 死亡 `[470,520)×[514,564)`）、存活士兵 `180469` 旋转环 `[1336,1386)×[692,742)`、左下计时框、光标列、公式区及**其余全屏**（扣除粒子与旋转环 `10,000 px` 后占 `99.551%`，扣除全部动态、计时与公式框 `157,960 px` 后占 `92.908%`）。
+已留存的 `live_9s` 同文对照中，Vulkan `orig1 vs ours2`（`甲甲` `1,980 px` = `1,953` 粒子 + `27` 环）与 `orig2 vs ours1`（`乙乙` `1,961 px` = `1,924` + `37`）以及 OpenGL `orig2 vs ours1`（`甲甲` `1,416 px` = `1,410` + `6`）的其余全屏差异均为 **`0 px`**，两处弹坑摘要逐位一致；差异像素的 98.0%–99.8% 来自三团未定种线程随机粒子，其余 6–37 px 为 `180469` 旋转环。
+原版自对拍给出同量级基线（公式框外 Vulkan `1,930 px`、OpenGL `1,301 px`），Vulkan 因开启 2D MSAA 较 OpenGL llvmpipe（`msaa_2d_unsupported=true`）每团多约 190 px 抗锯齿边缘。
+
+〔观测〕两组互补无挂钩对照将随机粒子与墙钟相位完全分离：
+- `checkpoint_paused`（连点三次 `⏭` 停在精确刻 `511121`）：Vulkan `甲甲`（`2,028 px`）与 OpenGL `甲甲`（`1,363 px`）均满足 `ring=0, timer=0, unaccounted=0`，差异仅余三团随机粒子。
+- `live_post_expiry`（实播 `16.5 s` 跨过末组粒子失效刻 `511711`）：已留存的跨端对中，Vulkan `orig1 vs ours3_1`（`甲甲`）为 `345 px`（`particles=0, ring=75, caret=270, unaccounted=0`），OpenGL（`乙甲`）为 `19,592 px`（`particles=0, ring=31, timer=720, caret=540, formula=18,301, unaccounted=0`）；已留存的自对拍帧均满足 `particles=0, unaccounted=0`。
+- 负对照：`--break-ours-wiring` 破坏我方播放点击返回 `rc=1`，检出 `craters_ok=false` 与 `unaccounted_px=6,265`（`ring=188, timer=1,927`）；误点返回键退出播放页亦返回失败（`unrecognized formula B`）。`test_g05_obstacle_replay_rootcause.py`（7/7）在 `-O -B` 下通过。
+
+〔观测〕[十五屏重入与释放核对器](../tools/g05_reentry_lifecycle.py)在仅含本地回环的无挂钩 Godot 4.7.2 无头环境中同步驱动原版 Linux 2.0.60（`9a538115…`）与优化玩家库（`15a4ed8c…`），依次覆盖全部 15 屏与五组重入回路（回放列表×2、战役关卡×2 含静音切换、大厅建房/加机器人/聊天×2、连入/断线/70 帧真剧本结算弹窗、外观页编辑×2），46/46 检查点逐项一致，无 `RefCell` 借用报错或 Godot `ERROR:`。
+`scene.queue_free()` 后两端均满足 `pre_free_total_ge_200=true`、`alive_after_free=0`、`valid_ids_after_free=0`、`leaked_sounds=0`、`leaked_generators=0`、`perm_delta_after_free=0`。
+实机负对照 `--break-ours leak_node`（`rc=1`）、`stale_mute`（`rc=1`）、`break_button`（`rc=2`）与 `test_g05_reentry_lifecycle.py`（8/8，`-O -B`）全部通过。〔未知〕未覆盖非 Linux 桌面端、移动真机及重入期间的真实 PCM 音频波形比对。
+
+```bash
+python3 -O -B re/tools/test_g05_obstacle_replay_rootcause.py -v
+python3 -O -B re/tools/g05_obstacle_replay_rootcause.py capture-pair \
+  --client "$PLAYER" --out "$OUT" --profile vulkan --mode live_post_expiry
+python3 -O -B re/tools/test_g05_reentry_lifecycle.py -v
+python3 -O -B re/tools/g05_reentry_lifecycle.py --client "$PLAYER" --reference "$REF"
+```

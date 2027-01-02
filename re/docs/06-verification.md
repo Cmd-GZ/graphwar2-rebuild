@@ -26716,3 +26716,116 @@ done
 ```
 
 复跑时 `--candidate` 表示按 §1021 的持有期检查。若无十份 iOS 参考包，省去 `--ios` 并单列未核。仅用 `--originals-only` 时不执行玩家版对照。
+
+## 1025. 平台数学链接、聊天长度读点与卸载保护的成对实证
+
+〔观测〕[Windows 聊天读点核验](../tools/r02_win_chat_audit.py)统计全部 41 份原版切片（`2.0.45..2.0.60`）中 `ChatMessageRequest`（tag 70）读 `event.message.len`（`+0x18`）相对 `RefCell::borrow_mut()` 锁的次序：**38/41 为锁前读**（Linux 11/11、macOS x86_64 10/10、macOS arm64 9/9、Android 1/1、Windows `w45..w54` 7/10），仅 Windows `w56/w57/w60`（3/41）为锁后读。Windows `w53a..w60` 同用 `rustc 1.96.0 (ac68faa2…)` 与相同 171 个 `panic::Location`（SHA-256 `4c23654c9614…`），`w54 → w56` 仅因 `add_event` 由外联（`up_size=14,281`）改为 ThinLTO 内联（`14,860..15,089`）导致 `len` 落到锁后；Linux 1.96 内联切换三次仍全为锁前读。以 `rustc 1.96.0` 对 6 种无 `#[cfg]` 写法同编 Win GNU 与 Linux 玩家库：将 `len` 推至锁后的写法会破坏 Linux `chat_delivery_pair.py`，默认写法常规投递 12/12 与丢弃 10/10 一致。源码不动，§621 界定为编译器/CGU 边界（`R02` `bounded`）。
+
+〔观测〕[机器人卸载探针](../tools/r02_bot_unload_probe.py)核对五份 2.0.60 原件（Linux `0x480820/0x436240`、Win `0x63770/0xb8b20`、Android `0x4b29cc/0x3b2ccc`、macOS x86_64 `0x179980/0x41b70`、macOS arm64 `0x7fb24/0xe16d0`）：均先 `detach`/`CloseHandle` 后 drop `Receiver`，且 `ffi_deinitialize_layer` 均无等待；我方 `gdext-bindings` 保持先 `WORKERS.retire` 后 drop `Receiver`（非 `gdext-bindings` 裸库按 `#[repr(C)]` 字段序先 drop `Receiver`）。四模式实线程 `dlopen(RTLD_NOW|RTLD_DEEPBIND)`/`dlclose`（25 代×10 ms）：`protected_early_stop`（`rc=0`、`9.83 ms`、`.text 1→0`、`alive=0`、`gens=1/25`）、`protected_no_early_stop`（`rc=0`、`251.59 ms` 慢 25.6×、`gens=25/25`）、`unprotected_without_wait`（必现 `SIGSEGV rc=-11`，`SA_SIGINFO` 落已卸载 `.text`）、`unprotected_tls_pinned`（复现 §510，`rc=0`、`.text 1→1`，卸载后线程仍推进 `gens=0→3`）。真 Godot 4.7.2 `bot_shutdown.gd` 5×5 成对实测：`protected` 5/5 卸载时 `tasks=6→6`、`hot=0`、均耗 `2638.9 ms`；隔离 `nowait` 5/5 快 `85.1 ms`（`2553.8 ms`），却在 `dlclose` 与 `_dl_fini` 遗留满载工作线程（`tasks=7→7`、`utime=25..28` ticks），仅靠 `libstdc++.so.6` 重定位与 TLS 钉住未崩。`bot_workers` 以 `G07` 工程例外保留，不宣称与原版无等待等价。
+
+〔逐位〕[Linux 数学矩阵](../tools/r02_linux_math_matrix.py)对编译链接（`compat/math/elf_math.rs` `@GLIBC_2.2.5` vs 裸 `f64` `@@GLIBC_2.29`）与运行库（宿主 glibc `2.44` vs Steam sniper `libm-2.31.so`）做 2×2 正交分离：30,106 标量中链接轴恒为 `1,432` 处 `ln(x<0)` NaN 符号翻转，运行库轴恒为 `10` 处有限 1-ULP（`cos:2/tan:4/exp:2/pow:2`），对角线恰为 `1,442 = 1,432 + 10`（零交互），`compat-glibc231` 与 `plain-glibc217` 对同运行库原件 `0/30,106` 差；49,742 合成式 / 117,747 真回放式链接轴为 `177`/`135` 处 NaN 符号、运行库轴为 `1`/`5` 处有限 1-ULP（Unicorn 7 处 NaN 符号差在 6 个原生格全同，属 SoftFloat）；5 发 DiffEq 边界轨线（如 `1783428287/2` `4,080` vs `4,078` 点）与 2 处 Ziggurat 边界（§528）全归运行库轴（0 链接差）。〔观测〕宿主 glibc `2.44` 直接链接的 `compat-native.so` 因 `#[link(name="m")]` 早于 `compiler_builtins` 引入 `fmodf@GLIBC_2.38` 而无法载入 sniper `2.31`，Zig `glibc.2.31` 同时消除该符号并保持全 `@GLIBC_2.2.5` 零差。〔未知〕未测 Windows/macOS/Android 真机运行库。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/r02_win_chat_audit.py --check-history --negative
+"$P" -O -B re/tools/r02_bot_unload_probe.py --check-originals --live-dlclose --negative
+"$P" -O -B re/tools/r02_linux_math_matrix.py --check-direct --negative
+PYTHONPATH=re/tools "$P" -O -B -m unittest -v test_r02_platform
+```
+
+## 1026. 目录意外事件实机运行、信号重入与崩溃报告卸载对照
+
+〔观测〕在仅含 `lo` 的独立网络命名空间与临时 `HOME` 中，对 Linux 2.0.60 原件、`player-build`（SHA-256 `13ac7af7…`）与开发库（`dcbd615e…`）执行零替换钩子实机对照，以 `/proc/<pid>/maps` 核验实际装载库，零外网访问。
+
+〔观测〕**R01（目录意外事件）**：Windows 2.0.60 DLL `ServerBrokerProviderConnectionServer::process`（`0x19eb20`）在 `0x19ec83..0x19ec9b` 仅放行 `0x3e`（`GameInfo`）与 `0x40`（`GameRemoved`）、内部消费 `0x3f`（`GameHeartbeat`）并经 `0x1a2620` 丢弃其余 71 类；`ServerBrokerRoomProviderHandler::process`（`0x1ac790→0x0f8a90`）清理失效提供端时仅合成 `GameRemoved`，`get_full_info_events`（`0x1ac490`）仅借用 `GameInfo`，沿已回收提供端管道不可达。`send_event*`（`0x0f9146`/`0x1abd56`）无判别值过滤且六份镜像无上层宿主，〔未知〕线上生产目录可达性。无挂钩 Godot 4.7.2 回环测试中，三端对 55 B 握手、分片帧、畸形 JSON/UTF-8、4097 B 超长帧（`Message too large`）与 EOF（`Connection Lost`）一致；单次并写 `[PrePanic, <GameHeartbeat|VersionInfo|TickRequest>, SameBatchAfter]` 后再发 `NextTickRecovery`：原件（`:129:22`）与玩家库（`:175:18`）均 `3/3` 存活 `rc=0`、保留 `["PrePanic"]` 并丢弃 `SameBatchAfter`、下帧恢复 `["NextTickRecovery","PrePanic"]`，真实写入 `user://crash_log.txt` 并经 `set_gdext_hook` 报 `stderr`（与 §796 替换钩子模拟区分，`handle_fallible_call` 捕获展开且连接锁已释放）；开发库保留全部 3 房、无日志无 `stderr`。
+
+〔逐位 / 观测〕**SG-03（信号重入）**：`signal_body.py` 证玩家库 `handle_interrupt` 归一化体与原件 `0x4b9490` 155/155 字节一致。本机 glibc `signal(10/12)` 设 `SA_RESTART` 且 `sa_mask` 仅屏蔽自身、不屏蔽另一 `SIGUSR`；两端 `/proc/<pid>/status` 同为 `SigCgt=0000000100000a00`、`SigBlk=0`、`SigIgn=1`。`RUST_BACKTRACE=0` 下：`OS.delay_msec(850)` 期间原件唤醒前打印（`[11.2, 5.4, 5.6]` ms，`clock_nanosleep`），玩家库唤醒后在 `_process` 打印（`[775.8, 765.5, 764.1]` ms，`handle_interrupt←INode::process`）；主线程阻塞 `12000 ms`（1.2 s 窗口）原件 `16.3 ms` 抓栈、玩家库 0 输出；10 组 `0.1 ms` 交替突发原件死锁于 `wchan=futex_wait`（`sigs=19/bts=0`；另 5 次 `0.5 ms` 重复 5/5 死锁），玩家库 0 死锁且 `20/20` 正常退出（5/5 零死锁）。`SG-03` 维持 `G07` 工程例外，不得宣称时序或现场栈等价。
+
+〔观测〕**SG-04（崩溃报告隐私与卸载等待）**：启动次序、仅写 `stdout`、`/log` 含 `Root node ready` 与 `clear_report` 原地截断 0 B（inode 不变）均一致。9 组开关矩阵与 6 组边界用例证：未设 `GW2_CRASH_REPORTS`、值 `yes` 或 `direct` 缺/错地址时玩家库 0 连接且保留 20 B，原件则直发或发本地代理 `CONNECT graphwar.com:443`；显式 `direct`（有效地址）与 `global` 两端逐字节一致。两项立即退场卸载实验：`global` 代理保活 `1.20 s` 时原件 `1.600 s` 早退（代理 `187.7 ms` 断、0 日志），玩家库待至 `2.657 s`（满 `1200.1 ms`、`:92/:54`）；`direct` 8 MiB 日志加 `1.00 s` 接收背压时原件 `1.542 s` 退（仅收 `1,794,048/8,388,608` B、0 日志未清），玩家库待至 `2.419 s`（收齐 `8,388,608` B、`:62`、清 0 B）。`SG-04` 维持 `G07` 工程例外；〔未知〕真实远端接收与非 Linux 实机行为。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/test_r01_sg0304_suite.py -v
+"$P" -O -B re/tools/r01_sg0304_broker_live.py --check --player-so "$PLAYER_SO" --dev-so "$DEV_SO"
+"$P" -O -B re/tools/r01_sg0304_signal_live.py --check --player-so "$PLAYER_SO"
+"$P" -O -B re/tools/r01_sg0304_crash_live.py  --check --player-so "$PLAYER_SO"
+```
+
+## 1027. 冻结回放七处残余挖洞的原件成对反例与未计分窗口清点
+
+〔逐位〕[G06 逐键复核](../tools/g06_replay_audit.py)在 `python -OB` 下把 §1003 `forced` 筛选后仍有圆心失配的全部 7 窗（行 `80, 178, 227, 941, 972, 1042, 1064`）送入原版 Linux 2.0.60 镜像（`libgraphwarrust.so`，SHA-256 `9a538115…`）执行。先以 `0x465a70` 逐对核对目标射手的 21 组 53 位随机字，再经 `0x504500 → 0x5041b0 → 0x3d4fa0` 核实每组 `lose/win` 开局录得逐字节相同的 `PosInfo`，随后在原版房间（`0x3dee00/0x3c2bc0`）与接收录制端（`0x3e2830/0x3f20f0/0x3f1d30/0x3d4fa0`）逐批重放。7 窗两侧房间与接收圆心均与复原端 `prefire` / `hole_notices` 逐位一致，全四路数学库对挖洞排期不变，`lose` 失配而 `win` 逐位命中实录。
+
+| 计分行 | 模式 / 轴 | `lose/win` | 支持度 | 起点位差 | 原件前序批（洞） | 相对刻 | 房主 / 接收圆心位差（`win-lose`） | 首次分歧特征 |
+|---:|---|---|---:|---:|---:|---:|---|---|
+| 80 | N / `x` | `0/1` | 1:1 | `+1` | 0 (0) | 98, 318 | `98:(0,0)`；`318:(-2,-2380)` | 双发首批：末孔同，**非末孔**分叉 |
+| 178 | D / `x` | `3/1` | 1:1 | `-1` | 0 (0) | 615 | `(+2,+750)` / `(+2,+749)` | 首批 `x` 平手，接收解码 `y` 差 1 |
+| 227 | D / `y` | `0/2` | 1:1 | `-1` | 1 (2) | 166 | `(0,+4)` / `(0,+4)` | 首批双洞相同，次批 `y` 首射分叉 |
+| 941 | N / `x` | `0/1` | 2:1 | `+1` | 0 (0) | 220 | `(-8,-800)` / `(-8,-801)` | 首批 2:1 支持度逆转，吻合 §1003 |
+| 972 | N / `x` | `3/2` | 2:1 | `-1` | 9 (6) | 89 | `(-2,0)` / `(-2,0)` | 连续 9 批 6 洞全同，第 10 批首射分叉 |
+| 1042 | N / `x` | `64/72` | 2:1 | `+1` | 1 (1) | 80 | `(+4,+2)` / `(+5,+1)` | 同射手前批（1041）发弹挖洞全同，本批跨窗分叉 |
+| 1064 | N / `x` | `0/1` | 1:1 | `+1` | 0 (0) | 104 | `(+4,-16)` / `(+4,-16)` | 首批双发早一刻挖洞，1:1 平手分叉 |
+
+〔观测〕同工具另在三轴全部 1,080 计分窗、9 个未计分窗和 119 份排除文件上做逐键复核，未发现引擎或驱动缺陷：
+- **非末孔**：42 个多孔窗共 48 个非末孔，原始三轴 30/48、单次解码 45/48（余 `60, 80, 198`；`60, 198` 具唯一前像）、`forced` 47/48（仅余行 `80`）、整局事后 48/48；有孔却失配内容的 `30, 1041` 均由同批非挖洞射手的 1:1 开局歧义引起。
+- **死亡与次序**：三轴 `queued_deaths` 全同（380 窗 874 键）。`fire/default`、`batch/default` 命中 368/380，12 窗余差全为 3 键提前移除（2 窗）与 15 键录影截尾（10 窗）；`batch_conv batch/strict` 命中 348/380，差额 20 窗（86 键 106 条额外项，与 12 窗无交）源自逐发 `killed` 未跨发去重，去重后 1,080 窗与前两轴全同。直接种类序列 1,066/1,080（余 13 窗补发、1 窗灰烬），投影后 1,080/1,080，`order_ok == content_ok == 652/1,080`（0 纯次序错），延迟首通知 1,198/1,198 按到期刻全符。
+- **未计分与排除**：9 个未计分窗为 8 个空闭窗（4 份纯空窗文件、4 份计分文件末轮）与 1 个同步截尾（`1782762445/0`）。114 份无计算文件零 `FunctionPoints` / `FunctionActive` / `DestroyObstacle` / `ExplosionEffect` / 战斗活转死记录；4 份无状态文件含 2 份空档与 2 份 4 行保存后缓冲溢出文件（`1782642134` 刻 53130 对应 `1782642131` 后 3 秒，`1793906310` 刻 20545 对应 `1793906306` 后 4 秒，实体号与坐标位型一一吻合）。
+- **负例与复跑**：[单测](../tools/test_g06_replay_audit.py)在 `python -OB` 下通过 16 项删键、重键、乱序、换字段、路线分歧及向排除文件注入隐匿事件的反例。〔未知〕历史随机源、实际到达时刻与截尾后结局仍不可仅由冻结录像唯一还原。
+
+```bash
+P=.reference/venv/bin/python
+R=.reference/replays/gw2-replays-snapshot/replays
+"$P" -OB re/tools/g06_replay_audit.py --snapshot "$R" \
+  --json "$OUT/"{fire,batch,conv}.jsonl --queues "$OUT/"{fire,batch,conv}.queues \
+  --joined "$OUT/joined.jsonl" --variants "$OUT/variants.jsonl" \
+  --schedules "$OUT/room.jsonl" --bins "$B" --native --jobs 7
+PYTHONPATH=re/tools "$P" -OB -m unittest -v test_g06_replay_audit
+```
+
+## 1028. 观测口径的特效取号诊断与截图按钮校时边界
+
+〔观测〕在 [回放比对器](../scaffold/replaydiff.rs) 与 `replay_attrib`、`batch_conv`、`replay_diff` 中为每批增报分侧 `counter_diag`（槽数、可读数、有效相邻对、连续 `+1` 对、跳号对、非单调对、跨空洞跳号/回退及不可读字段下标），并在 [取号审计](../tools/r03_counter_audit.py)、[残差核验](../tools/ballistic_residuals.py)、[基线分类](../tools/bit_exact_attrib.py) 与 [录制语料](../tools/recording_corpus.py) 同步校验。任一侧出现缺失、非整数或 `-0` 的 `effect_id`（`unreadable_fields > 0`，Rust 与 Python 严格一致）即置 `counter_ok = false`，`r03_counter_audit.py --require-diag --require-ok` 强制每批携带有效 `counter_diag`。
+
+〔逐位〕在 401 份冻结回放（1,080 计分窗）复跑三轴：`fire/default`、`batch/default`（内容 652/1,080、死亡 368/380、挖洞 207/294）与 `batch_conv batch/strict`（内容 652/1,080、死亡 348/380、挖洞 207/294）全量输出 `counter_diag`，三轴两侧均为 2,164 特效槽、2,164 可读号、1,084 组有效相邻对（全部 `+1` 连续，跳号 0、非单调 0、不可读 0），其中 676 批仅含单条特效（零邻对）、404 批含至少一对相邻特效。
+
+〔观测〕[截图代码生成核验](../tools/r03_screenshot_codegen.py)对照五份 2.0.60 原件与三版 Linux x86_64 `rustc`（1.96.0、1.99.1、1.101.0）。首读宽度方面，四种惯用 Rust 写法在 LLVM IR 中均生成 `load i32, !range !{0, 2}`；Android（`0x39c8d4`）与 macOS arm64（`0x16e97c`）原件自身亦发 4 字节 `ldr w8`，仅 x86_64 原件（Linux `0x3a5789`、Win `0x1c5cdc`、macOS `0x12d538`）缩窄为 1 字节 `cmpb`，而 `rustc 1.101.0` 在 `-O3` 下四种写法均发 4 字节 `cmpl`。日志器重读方面，五份原件（Linux `0x3a59b6/0x3a59c6`、Win `0x1c5f0a/0x1c5f1a`、macOS x86_64 `0x12d798/0x12d7a8`、Android `0x39cac0/0x39cad4`、macOS arm64 `0x16eb68/0x16eb7c`）在 `Rc::clone` 强计数加一前后两次读取 `+0x16b0`，中间无调用或写 `self`；三版编译器证实 `self` 逃逸后直接 `Rc::clone(&self.logger)` 均发 2 读，经 `MediaCaptureHost::path_owner(&mut self)` 内联带入 `!noalias` 后消去死重读（1 读）。两项均属编译/抽象边界（§879，`src/` 不动）。
+
+〔观测〕[按钮字段顺序核验](../tools/r03_button_order_audit.py)穷举 `GraphwarButton` 八字段全部 40,320 种排列：由 `drop_in_place`（Linux `0x3ba1a0`）固定四可析构字段次序降至 1,680；由 `rustc 1.96.0/1.99.1/1.101.0` 精确八偏移固定 `animation_rect < long_press_animation` 降至 840；在 `rustc 1.96.0` 下 `IButton::init` MIR 聚合写盘将 840 种分为 840 条互异序列，唯一选出 `base, subscribers, input_text, long_press_input_text, pressed_at, long_press_duration, animation_rect, long_press_animation`（1/40,320）。构造表达式完整 27 指令体比对证实：保持 `input_text` 先于 `long_press_input_text` 的打乱写法逐指令一致，对调两串字段会互换 `+0x88/+0x90` 源寄存器，故表达式等价类收紧至 `8!/2 = 20,160`；〔推断〕不依赖 MIR 写盘假定时保留 840 种声明次序（§874）。实测全部 41 份桌面/Android 切片与 10 份 iOS 包：20 份 2.0.53a–2.0.60 写盘按架构恒定，4 份 2.0.45–2.0.50 Win 旧 136 B 布局同序平移 −8 B，12 份旧版缺符号、5 份 Linux 已 strip，10 份 iOS 均 `cryptid=1`。
+
+〔观测〕[校时间隔核验](../tools/r03_sync_interval_audit.py)在原版 Linux 与复原玩家库逐位复验 §878 五例（200 B gzip 摘要 `6aede06a…`），并在 `14..62 × 63..84` 追帧网格中枚举 43 组调度，产生完全相同的两次 641 ms 排空与七条事件刻 `[1,8,8,50,61,61,77]`，但实际写出间隔涵盖 4 个互异值（142.444444、160.250000、178.055555、373.916666 ms），另含仅写一次但存档相同的反例。〔未知〕§715 历史首次失败未记录写出时刻，不能由两次排空推回。
+
+```bash
+P=.reference/venv/bin/python
+PYTHONPATH=re/tools "$P" -O -B -m unittest test_r03_counter_audit test_r03_screenshot_codegen \
+  test_r03_button_order_audit test_r03_sync_interval_audit test_ballistic_residuals test_bit_exact_attrib
+```
+
+## 1029. 区域排除族、低风险展开区间与旧表逐键复核
+
+〔观测〕在基线 `50fc355e` 编译 Rust 1.96.0 Linux 普通玩家库 `LIB96`（v0 符号，SHA-256 `a911a34a…`），实跑 `low_fde_matrix.py --check --player96 "$LIB96" --verbose` 及 §885.1 另列 7 项 F2 检查：2 项索引、20 组主检查（682 个低风险展开区间）与 7 项既有检查全过，全部负对照被拒。对全部 682 个区间按 `f2_*` 拆出 212 条弱证据项（缺主调者 119、仅本体或多候选冲突 121、无具名对应 57）。独立反汇编 Linux 2.0.60 原件（先验 GOT 阳性 `0x3c30c1 → 0x9bac98 → 0x3c2530`）：全部 682 区间对 `< 0x528000` 或 `implemented`（559）出边为 0、`.data`/`.bss` 写为 0、`implemented` 入边为 0、`< 0x528000` 入边仅已知 5 条（`0x3bdc10→0x7805e0` 与四处 `0x8d5670`），`0x8cb1d0→0x2a01e1` 实传长度 `0x1c`（28 B `"the borrow state is poisoned"`）。〔推断〕57 条无具名与 121 条多候选的精确泛型实参未唯一确定，未发现隐藏游戏闭包或带副作用析构。
+
+〔观测〕[区域排除族检查](../tools/g01_region_family_audit.py)直接反汇编 Linux 2.0.60 原件，核对 `global_triage.tsv`（13,263）与 `teamwork_coverage.tsv`（6,099）中全部 3,385 条 `unverified-screened` 项（`1,188 medium + 2,197 low`，`2,788 region:third + 597 region:std`，区间 `0x540530..0x92ffb0`，0 条 `< 0x528000`；另 4 条 `region:gdext` 属已审 Set C `confirmed-game-covered`）：对 `< 0x528000`/游戏出边 0；`implemented` 入边命中 77 个去重目标（10 个第三方入口 `0x5a97e0..0x82fe80` 与 67 个 `region:std` 入口）；与游戏共用全局仅 `.bss` `0x9c3988`（`GLOBAL_PANIC_COUNT`，30 读 / 0 写）；18 处 `.rodata` 字串邻接（19 指令点）逐点验证限于 16 B 内（`0x19d040` `"{invalid syntax}"` `0x10` B 11 点、`0x19c5e0` `"0123456789ABCDEF"` `& 0xf` 8 点），真实游戏字串 0；291 条非 FDE 起点（238 指令内切段 + 53 对齐内部块）外部重定位与直接跳转均为 0，全部落在同族已连 FDE 内。
+
+〔观测〕[排除族台账](../fixtures/g01_region_families.tsv)将全部 3,385 项无重叠划入 `F01..F10` 十族（`F01` HTTP/reqwest/hyper 519、`F02` rustls 611、`F03` ring/webpki 182、`F04` tokio/hyper-util/url 387、`F05` tiny_http/std-sync 57、`F06` openh264/minimp4 99、`F07` flate2/chrono/serde/rand 72、`F08` regex/aho-corasick/memchr 795、`F09` neli/local_ip 118、`F10` ruststd/core/alloc/unwind 545）：3,086 条同族连通（含 `F08` 经 `.data` `0x9c1520..0x9c1538` 连通的 19 条 `memchr` SIMD 与 `F10` 经 `0x528060..0x528090` 连通的 3 条分配器）、8 条跨非游戏族连通、291 条 FDE 内部切段，未解释例外 0；各族附成员 SHA-256、Linux 与 Android 2.0.60 / Linux 2.0.50 `.symtab` 正例、负对照与重开条件。冻结分母 527 / 13,263 / 13,426 未改；〔未知〕历史 13,503 差额 240 项仍缺逐址枚举，`SG-09..SG-11` 维持平台受限。
+
+〔观测〕[R04 逐键审计](../tools/g01_r04_per_key_audit.py)核对：① C-23 证 `0x9600a0..0x9600b0` 为 4 B `"text"` 切片紧邻 `0x9600b0`（`graphwar_lan_vbox.rs:59:40`），`0x4dec00`（被 `0x500810` 调两次）与 `0x5005b0` 同载起止址，`0x4f01c0`/`0x500070` 仅载 `0x9600b0` 并占虚表 `0x9601e8`/`0x960210` 的 `+32`/`+24` 槽；② `shared_entries.tsv` 32 共享落点 148 行全为 FDE 起点，39/39 虚表槽与 `.rela.dyn` 吻合；③ `file_structure.py check` 逐字符一致（`126/136` S/W，`τ_eff=288`，87 条缺口），全部 12 对相邻逆序键（10 主 S/W + 2 `+A`）中 10 对为内联致跨度重叠，仅 2 对非重叠实为源码声明次序差（`graphwar_remote_event_handler.rs` `is_leader`/`handle_client_remote_event` 与 `graphwar_game_state_manager.rs` `set_lock`/`setup_and_start_game`），无错误归属。两工具 `-O -B` 下共拒 16 项 CLI 篡改与 10 项单测篡改。
+
+```bash
+P=.reference/venv/bin/python
+"$P" -O -B re/tools/g01_region_family_audit.py --check --negative
+"$P" -O -B re/tools/g01_r04_per_key_audit.py --check --negative
+"$P" -O -B -m unittest discover -s re/tools -p 'test_g01_*.py' -v
+```
+
+## 1030. 基线 50fc355e 的十五屏重入、干净导出与交付闸复验
+
+〔观测〕在 `50fc355e66a8ee516cb2bc6d147b081e5a78b5bb`（Linux x86_64、`rustc 1.99.1`、Godot `4.7.2`、离线只读参考）执行客户端无挂钩重入对照与[竣工判据实际复跑序列](ACCEPTANCE.md#52-本次实际复跑)（不回写给历史 `ba41fda7`）：
+- **十五屏重入与释放（G05/G03）**：障碍实播像素分项归因与 15 屏无挂钩重入详情见 [16-client.md §125](16-client.md#125-障碍实播像素分项归因与十五屏无挂钩重入对照)。[重入与释放核对器](../tools/g05_reentry_lifecycle.py)在原版 Linux 2.0.60（`9a538115…`）与 `50fc355e` 干净玩家库（`15a4ed8c…`）间跑通全部 15 屏、5 组重入回路与 46 处检查点逐项一致，`scene.queue_free()` 后两端 `alive_after_free=0`、`valid_ids_after_free=0`、`leaked_sounds=0`、`leaked_generators=0`、`perm_delta_after_free=0`、`pre_free_total_ge_200=true`，实机负对照 `leak_node`/`stale_mute`（`rc=1`）与 `break_button`（`rc=2`）均检出。
+- **交付闸与干净导出（G08）**：`acceptance.py --inventory --originals "$REF"` 返回 `0`（82 模块、13,263 起点、13,426 `.text` FDE；开放 `C-` 15、部分裁决 5、开放 `SG-` 5，`C-46` 已关）；缺审阅材料 `--require-ready` 返回 `1`，交空模板返回 `2`（`G01: decision`）。`clean_player.py --export` 与 `check_player_export.py` 核对 479 普通文件、45 符号链接、479 权限位及 `0` 份 `re/`；注入 `re/` 或改 `src/lib.rs` 1 字节均返 `1`。`native_ci.py player x86_64-unknown-linux-gnu`（86 输入、0 `re/`）与自备 `Graphwar.pck` 两版干净构建均输出 `GW2_CLIENT_READY`：普通版（`sha256=297fc9f3…`，`src=82, compat=4, re=0`）与视频版（`sha256=97a70633…`，`src=83, compat=4, re=0`）。
+- **工作区测试与忽略项清点（G09）**：`cargo test --offline`（169 套件、`2,319` 过、`0` 败、`15` 忽略）与 `--features gdext-bindings`（`2,490` 过、`0` 败、`15` 忽略）全绿。Linux 侧 15 项默认忽略测试中，14/14 项冻结回放与语料测试在本地实跑全过（含 `full_corpus_parity_matches_the_documented_command` `1290/1290` 发与 `349/349` 洞、`replay_function_truth` `1291` 路径 0 差、`replay_player_truth` `2754` 检查点、`replay_reader_truth` `103,183` 事件、`wave4_slice3a_truth` 三项与 `replay_endings_truth`）；余 1 项为选种脚本 `server_match::search_ai_seed`，另 2 项为仅 Windows x64 编译的 DLL 测试。文档、引用、攻略债表、台账与 `-O -B` Python 验收套件全过。〔未知〕本次仅在 Linux x86_64 本地实跑自备包，Windows/macOS 自备包实玩与移动真机仍待各自宿主补证。
+
+```bash
+"$P" -O -B re/tools/acceptance.py --inventory --originals "$REF"
+"$P" -O -B re/tools/native_ci.py player x86_64-unknown-linux-gnu
+"$P" -O -B re/tools/clean_player.py --check "$REF/game/Graphwar.pck" --godot "$GODOT"
+"$P" -O -B re/tools/clean_player.py --check "$REF/game/Graphwar.pck" --godot "$GODOT" --video-codecs
+```
