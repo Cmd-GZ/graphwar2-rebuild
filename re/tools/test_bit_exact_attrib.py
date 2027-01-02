@@ -138,6 +138,39 @@ class BaselineTests(unittest.TestCase):
         self.guard.write_text(json.dumps(guard), encoding="utf-8")
         self.assertIn("未设置", self.check(self.rows, expected=1))
 
+    def test_counter_diag_reporting_and_unreadable_rejection(self):
+        one_slot = dict(
+            effect_slots=1,
+            readable_count=1,
+            valid_adjacent_pairs=0,
+            contiguous_pairs=0,
+            skip_count=0,
+            skips=[],
+            non_monotonic_count=0,
+            non_monotonic_pairs=[],
+            gap_skips=[],
+            gap_non_monotonic=[],
+            unreadable_fields=0,
+            unreadable_indices=[],
+        )
+        rows = [
+            {**r, "counter_diag": {"ours": one_slot, "observed": one_slot}} if "batch" in r else r
+            for r in self.rows
+        ]
+        out = self.check(rows, expected=0)
+        self.assertIn("特效号取号诊断", out)
+        self.assertIn("零邻对批 2", out)
+
+        bad_side = {
+            **one_slot,
+            "effect_slots": 2,
+            "unreadable_fields": 1,
+            "unreadable_indices": [1],
+        }
+        bad_rows = [{**rows[0], "counter_diag": {"ours": one_slot, "observed": bad_side}}, *rows[1:]]
+        out_bad = self.check(bad_rows, expected=1)
+        self.assertIn("effect_id 诊断校验失败", out_bad)
+
 
 if __name__ == "__main__":
     unittest.main()

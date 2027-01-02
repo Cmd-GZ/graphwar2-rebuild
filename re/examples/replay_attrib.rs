@@ -372,6 +372,7 @@ fn main() {
                         "order_ok": other.order_ok,
                         "kind_seq_ok": other.kind_seq_ok,
                         "counter_ok": other.counter_ok,
+                        "counter_diag": serde_json::from_str::<serde_json::Value>(&other.counter_diag.to_json()).unwrap(),
                         "diffs": other.diffs.iter().map(|d| serde_json::json!({
                             "path": d.path, "ours": d.ours, "observed": d.observed,
                         })).collect::<Vec<_>>(),
@@ -467,7 +468,7 @@ fn main() {
                 sink,
                 concat!(
                     "{{\"file\":{},\"batch\":{},\"tick\":{},\"shots\":{},\"owners\":[{}],",
-                    "\"mode\":{},\"content_ok\":{},\"order_ok\":{},\"kind_seq_ok\":{},\"counter_ok\":{},",
+                    "\"mode\":{},\"content_ok\":{},\"order_ok\":{},\"kind_seq_ok\":{},\"counter_ok\":{},\"counter_diag\":{},",
                     "\"our_kinds\":[{}],\"obs_kinds\":[{}],\"bm_equal\":{},\"kind_multiset_equal\":{},",
                     "\"loo\":{{\"state\":{},\"deff\":{},\"expl\":{},\"state_deff\":{},\"struct\":{}}},",
                     "\"diffs\":[{}],\"missing\":{},\"extra\":{},\"collapsed\":{},\"invalid\":{},",
@@ -485,6 +486,7 @@ fn main() {
                 v.order_ok,
                 v.kind_seq_ok,
                 v.counter_ok,
+                v.counter_diag.to_json(),
                 our_p.iter().map(|m| jstr(&kind_of(m))).collect::<Vec<_>>().join(","),
                 obs_p.iter().map(|m| jstr(&kind_of(m))).collect::<Vec<_>>().join(","),
                 bm_equal,

@@ -208,6 +208,10 @@ def analyze(path_json, path_envelope):
             for label, v in verdicts(row).items():
                 flags = [v[key] for key in ("content_ok", "order_ok", "kind_seq_ok", "counter_ok")]
                 assert all(isinstance(flag, bool) for flag in flags) and flags[1] <= flags[0] <= flags[2]
+                if "counter_diag" in v:
+                    import r03_counter_audit as counter_audit
+
+                    counter_audit.validate_counter_diag(v["counter_diag"], v["counter_ok"])
                 for key, flag in zip(("content", "order", "kind", "counter"), flags):
                     scores[label][key] += flag
                 result.append(flags)

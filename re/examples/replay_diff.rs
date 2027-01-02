@@ -155,8 +155,18 @@ fn main() {
         t.kind_seq_ok, t.scored_batches, pct(t.kind_seq_ok, t.scored_batches)
     );
     println!(
-        "effect_id 结构不变量命中  : {} / {}",
-        t.counter_ok, t.scored_batches
+        "effect_id 结构不变量命中  : {} / {}  (有效相邻对 我方 {}[连续 {}, 跳号 {}, 不可读 {}] / 回放 {}[连续 {}, 跳号 {}, 不可读 {}]; 零邻对批 {})",
+        t.counter_ok,
+        t.scored_batches,
+        t.counter_ours_valid_pairs,
+        t.counter_ours_contiguous_pairs,
+        t.counter_ours_skips,
+        t.counter_ours_unreadable,
+        t.counter_obs_valid_pairs,
+        t.counter_obs_contiguous_pairs,
+        t.counter_obs_skips,
+        t.counter_obs_unreadable,
+        t.counter_zero_pair_batches,
     );
     println!(
         "延迟段死亡集合命中        : {} / {}  ({})",
@@ -281,7 +291,7 @@ fn main() {
             });
             writeln!(
                 f,
-                "{{\"file\":{},\"msgs\":{},\"batches\":{},\"scored\":{},\"unclosed\":{},\"empty_batches\":{},\"shots\":{},\"content_ok\":{},\"order_ok\":{},\"kind_seq_ok\":{},\"counter_ok\":{},\"invalid_json\":{},\"deaths_ok\":{},\"deaths_checked\":{},\"destroy_ok\":{},\"destroy_checked\":{},\"error\":{},\"first\":{}}}",
+                "{{\"file\":{},\"msgs\":{},\"batches\":{},\"scored\":{},\"unclosed\":{},\"empty_batches\":{},\"shots\":{},\"content_ok\":{},\"order_ok\":{},\"kind_seq_ok\":{},\"counter_ok\":{},\"counter_ours_valid_pairs\":{},\"counter_obs_valid_pairs\":{},\"counter_ours_skips\":{},\"counter_obs_skips\":{},\"counter_ours_unreadable\":{},\"counter_obs_unreadable\":{},\"counter_zero_pair_batches\":{},\"invalid_json\":{},\"deaths_ok\":{},\"deaths_checked\":{},\"destroy_ok\":{},\"destroy_checked\":{},\"error\":{},\"first\":{}}}",
                 jstr(&fr.name),
                 fr.msgs,
                 fr.batches,
@@ -293,6 +303,13 @@ fn main() {
                 fr.order_ok,
                 fr.kind_seq_ok,
                 fr.counter_ok,
+                fr.counter_ours_valid_pairs,
+                fr.counter_obs_valid_pairs,
+                fr.counter_ours_skips,
+                fr.counter_obs_skips,
+                fr.counter_ours_unreadable,
+                fr.counter_obs_unreadable,
+                fr.counter_zero_pair_batches,
                 fr.invalid_json,
                 fr.deaths_ok,
                 fr.deaths_checked,

@@ -340,6 +340,8 @@ def main(argv):
         return 1
     total = len(rows)
     if args.check_baseline or args.update_baseline:
+        import r03_counter_audit as counter_audit
+
         if any(type(r.get(k)) is not bool for r in rows for k in ("content_ok", "kind_seq_ok")):
             print("  判定字段必须为布尔值")
             return 1
@@ -347,6 +349,15 @@ def main(argv):
                for r in rows for k in ("killed", "obs_deaths")):
             print("  死亡记录必须为整数列表")
             return 1
+        for r in rows:
+            if "counter_diag" in r:
+                try:
+                    counter_audit.validate_counter_diag(
+                        r["counter_diag"], r.get("counter_ok"), require_ok=True
+                    )
+                except ValueError as error:
+                    print(f"  effect_id 诊断校验失败：{error}")
+                    return 1
     fails = [r for r in rows if not r["content_ok"]]
     cats = collections.Counter()
     sole = collections.Counter()
@@ -375,6 +386,21 @@ def main(argv):
           f"  多报 {d['deaths_extra']} / 漏报 {d['deaths_missing']} / 错人 {d['deaths_wrong']}")
     print(f"挖洞点   {d['destroy_ok']} / {d['destroy_checked']}"
           f" ({pct(d['destroy_ok'], d['destroy_checked'])})")
+    if any("counter_diag" in r for r in rows):
+        import r03_counter_audit as counter_audit
+
+        cs = counter_audit.summarize_jsonl_rows(rows)
+        print("\n== 特效号取号诊断（有效相邻对 / 跳号 / 不可读字段）==")
+        print(
+            f"覆盖批数 {cs.get('with_diag', 0)} / {total}；"
+            f"我方相邻对 {cs.get('ours_valid_adjacent_pairs', 0)}"
+            f"（连续 {cs.get('ours_contiguous_pairs', 0)}, 跳号 {cs.get('ours_skips', 0)}, "
+            f"不可读 {cs.get('ours_unreadable_fields', 0)}）；"
+            f"回放相邻对 {cs.get('observed_valid_adjacent_pairs', 0)}"
+            f"（连续 {cs.get('observed_contiguous_pairs', 0)}, 跳号 {cs.get('observed_skips', 0)}, "
+            f"不可读 {cs.get('observed_unreadable_fields', 0)}）；"
+            f"零邻对批 {cs.get('either_zero_pair_batches', 0)}"
+        )
 
     if args.update_baseline or args.check_baseline or args.update_corpus:
         gp = GUARDRAILS

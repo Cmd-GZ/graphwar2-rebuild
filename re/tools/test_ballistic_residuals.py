@@ -149,6 +149,45 @@ class TestResiduals(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("assertions", run.stderr)
 
+    def test_counter_diag_validation_in_read_axis(self):
+        required = {(NAME, 0): (7, [41]), (NAME, 2): (7, [41])}
+        good_side = dict(
+            effect_slots=2,
+            readable_count=2,
+            valid_adjacent_pairs=1,
+            contiguous_pairs=1,
+            skip_count=0,
+            skips=[],
+            non_monotonic_count=0,
+            non_monotonic_pairs=[],
+            gap_skips=[],
+            gap_non_monotonic=[],
+            unreadable_fields=0,
+            unreadable_indices=[],
+        )
+        rows = [
+            {**record(0, False), "counter_diag": {"ours": good_side, "observed": good_side}},
+            {**record(2, True), "counter_diag": {"ours": good_side, "observed": good_side}},
+            *issues(),
+        ]
+        self.assertEqual(b.read_axis(rows, required, {SKIP}), sample()[1])
+        bad_unreadable = {
+            **good_side,
+            "effect_slots": 3,
+            "readable_count": 2,
+            "valid_adjacent_pairs": 0,
+            "contiguous_pairs": 0,
+            "gap_skips": [[10, 13]],
+            "unreadable_fields": 1,
+            "unreadable_indices": [1],
+        }
+        with self.assertRaises(ValueError):
+            b.read_axis(
+                [{**rows[0], "counter_diag": {"ours": good_side, "observed": bad_unreadable}}, *rows[1:]],
+                required,
+                {SKIP},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

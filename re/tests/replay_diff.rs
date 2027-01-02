@@ -783,3 +783,93 @@ fn replay_placement_uses_one_setup_across_batches() {
     assert!(placement_candidates(15., true).is_empty());
     assert!(placement_candidates(f64::NAN, true).is_empty());
 }
+
+#[test]
+fn counter_diag_reports_adjacent_pairs_skips_and_unreadable_fields() {
+    use gw2_rebuild::_scaffold::replaydiff::analyze_side_counters;
+
+    let policy = Policy::default();
+    let eff = |id_raw: &str| {
+        Msg::parse_wire(&format!(
+            r#"{{"EffectInfo":{{"effect_id":{id_raw},"pos_x":1.0,"pos_y":2.0,"effect_type":"ExplosionEffect","start_tick":7}}}}"#
+        ))
+        .unwrap()
+    };
+
+    // 1. Single readable ID -> 0 valid adjacent pairs explicitly reported.
+    let one = vec![eff("5")];
+    let v_one = compare_batch(&one, &one, &policy, 8);
+    assert!(v_one.counter_ok);
+    assert_eq!(v_one.counter_diag.ours.effect_slots, 1);
+    assert_eq!(v_one.counter_diag.ours.readable_count, 1);
+    assert_eq!(v_one.counter_diag.ours.valid_adjacent_pairs, 0);
+    assert_eq!(v_one.counter_diag.ours.contiguous_pairs, 0);
+    assert!(v_one.counter_diag.ours.skips.is_empty());
+    assert_eq!(v_one.counter_diag.ours.unreadable_fields, 0);
+
+    // 2. Contiguous +1 sequence -> 2 valid adjacent pairs, 2 contiguous, 0 skips.
+    let contig = vec![eff("10"), eff("11"), eff("12")];
+    let v_contig = compare_batch(&contig, &contig, &policy, 8);
+    assert!(v_contig.counter_ok);
+    assert_eq!(v_contig.counter_diag.observed.valid_adjacent_pairs, 2);
+    assert_eq!(v_contig.counter_diag.observed.contiguous_pairs, 2);
+    assert!(v_contig.counter_diag.observed.skips.is_empty());
+
+    // 3. Skipped ID (10 -> 13 -> 14) -> strictly increasing (counter_ok=true),
+    //    but skip (10, 13) is explicitly surfaced alongside contiguous (13, 14).
+    let skipped = vec![eff("10"), eff("13"), eff("14")];
+    let v_skip = compare_batch(&contig, &skipped, &policy, 8);
+    assert!(v_skip.counter_ok);
+    assert_eq!(v_skip.counter_diag.observed.valid_adjacent_pairs, 2);
+    assert_eq!(v_skip.counter_diag.observed.contiguous_pairs, 1);
+    assert_eq!(v_skip.counter_diag.observed.skips, vec![(10, 13)]);
+    assert_eq!(v_skip.counter_diag.observed.unreadable_fields, 0);
+
+    // 4. Unreadable field ("bad", null, -0, or missing effect_id on EffectInfo)
+    //    cannot silently inflate counter_ok or hide a jump/drop across the gap.
+    let unread_jump = vec![eff("10"), eff("\"bad\""), eff("13")];
+    let v_uj = compare_batch(&contig, &unread_jump, &policy, 8);
+    assert!(!v_uj.counter_ok, "unreadable effect_id must fail counter_ok");
+    assert_eq!(v_uj.counter_diag.observed.effect_slots, 3);
+    assert_eq!(v_uj.counter_diag.observed.readable_count, 2);
+    assert_eq!(v_uj.counter_diag.observed.valid_adjacent_pairs, 0);
+    assert_eq!(v_uj.counter_diag.observed.unreadable_fields, 1);
+    assert_eq!(v_uj.counter_diag.observed.unreadable_indices, vec![1]);
+    assert_eq!(v_uj.counter_diag.observed.gap_skips, vec![(10, 13)]);
+
+    let unread_drop = vec![eff("10"), eff("null"), eff("9")];
+    let v_ud = compare_batch(&contig, &unread_drop, &policy, 8);
+    assert!(!v_ud.counter_ok);
+    assert_eq!(v_ud.counter_diag.observed.unreadable_fields, 1);
+    assert_eq!(v_ud.counter_diag.observed.gap_non_monotonic, vec![(10, 9)]);
+
+    let missing_field = Msg::parse_wire(
+        r#"{"EffectInfo":{"pos_x":1.0,"pos_y":2.0,"effect_type":"ExplosionEffect","start_tick":7}}"#,
+    )
+    .unwrap();
+    let neg_zero = eff("-0");
+    let refs = [&missing_field, &neg_zero];
+    let d_bad = analyze_side_counters(&refs);
+    assert!(!d_bad.is_ok());
+    assert_eq!(d_bad.unreadable_fields, 2);
+    assert_eq!(d_bad.unreadable_indices, vec![0, 1]);
+
+    // 5. Non-monotonic adjacent pair (equal with distinct payload so it is not duplicate-collapsed, and decreasing).
+    let eff_at = |id_raw: &str, x: f64| {
+        Msg::parse_wire(&format!(
+            r#"{{"EffectInfo":{{"effect_id":{id_raw},"pos_x":{x:.1},"pos_y":2.0,"effect_type":"ExplosionEffect","start_tick":7}}}}"#
+        ))
+        .unwrap()
+    };
+    let nonmono = vec![eff_at("10", 1.0), eff_at("10", 2.0), eff_at("8", 3.0)];
+    let v_nm = compare_batch(&contig, &nonmono, &policy, 8);
+    assert!(!v_nm.counter_ok);
+    assert_eq!(v_nm.counter_diag.observed.valid_adjacent_pairs, 2);
+    assert_eq!(v_nm.counter_diag.observed.non_monotonic_pairs, vec![(10, 10), (10, 8)]);
+
+    // 6. JSON round-trip check.
+    let parsed: serde_json::Value = serde_json::from_str(&v_uj.counter_diag.to_json()).unwrap();
+    assert_eq!(parsed["observed"]["unreadable_fields"], 1);
+    assert_eq!(parsed["observed"]["unreadable_indices"], serde_json::json!([1]));
+    assert_eq!(parsed["observed"]["gap_skips"], serde_json::json!([[10, 13]]));
+}

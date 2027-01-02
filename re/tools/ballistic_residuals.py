@@ -263,9 +263,15 @@ def axis_inputs(records, expected, no_window):
 
 
 def read_axis(records, expected, no_window):
+    import r03_counter_audit as counter_audit
+
     table = {}
     for key, row in axis_inputs(records, expected, no_window).items():
         check(row["kind_seq_ok"] is True and row["counter_ok"] is True, "kinds or counter differ")
+        if "counter_diag" in row:
+            counter_audit.validate_counter_diag(
+                row["counter_diag"], row["counter_ok"], require_ok=True
+            )
         check(
             all(
                 type(row[k]) is int and row[k] == 0

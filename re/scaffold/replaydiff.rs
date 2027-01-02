@@ -1689,6 +1689,154 @@ impl Predictor {
 // 7. 逐条比对
 // ===========================================================================
 
+/// Per-side diagnostic summary for `effect_id` monotonicity and readability
+/// over the projected message slice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SideCounterDiag {
+    /// Total projected messages that are `EffectInfo` or carry an `effect_id` field.
+    pub effect_slots: usize,
+    /// Number of readable integer `effect_id` values.
+    pub readable_count: usize,
+    /// Consecutive readable adjacent pairs `(slot[i], slot[i+1])` with no intervening
+    /// unreadable slot.
+    pub valid_adjacent_pairs: usize,
+    /// Valid adjacent pairs with exact `+1` increment (`next - prev == 1`).
+    pub contiguous_pairs: usize,
+    /// Valid adjacent pairs with a skip (`next - prev > 1`), as `(prev, next)`.
+    pub skips: Vec<(i64, i64)>,
+    /// Valid adjacent pairs violating strict monotonicity (`next <= prev`), as `(prev, next)`.
+    pub non_monotonic_pairs: Vec<(i64, i64)>,
+    /// Readable-subsequence pairs spanning an unreadable slot with `next - prev > 1`.
+    pub gap_skips: Vec<(i64, i64)>,
+    /// Readable-subsequence pairs spanning an unreadable slot with `next <= prev`.
+    pub gap_non_monotonic: Vec<(i64, i64)>,
+    /// 0-based indices (in the projected side slice) of missing or non-integer `effect_id` slots.
+    pub unreadable_indices: Vec<usize>,
+    /// Number of missing or unreadable `effect_id` slots (`== unreadable_indices.len()`).
+    pub unreadable_fields: usize,
+}
+
+impl SideCounterDiag {
+    /// Strict monotonicity with zero missing/unreadable `effect_id` fields.
+    pub fn is_ok(&self) -> bool {
+        self.unreadable_fields == 0
+            && self.non_monotonic_pairs.is_empty()
+            && self.gap_non_monotonic.is_empty()
+    }
+
+    pub fn to_json(&self) -> String {
+        let fmt_pairs = |ps: &[(i64, i64)]| -> String {
+            ps.iter()
+                .map(|(a, b)| format!("[{a},{b}]"))
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let unread_idx = self
+            .unreadable_indices
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            concat!(
+                "{{\"effect_slots\":{},\"readable_count\":{},\"valid_adjacent_pairs\":{},",
+                "\"contiguous_pairs\":{},\"skip_count\":{},\"skips\":[{}],",
+                "\"non_monotonic_count\":{},\"non_monotonic_pairs\":[{}],",
+                "\"gap_skips\":[{}],\"gap_non_monotonic\":[{}],",
+                "\"unreadable_fields\":{},\"unreadable_indices\":[{}]}}"
+            ),
+            self.effect_slots,
+            self.readable_count,
+            self.valid_adjacent_pairs,
+            self.contiguous_pairs,
+            self.skips.len(),
+            fmt_pairs(&self.skips),
+            self.non_monotonic_pairs.len(),
+            fmt_pairs(&self.non_monotonic_pairs),
+            fmt_pairs(&self.gap_skips),
+            fmt_pairs(&self.gap_non_monotonic),
+            self.unreadable_fields,
+            unread_idx,
+        )
+    }
+}
+
+/// Combined two-sided `effect_id` counter diagnostics for a batch.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CounterDiag {
+    pub ours: SideCounterDiag,
+    pub observed: SideCounterDiag,
+}
+
+impl CounterDiag {
+    pub fn is_ok(&self) -> bool {
+        self.ours.is_ok() && self.observed.is_ok()
+    }
+
+    pub fn to_json(&self) -> String {
+        format!(
+            "{{\"ours\":{},\"observed\":{}}}",
+            self.ours.to_json(),
+            self.observed.to_json(),
+        )
+    }
+}
+
+/// Analyze `effect_id` readability, adjacent pairs, skips, and monotonicity on one projected side.
+pub fn analyze_side_counters(ms: &[&Msg]) -> SideCounterDiag {
+    let mut diag = SideCounterDiag::default();
+    let mut prev_slot: Option<Option<i64>> = None;
+    let mut last_readable: Option<i64> = None;
+
+    for (idx, m) in ms.iter().enumerate() {
+        let is_effect_slot = m.kind == "EffectInfo" || m.get("effect_id").is_some();
+        if !is_effect_slot {
+            continue;
+        }
+        diag.effect_slots += 1;
+        let parsed = m.get("effect_id").and_then(|val| {
+            if val.raw == "-0" {
+                None
+            } else {
+                val.as_i64()
+            }
+        });
+        match parsed {
+            Some(id) => {
+                diag.readable_count += 1;
+                if let Some(Some(prev)) = prev_slot {
+                    diag.valid_adjacent_pairs += 1;
+                    let delta = id.saturating_sub(prev);
+                    if delta == 1 {
+                        diag.contiguous_pairs += 1;
+                    } else if delta > 1 {
+                        diag.skips.push((prev, id));
+                    } else {
+                        diag.non_monotonic_pairs.push((prev, id));
+                    }
+                } else if matches!(prev_slot, Some(None)) {
+                    if let Some(prev) = last_readable {
+                        let delta = id.saturating_sub(prev);
+                        if delta > 1 {
+                            diag.gap_skips.push((prev, id));
+                        } else if delta <= 0 {
+                            diag.gap_non_monotonic.push((prev, id));
+                        }
+                    }
+                }
+                last_readable = Some(id);
+                prev_slot = Some(Some(id));
+            }
+            None => {
+                diag.unreadable_indices.push(idx);
+                diag.unreadable_fields += 1;
+                prev_slot = Some(None);
+            }
+        }
+    }
+    diag
+}
+
 /// 一批的比对结论。
 #[derive(Debug, Clone, Default)]
 pub struct BatchVerdict {
@@ -1700,8 +1848,10 @@ pub struct BatchVerdict {
     pub order_ok: bool,
     /// 块种类序列是否相同
     pub kind_seq_ok: bool,
-    /// 我方 effect_id / 回放 effect_id 是否都严格递增（结构不变量）
+    /// 我方 effect_id / 回放 effect_id 是否全部可读且严格递增（结构不变量）
     pub counter_ok: bool,
+    /// 分侧特效号诊断：有效相邻对、连续递增、跳号、非单调与不可读字段
+    pub counter_diag: CounterDiag,
     /// 回放里有、我方不产 ⇒ 排除并计数（不是分歧）
     pub unproduced: usize,
     /// 我方产出、回放不记 ⇒ 排除并计数
@@ -1860,17 +2010,21 @@ pub fn compare_batch(ours: &[Msg], observed: &[Msg], policy: &Policy, max_diffs:
         }
     }
 
-    // 投影后分侧取值，缺失或无法转换的项不进入序列。少于两个值时没有可比邻对。
-    let counter_seq = |ms: &[&Msg]| -> Vec<i64> {
-        ms.iter().filter_map(|m| m.get_i64("effect_id")).collect()
+    // 投影后分侧核查 effect_id：另报有效相邻对、跳号与不可读字段；
+    // 不可读字段或非单调均置 counter_ok = false，防止缺字段静默抬高通过率。
+    v.counter_diag = CounterDiag {
+        ours: analyze_side_counters(&own),
+        observed: analyze_side_counters(&obs),
     };
-    let cs_obs = counter_seq(&obs);
-    let cs_our = counter_seq(&own);
-    let strict_inc = |s: &[i64]| s.windows(2).all(|w| w[1] > w[0]);
-    if !strict_inc(&cs_obs) || !strict_inc(&cs_our) {
-        v.counter_ok = false;
-    }
-    if let (Some(a), Some(b)) = (cs_obs.first(), cs_our.first()) {
+    v.counter_ok = v.counter_diag.is_ok();
+    let first_readable = |ms: &[&Msg]| -> Option<i64> {
+        ms.iter().find_map(|m| {
+            m.get("effect_id").and_then(|val| {
+                if val.raw == "-0" { None } else { val.as_i64() }
+            })
+        })
+    };
+    if let (Some(a), Some(b)) = (first_readable(&obs), first_readable(&own)) {
         v.effect_offset = Some(a - b);
     }
 
@@ -2074,6 +2228,15 @@ pub struct FileReport {
     pub order_ok: usize,
     pub kind_seq_ok: usize,
     pub counter_ok: usize,
+    pub counter_ours_valid_pairs: usize,
+    pub counter_obs_valid_pairs: usize,
+    pub counter_ours_contiguous_pairs: usize,
+    pub counter_obs_contiguous_pairs: usize,
+    pub counter_ours_skips: usize,
+    pub counter_obs_skips: usize,
+    pub counter_ours_unreadable: usize,
+    pub counter_obs_unreadable: usize,
+    pub counter_zero_pair_batches: usize,
     /// 回放里有、我方不产的消息条数（按 kind/effect_type 分）
     pub unproduced: std::collections::BTreeMap<String, usize>,
     pub collapsed: usize,
@@ -2111,6 +2274,8 @@ impl FileReport {
             || self.order_ok != self.scored_batches
             || self.kind_seq_ok != self.scored_batches
             || self.counter_ok != self.scored_batches
+            || self.counter_ours_unreadable != 0
+            || self.counter_obs_unreadable != 0
             || self.deaths_ok != self.deaths_checked
             || self.destroy_ok != self.destroy_checked
     }
@@ -2140,6 +2305,15 @@ impl CorpusReport {
             t.order_ok += f.order_ok;
             t.kind_seq_ok += f.kind_seq_ok;
             t.counter_ok += f.counter_ok;
+            t.counter_ours_valid_pairs += f.counter_ours_valid_pairs;
+            t.counter_obs_valid_pairs += f.counter_obs_valid_pairs;
+            t.counter_ours_contiguous_pairs += f.counter_ours_contiguous_pairs;
+            t.counter_obs_contiguous_pairs += f.counter_obs_contiguous_pairs;
+            t.counter_ours_skips += f.counter_ours_skips;
+            t.counter_obs_skips += f.counter_obs_skips;
+            t.counter_ours_unreadable += f.counter_ours_unreadable;
+            t.counter_obs_unreadable += f.counter_obs_unreadable;
+            t.counter_zero_pair_batches += f.counter_zero_pair_batches;
             t.collapsed += f.collapsed;
             t.invalid_json += f.invalid_json;
             t.deaths_checked += f.deaths_checked;
@@ -2258,6 +2432,15 @@ pub struct Totals {
     pub order_ok: usize,
     pub kind_seq_ok: usize,
     pub counter_ok: usize,
+    pub counter_ours_valid_pairs: usize,
+    pub counter_obs_valid_pairs: usize,
+    pub counter_ours_contiguous_pairs: usize,
+    pub counter_obs_contiguous_pairs: usize,
+    pub counter_ours_skips: usize,
+    pub counter_obs_skips: usize,
+    pub counter_ours_unreadable: usize,
+    pub counter_obs_unreadable: usize,
+    pub counter_zero_pair_batches: usize,
     pub collapsed: usize,
     pub invalid_json: usize,
     pub deaths_checked: usize,
@@ -2439,6 +2622,19 @@ pub fn run_file(path: &std::path::Path, policy: &Policy, max_diffs: usize) -> Fi
         }
         if v.counter_ok {
             rep.counter_ok += 1;
+        }
+        rep.counter_ours_valid_pairs += v.counter_diag.ours.valid_adjacent_pairs;
+        rep.counter_obs_valid_pairs += v.counter_diag.observed.valid_adjacent_pairs;
+        rep.counter_ours_contiguous_pairs += v.counter_diag.ours.contiguous_pairs;
+        rep.counter_obs_contiguous_pairs += v.counter_diag.observed.contiguous_pairs;
+        rep.counter_ours_skips += v.counter_diag.ours.skips.len();
+        rep.counter_obs_skips += v.counter_diag.observed.skips.len();
+        rep.counter_ours_unreadable += v.counter_diag.ours.unreadable_fields;
+        rep.counter_obs_unreadable += v.counter_diag.observed.unreadable_fields;
+        if v.counter_diag.ours.valid_adjacent_pairs == 0
+            || v.counter_diag.observed.valid_adjacent_pairs == 0
+        {
+            rep.counter_zero_pair_batches += 1;
         }
         if mode == crate::graphwar_path_calculator::Mode::Ode {
             rep.batches_diffeq += 1;
