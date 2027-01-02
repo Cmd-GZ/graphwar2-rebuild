@@ -87,15 +87,44 @@ fn two_subscriptions_and_their_tags() {
     assert_eq!(Event::EntityRemoved.wire_tag(), 14);
     assert_eq!(Event::EntityEffectInfo.wire_tag(), 56);
 
-    let (owner, handler, _queue) = bound();
-    assert_eq!(
-        handler.subscribers(),
-        [("entity_removed_event", 1), ("new_connection_event", 1)]
-    );
+    let (owner, mut handler, queue) = bound();
     assert_eq!(Rc::weak_count(&owner), 3);
-    assert_eq!(handler.subscriber_count("new_connection_event"), 1);
-    assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
-    assert_eq!(handler.subscribers().len(), 2);
+    #[cfg(not(feature = "player-build"))]
+    {
+        assert_eq!(
+            handler.subscribers(),
+            [("entity_removed_event", 1), ("new_connection_event", 1)]
+        );
+        assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+        assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
+        assert_eq!(handler.subscribers().len(), 2);
+    }
+    #[cfg(feature = "player-build")]
+    {
+        owner.borrow_mut().set_entity_effect(77, EffectType::Spark);
+        let _ = queue.borrow_mut().get_event();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_clone = seen.clone();
+        handler.subscribe_to_event(
+            "entity_effect_info_event",
+            Box::new(move |ev| seen_clone.borrow_mut().push(ev.clone())),
+        );
+        queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+                connection_id: 1,
+            }));
+        handler.process_events();
+        assert_eq!(seen.take(), [info(77, EffectType::Spark)]);
+        queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: 77,
+            }));
+        handler.process_events();
+        assert_eq!(owner.borrow().get_entity_effect(77), None);
+    }
+    let _ = (&mut handler, &queue);
     let weak = Rc::downgrade(&owner);
     drop(owner);
     assert!(weak.upgrade().is_none());

@@ -24,6 +24,8 @@ fn bound() -> (
 #[test]
 fn two_subscriptions() {
     let (manager, mut handler, queue) = bound();
+    assert_eq!(Rc::weak_count(&manager), 3);
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(
         handler.subscribers(),
         [("entity_removed_event", 1), ("new_connection_event", 1)]
@@ -63,14 +65,53 @@ fn two_subscriptions() {
 
 #[test]
 fn tags_match_the_event_table() {
-    for (name, event, tag) in [
-        ("new_connection_event", Event::NewConnection, 5),
-        ("entity_removed_event", Event::EntityRemoved, 14),
-        ("rank_request_event", Event::RankRequest, 66),
-        ("rank_info_event", Event::RankInfo, 67),
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    for (name, event, tag, payload) in [
+        (
+            "new_connection_event",
+            Event::NewConnection,
+            5,
+            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 1 }),
+        ),
+        (
+            "entity_removed_event",
+            Event::EntityRemoved,
+            14,
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 1 }),
+        ),
+        (
+            "rank_request_event",
+            Event::RankRequest,
+            66,
+            GraphwarEvent::RankRequest(ge::RankRequestEvent {
+                entity_id: 1,
+                rank: Some(0),
+            }),
+        ),
+        (
+            "rank_info_event",
+            Event::RankInfo,
+            67,
+            GraphwarEvent::RankInfo(ge::RankInfoEvent {
+                entity_id: 1,
+                rank: Some(0),
+            }),
+        ),
     ] {
+        #[cfg(not(feature = "player-build"))]
         assert_eq!(Event::from_dispatch_name(name), Some(event));
         assert_eq!(event as u16, tag);
+        assert_eq!(payload.event(), event);
+        let seen = observed.clone();
+        handler.subscribe_to_event(
+            name,
+            Box::new(move |ev| seen.borrow_mut().push((name, ev.event()))),
+        );
+        queue.borrow_mut().add_event(payload);
+        handler.process_events();
+        assert_eq!(observed.take(), [(name, event)]);
     }
 }
 

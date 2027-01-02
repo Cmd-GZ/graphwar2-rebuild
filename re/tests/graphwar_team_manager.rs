@@ -55,6 +55,7 @@ fn pick_team_is_the_fewer_side() {
             assert_eq!(counts(&table), (usize::from(team1), usize::from(team2)));
             assert!(data.try_lock().is_ok());
             assert!(take(&queue).is_empty());
+            #[cfg(not(feature = "player-build"))]
             assert_eq!(
                 GraphwarTeamManager::pick_team_from(bytes),
                 want,
@@ -176,15 +177,51 @@ fn events_match_the_project_event_table() {
 
 #[test]
 fn subscription_names_are_self_consistent() {
-    let (manager, handler, _) = bound();
-    let subscriptions = handler.subscribers();
-    assert_eq!(
-        subscriptions,
-        [("entity_removed_event", 1), ("new_connection_event", 1)]
-    );
-    for (name, _) in subscriptions {
-        assert_eq!(name.len(), 20);
+    let (manager, mut handler, queue) = bound();
+    assert_eq!(Rc::weak_count(&manager), 3);
+    #[cfg(not(feature = "player-build"))]
+    {
+        let subscriptions = handler.subscribers();
+        assert_eq!(
+            subscriptions,
+            [("entity_removed_event", 1), ("new_connection_event", 1)]
+        );
+        for (name, _) in subscriptions {
+            assert_eq!(name.len(), 20);
+        }
     }
+    #[cfg(feature = "player-build")]
+    {
+        manager.borrow_mut().add_to_team(77, GraphwarTeam::Team2);
+        let _ = take(&queue);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_clone = seen.clone();
+        handler.subscribe_to_event(
+            "team_info_event",
+            Box::new(move |ev| seen_clone.borrow_mut().push(ev.clone())),
+        );
+        queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+                connection_id: 1,
+            }));
+        handler.process_events();
+        assert_eq!(
+            seen.take(),
+            [GraphwarEvent::TeamInfo(ge::TeamInfoEvent {
+                entity_id: 77,
+                team: GraphwarTeam::Team2,
+            })]
+        );
+        queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: 77,
+            }));
+        handler.process_events();
+        assert_eq!(manager.borrow().get_team(77), None);
+    }
+    let _ = (&mut handler, &queue);
     let weak = Rc::downgrade(&manager);
     drop(manager);
     assert!(weak.upgrade().is_none());

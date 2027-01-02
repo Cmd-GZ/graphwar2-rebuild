@@ -36,12 +36,46 @@ fn two_subscriptions_are_the_20_byte_names() {
         assert_eq!(s.len(), 20, "{} 的长度不是 20", s);
     }
 
-    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::default();
-    let bound = GraphwarTargetManager::new(&mut handler, Default::default(), Default::default());
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::new(queue.clone());
+    let bound = GraphwarTargetManager::new(&mut handler, queue.clone(), Default::default());
     assert_eq!(std::rc::Rc::weak_count(&bound), 3);
-    assert_eq!(handler.subscriber_count("new_connection_event"), 1);
-    assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
-    assert_eq!(handler.subscribers().len(), 2);
+    #[cfg(not(feature = "player-build"))]
+    {
+        assert_eq!(handler.subscriber_count("new_connection_event"), 1);
+        assert_eq!(handler.subscriber_count("entity_removed_event"), 1);
+        assert_eq!(handler.subscribers().len(), 2);
+    }
+    #[cfg(feature = "player-build")]
+    {
+        bound.borrow_mut().add_target(77);
+        let _ = queue.borrow_mut().get_event();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_clone = seen.clone();
+        handler.subscribe_to_event(
+            "target_info_event",
+            Box::new(move |ev| seen_clone.borrow_mut().push(ev.clone())),
+        );
+        queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+                connection_id: 1,
+            }));
+        handler.process_events();
+        assert_eq!(
+            seen.take(),
+            [GraphwarEvent::TargetInfo(ge::TargetInfoEvent {
+                target_id: 77
+            })]
+        );
+        queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent {
+                entity_id: 77,
+            }));
+        handler.process_events();
+        assert!(!bound.borrow().contains(77));
+    }
 }
 
 #[test]
@@ -50,10 +84,26 @@ fn tags_match_the_event_table() {
     assert_eq!(Event::TargetInfo.wire_tag(), 23);
     assert_eq!(Event::NewConnection.wire_tag(), 5);
     // 分派名字也要对得上（`0x3d38f0` 的表）。
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(
         Event::from_dispatch_name("target_info_event"),
         Some(Event::TargetInfo)
     );
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = graphwar_event_handler::GraphwarEventHandler::new(queue.clone());
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let seen_clone = seen.clone();
+    handler.subscribe_to_event(
+        "target_info_event",
+        Box::new(move |ev| seen_clone.borrow_mut().push(ev.event())),
+    );
+    queue
+        .borrow_mut()
+        .add_event(GraphwarEvent::TargetInfo(ge::TargetInfoEvent {
+            target_id: 1,
+        }));
+    handler.process_events();
+    assert_eq!(seen.take(), [Event::TargetInfo]);
 }
 
 #[test]

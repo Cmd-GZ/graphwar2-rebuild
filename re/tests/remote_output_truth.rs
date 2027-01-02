@@ -87,14 +87,49 @@ fn check_probe() {
     assert!(host.connection_removed_logs.is_empty() && host.unhandled_events.is_empty());
 }
 
-// Only default upstream arms are used. No listener or client socket is opened.
+fn default_game_info() -> gw2_rebuild::graphwar_game_info::GameInfo {
+    use gw2_rebuild::graphwar_mode_manager::{AxisMode, FunctionMode, TimeMode};
+    use gw2_rebuild::graphwar_turn_manager::TurnMode;
+    gw2_rebuild::graphwar_game_info::GameInfo {
+        room_name: String::new(),
+        game_state: GraphwarGameState::Disconnected,
+        current_player_count: 0,
+        address: (std::net::Ipv6Addr::UNSPECIFIED, 0).into(),
+        axis_mode: AxisMode::EveryUnit,
+        function_mode: FunctionMode::NormalFunction,
+        turn_mode: TurnMode::SequentialTurns,
+        time_mode: TimeMode::Timer1m,
+        locked: false,
+    }
+}
+
+#[cfg(feature = "player-build")]
+fn loopback_tcp_pair() -> (std::net::TcpStream, std::net::TcpStream) {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let tx = std::net::TcpStream::connect(addr).unwrap();
+    let (rx, _) = listener.accept().unwrap();
+    (tx, rx)
+}
+
+// Only default upstream arms are used. No remote host socket is opened.
 fn dispatch(rows: &[Row]) {
-    let server = GameServerData::new(Default::default(), Default::default());
+    let server = GameServerData::new(
+        Default::default(),
+        std::sync::Arc::new(std::sync::Mutex::new(default_game_info())),
+    );
     let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
     client.event_handler.process_events();
     assert!(client.event_queue.borrow().is_empty());
     let state = client.get_module::<GraphwarGameStateManager>();
+    #[cfg(not(feature = "player-build"))]
     let mut reply = Vec::new();
+    #[cfg(feature = "player-build")]
+    let (mut reply, mut reply_rx) = {
+        let (tx, rx) = loopback_tcp_pair();
+        rx.set_nonblocking(true).unwrap();
+        (tx, rx)
+    };
     let mut counts = [0; 3];
     println!("\n--remote-begin--");
     for row in rows {
@@ -108,7 +143,16 @@ fn dispatch(rows: &[Row]) {
                 &server.event_queue,
                 &Rc::downgrade(&server.modules),
             );
+            #[cfg(not(feature = "player-build"))]
             assert!(server.event_queue.borrow().is_empty() && reply.is_empty());
+            #[cfg(feature = "player-build")]
+            {
+                use std::io::Read;
+                assert!(server.event_queue.borrow().is_empty());
+                let mut byte = [0u8; 1];
+                let err = reply_rx.read(&mut byte).unwrap_err();
+                assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+            }
             counts[0] += 1;
             continue;
         }
@@ -191,6 +235,7 @@ fn remote_prints_preserve_tag_niches_and_optional_reason() {
 }
 
 // Timings and write boundaries come from empty_request_platforms.py.
+#[cfg(not(feature = "player-build"))]
 #[test]
 fn tick_reply_writes_keep_the_clock_and_release_its_borrow() {
     use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
@@ -266,4 +311,60 @@ fn tick_reply_writes_keep_the_clock_and_release_its_borrow() {
             assert_eq!(bytes, expected, "tick {current_tick}, offset {offset}");
         }
     }
+}
+
+// Under `player-build`, `handle_client_remote_event` binds directly to `TcpStream`.
+// Verify exact framed replies and released clock borrows over a live loopback socket.
+#[cfg(feature = "player-build")]
+#[test]
+fn tick_reply_writes_keep_the_clock_and_release_its_borrow() {
+    use gw2_rebuild::graphwar_tick_handler::GraphwarTickHandler;
+    use std::io::Read;
+    use std::time::Duration;
+
+    let mut client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+    client.event_handler.process_events();
+    let modules = Rc::downgrade(&client.modules);
+    let clock = Rc::downgrade(&client.get_module::<GraphwarTickHandler>());
+    let (mut writer, mut reader) = loopback_tcp_pair();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+
+    for current_tick in [0u32, 12345, 7, 42, 100, 999, u32::MAX] {
+        GraphwarRemoteEventHandler::handle_server_remote_event(
+            GraphwarEvent::TickReply(ge::TickReplyEvent { current_tick }),
+            &client.event_queue,
+            &modules,
+        );
+        GraphwarRemoteEventHandler::handle_client_remote_event(
+            10,
+            GraphwarEvent::TickRequest(ge::TickRequestEvent {}),
+            &mut writer,
+            &client.event_queue,
+            &modules,
+        );
+        assert_eq!(clock.strong_count(), 1);
+        assert!(clock.upgrade().unwrap().try_borrow_mut().is_ok());
+        assert!(client.event_queue.borrow().is_empty());
+
+        let body = format!(r#"{{"TickReply":{{"current_tick":{current_tick}}}}}"#);
+        let prefix = u16::try_from(body.len()).unwrap().to_be_bytes();
+        let mut expected = Vec::with_capacity(2 + body.len());
+        expected.extend_from_slice(&prefix);
+        expected.extend_from_slice(body.as_bytes());
+        let mut actual = vec![0u8; expected.len()];
+        reader.read_exact(&mut actual).unwrap();
+        assert_eq!(actual, expected, "tick {current_tick}");
+    }
+    drop(reader);
+    GraphwarRemoteEventHandler::handle_client_remote_event(
+        10,
+        GraphwarEvent::TickRequest(ge::TickRequestEvent {}),
+        &mut writer,
+        &client.event_queue,
+        &modules,
+    );
+    assert_eq!(clock.strong_count(), 1);
+    assert!(clock.upgrade().unwrap().try_borrow_mut().is_ok());
 }

@@ -53,10 +53,12 @@ sys.path.insert(0, str(HERE))
 from build_client import stage_views  # noqa: E402
 from client_assets import stage_sounds, verify_sounds  # noqa: E402
 from extract_assets import prepare_assets  # noqa: E402
+from ref_paths import resolve_reference_dir  # noqa: E402
 from xvfb_screen import screen_args  # noqa: E402
 
-GAME_DIR = REPO_ROOT / '.reference/game'
-GODOT_BIN = REPO_ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
+REF_DIR = resolve_reference_dir(REPO_ROOT)
+GAME_DIR = REF_DIR / 'game'
+GODOT_BIN = REF_DIR / 'godot/Godot_v4.7.2-stable_linux.x86_64'
 ORIG_SO_SHA256 = '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187'
 PCK_SHA256 = '24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a'
 OUT = RE_ROOT / 'fixtures/dual_end_pilot_truth.jsonl'
@@ -633,16 +635,16 @@ def build_cargo_env(target_dir: Path) -> dict[str, str]:
     env = os.environ.copy()
     env['CARGO_TARGET_DIR'] = str(target_dir)
     if not env.get('CARGO_HOME'):
-        cargo_home = REPO_ROOT / '.reference/cargo-home'
+        cargo_home = REF_DIR / 'cargo-home'
         if cargo_home.is_dir():
             env['CARGO_HOME'] = str(cargo_home)
     if not env.get('RUSTUP_HOME'):
-        rustup_home = REPO_ROOT / '.reference/rustup'
+        rustup_home = REF_DIR / 'rustup'
         if rustup_home.is_dir():
             env['RUSTUP_HOME'] = str(rustup_home)
     toolchain_bin = (
-        REPO_ROOT
-        / '.reference/rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin'
+        REF_DIR
+        / 'rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin'
     )
     if toolchain_bin.is_dir():
         path = env.get('PATH', '')

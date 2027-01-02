@@ -58,15 +58,42 @@ fn effect_type_codes_are_declaration_order() {
 
 #[test]
 fn subscription_is_tick_event() {
-    let mut handler = gw2_rebuild::graphwar_event_handler::GraphwarEventHandler::default();
-    let bound = GraphwarEffectManager::new(&mut handler, Default::default(), Default::default());
-    assert_eq!(std::rc::Rc::weak_count(&bound), 2);
-    assert_eq!(handler.subscriber_count("tick_event"), 1);
-    assert_eq!(handler.subscribers(), [("tick_event", 1)]);
     #[cfg(not(feature = "player-build"))]
     {
+        let queue = Queue::default();
+        let mut handler = GraphwarEventHandler::new(queue.clone());
+        let bound = GraphwarEffectManager::new(&mut handler, queue, Default::default());
+        assert_eq!(std::rc::Rc::weak_count(&bound), 2);
+        assert_eq!(handler.subscriber_count("tick_event"), 1);
+        assert_eq!(handler.subscribers(), [("tick_event", 1)]);
         assert_eq!(GraphwarEffectManager::SUBSCRIPTION.len(), 10);
         assert_eq!(GraphwarEffectManager::SUBSCRIPTION, "tick_event");
+    }
+    #[cfg(feature = "player-build")]
+    {
+        let client = GraphwarGameClient::new((std::net::Ipv6Addr::LOCALHOST, 0).into(), None);
+        let clock = client.get_module::<GraphwarTickHandler>();
+        let queue = Queue::default();
+        let mut handler = GraphwarEventHandler::new(queue.clone());
+        let bound = GraphwarEffectManager::new(
+            &mut handler,
+            queue.clone(),
+            Rc::downgrade(&client.modules),
+        );
+        assert_eq!(std::rc::Rc::weak_count(&bound), 2);
+        bound
+            .borrow_mut()
+            .add_effect(901, [0.0, 0.0], EffectType::Death, 100);
+        let _ = queue.borrow_mut().get_event();
+        assert_eq!(bound.borrow().len(), 1);
+        clock.borrow_mut().current_tick = 100 + EFFECT_LIFETIME_TICKS;
+        queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::Tick(events::TickEvent {
+                current_tick: 100 + EFFECT_LIFETIME_TICKS,
+            }));
+        handler.process_events();
+        assert!(bound.borrow().is_empty());
     }
 }
 

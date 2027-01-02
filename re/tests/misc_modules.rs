@@ -698,7 +698,8 @@ mod config_campaign_tests {
         get_level_as_int, CampaignProgress, CAMPAIGN_LEVEL_COUNT,
     };
     use gw2_rebuild::graphwar_event::{Event, GameInfoEvent, GraphwarEvent};
-    use gw2_rebuild::_scaffold::events::{GameInfo, GAME_INFO_FIELDS, GAME_INFO_FIELD_COUNT};
+    #[cfg(not(feature = "player-build"))]
+    use gw2_rebuild::_scaffold::events::{GAME_INFO_FIELDS, GAME_INFO_FIELD_COUNT};
 
     // PlayerConfig 状态/保存验收已迁到 tests/player_config_truth.rs，
     // 真值由原版机器码产生；不再断言旧的解锁集合与自建文本协议。
@@ -725,12 +726,28 @@ mod config_campaign_tests {
 
     #[test]
     fn game_info_has_nine_fields_and_the_lan_tag() {
-        assert_eq!(GAME_INFO_FIELD_COUNT, 9);
-        assert_eq!(GAME_INFO_FIELDS.len(), 9);
-        assert_eq!(GAME_INFO_FIELDS[0], "room_name");
-        let event = GraphwarEvent::GameInfo(GameInfoEvent {
-            game_info: GameInfo::default(),
-        });
+        #[cfg(not(feature = "player-build"))]
+        {
+            assert_eq!(GAME_INFO_FIELD_COUNT, 9);
+            assert_eq!(GAME_INFO_FIELDS.len(), 9);
+            assert_eq!(GAME_INFO_FIELDS[0], "room_name");
+        }
+        let game_info = gw2_rebuild::graphwar_game_info::GameInfo {
+            room_name: String::new(),
+            game_state: gw2_rebuild::graphwar_game_state_manager::GraphwarGameState::Disconnected,
+            current_player_count: 0,
+            address: (std::net::Ipv6Addr::UNSPECIFIED, 0).into(),
+            axis_mode: gw2_rebuild::graphwar_mode_manager::AxisMode::EveryUnit,
+            function_mode: gw2_rebuild::graphwar_mode_manager::FunctionMode::NormalFunction,
+            turn_mode: gw2_rebuild::graphwar_turn_manager::TurnMode::SequentialTurns,
+            time_mode: gw2_rebuild::graphwar_mode_manager::TimeMode::Timer1m,
+            locked: false,
+        };
+        let encoded = serde_json::to_value(&game_info).unwrap();
+        let fields = encoded.as_object().unwrap();
+        assert_eq!(fields.len(), 9);
+        assert!(fields.contains_key("room_name"));
+        let event = GraphwarEvent::GameInfo(GameInfoEvent { game_info });
         assert_eq!(event.event(), Event::GameInfo);
         assert_eq!(event.event() as u16, 62);
         assert_eq!(event.event().wire_tag(), 62);

@@ -215,7 +215,9 @@ fn subscription_names_are_self_consistent() {
     }
     assert_eq!(Event::SoldierInfo.wire_tag(), 15, "soldier_info_event");
     assert_eq!(Event::EntityRemoved.wire_tag(), 14, "entity_removed_event");
-    let (owner, handler, queue) = bound();
+    let (owner, mut handler, queue) = bound();
+    assert_eq!(Rc::weak_count(&owner), 3);
+    #[cfg(not(feature = "player-build"))]
     assert_eq!(
         handler.subscribers(),
         [("entity_removed_event", 1), ("new_connection_event", 1)]
@@ -240,6 +242,32 @@ fn subscription_names_are_self_consistent() {
             player_id: 350,
         })]
     );
+    #[cfg(feature = "player-build")]
+    {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let seen_clone = seen.clone();
+        handler.subscribe_to_event(
+            "soldier_info_event",
+            Box::new(move |ev| seen_clone.borrow_mut().push(ev.clone())),
+        );
+        queue
+            .borrow_mut()
+            .add_event(GraphwarEvent::NewConnection(ge::NewConnectionEvent {
+                connection_id: 1,
+            }));
+        handler.process_events();
+        assert_eq!(
+            seen.take(),
+            [GraphwarEvent::SoldierInfo(ge::SoldierInfoEvent {
+                soldier_id: 2001,
+                player_id: 350,
+            })]
+        );
+        queue.borrow_mut().add_event(removed(2001));
+        handler.process_events();
+        assert_eq!(owner.borrow().get_soldier_owner(2001), None);
+    }
+    let _ = &mut handler;
     let weak = Rc::downgrade(&owner);
     drop(owner);
     assert!(weak.upgrade().is_none());

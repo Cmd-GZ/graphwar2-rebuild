@@ -102,6 +102,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)                 # re/
 REPO_ROOT = os.path.dirname(ROOT)            # repository root
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+from pathlib import Path  # noqa: E402
+from ref_paths import resolve_reference_dir  # noqa: E402
+
+REF_DIR = str(resolve_reference_dir(Path(REPO_ROOT)))
 
 
 def _find_upstream():
@@ -123,6 +129,8 @@ def _find_upstream():
     for _ in range(4):
         d = os.path.dirname(d)
         cands.append(d)
+    cands.append(os.path.join(REF_DIR, "upstream"))
+    cands.append(os.path.join(REF_DIR, "game"))
     for c in cands:
         if not c:
             continue
@@ -146,7 +154,7 @@ AUDIT_PATH = os.path.join(ROOT, "fixtures", "module_denom_audit.tsv")
 # 模块清单的主证据：**未 strip** 的 Android 2.0.60（与逆向目标同版本）。
 # 它不是必需的输入（Linux 那两份才是），缺失时模块自校验 SKIP 并警告。
 ANDROID_SO = (os.environ.get("MODULE_DENOM_ANDROID")
-              or os.path.join(REPO_ROOT, ".reference", "steam", "android-2.0.60",
+              or os.path.join(REF_DIR, "steam", "android-2.0.60",
                               "libgraphwarrust.so"))
 
 TOOL_VERSION = "2"      # 2 = 模块分母改由未 strip 符号表定（78 → 82）+ sym_funcs 列
@@ -1186,10 +1194,16 @@ def module_denominator_audit(rows, loc_lit, android=None, legacy=None):
                    n_union=None)
     summary["n_union"] = len(set(android) | d24)
 
+    android_rel = os.path.relpath(ANDROID_SO, REPO_ROOT)
+    if android_rel.startswith(".."):
+        ref_parent = os.path.dirname(REF_DIR)
+        cand_rel = os.path.relpath(ANDROID_SO, ref_parent)
+        if not cand_rel.startswith(".."):
+            android_rel = cand_rel
     head = [
         "# module_denom_audit.tsv —— 模块分母三方差集表（T112；模块 78 → %d）" % len(android),
         "# 口径/判据/正负对照：fixtures/module_denom_plan.txt（§A 判据、§B 正对照、§C 负对照）",
-        "# 主证据：%s（arm64 2.0.60，`.symtab` 未 strip）" % os.path.relpath(ANDROID_SO, REPO_ROOT),
+        "# 主证据：%s（arm64 2.0.60，`.symtab` 未 strip）" % android_rel,
         "# 旁证：docs/02 §8 A 表的 78 个名字（Linux 2.0.50，仅 FUNC；含 OBJECT 的 79 项另见 fixtures/jul24_modules.tsv）",
         "# 列：module | android=J1'（任意路径出现）| matrix=矩阵 scope | src_top=src/<模块> 顶层同名文件"
         " | verdict=判定 | android_j1=J1 定义路径的 FUNC/OBJECT 条数"

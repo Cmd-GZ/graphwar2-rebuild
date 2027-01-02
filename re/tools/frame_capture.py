@@ -90,11 +90,20 @@ def _find_repo():
 
 
 def _find_external():
-    """外部件（原版三件套 / 冻结回放 / 引擎）所在的树：从脚本位置向上找 `.reference/`。
+    """外部件（原版三件套 / 冻结回放 / 引擎）所在的树：优先查本树或 git common-dir `.reference/`。
 
-    主 checkout 与 `git worktree` 共享同一份 `.reference/`（工作树里通常没有，就向上走到主
-    checkout）。找不到就退回被测树本身。
+    主 checkout 与 `git worktree` 共享同一份 `.reference/`（工作树里通常没有，就沿 git
+    common-dir 或父目录走到主 checkout）。找不到就退回被测树本身。
     """
+    from pathlib import Path
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    from ref_paths import resolve_reference_dir
+
+    repo = _find_repo()
+    ref_dir = resolve_reference_dir(Path(repo))
+    if ref_dir.is_dir():
+        return str(ref_dir.parent)
     d = HERE
     for _ in range(12):
         if os.path.isdir(os.path.join(d, '.reference')):
@@ -103,7 +112,7 @@ def _find_external():
         if nd == d:
             break
         d = nd
-    return _find_repo()
+    return repo
 
 
 def _find_ws():

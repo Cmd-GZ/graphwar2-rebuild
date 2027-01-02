@@ -42,6 +42,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import merge_check  # noqa: E402
+from ref_paths import resolve_reference_dir as _resolve_reference_dir  # noqa: E402
 import self_audit_live  # noqa: E402
 from self_audit_live import (  # noqa: E402
     SELFTEST_COVERAGE_RE as SELFTEST_COVERAGE_RE,
@@ -250,23 +251,7 @@ class AuditContext:
 # ---------------------------------------------------------------------------
 
 def resolve_reference_dir(repo_root: Path = REPO_ROOT) -> Path:
-    local_ref = repo_root / ".reference"
-    if local_ref.exists():
-        return local_ref.resolve()
-    proc = subprocess.run(
-        ["git", "-C", str(repo_root), "rev-parse", "--git-common-dir"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode == 0:
-        common = Path(proc.stdout.strip())
-        if not common.is_absolute():
-            common = (repo_root / common).resolve()
-        candidate = common.parent / ".reference"
-        if candidate.exists():
-            return candidate.resolve()
-    return local_ref
+    return _resolve_reference_dir(repo_root)
 
 
 def resolve_venv_python(ref_dir: Path) -> str:
@@ -1450,8 +1435,16 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
         add("test_dual_end_bot_profile_truth", "dual_end_unit", (vpy, str(root / "re/tools/test_dual_end_bot_profile_truth.py"), "-v"))
 
     if "ledgers" in group_set:
-        add("coverage_matrix_check", "ledgers", (vpy, str(root / "re/tools/coverage_matrix.py"), "--check"))
-        add("boundary_audit_check", "ledgers", (vpy, str(root / "re/tools/boundary_audit.py"), "--check"))
+        ledger_env_items: list[tuple[str, str]] = []
+        upstream_dir = ctx.ref_dir / "upstream"
+        if upstream_dir.is_dir() and not os.environ.get("COVERAGE_MATRIX_UPSTREAM"):
+            ledger_env_items.append(("COVERAGE_MATRIX_UPSTREAM", str(upstream_dir.resolve())))
+        android_so = ctx.ref_dir / "steam" / "android-2.0.60" / "libgraphwarrust.so"
+        if android_so.is_file() and not os.environ.get("MODULE_DENOM_ANDROID"):
+            ledger_env_items.append(("MODULE_DENOM_ANDROID", str(android_so.resolve())))
+        ledger_env = tuple(ledger_env_items)
+        add("coverage_matrix_check", "ledgers", (vpy, str(root / "re/tools/coverage_matrix.py"), "--check"), env_overrides=ledger_env)
+        add("boundary_audit_check", "ledgers", (vpy, str(root / "re/tools/boundary_audit.py"), "--check"), env_overrides=ledger_env)
         add("function_coverage_check", "ledgers", (py, str(root / "re/tools/function_coverage.py"), "--check"))
         add("global_triage_check", "ledgers", (vpy, str(root / "re/tools/global_triage.py"), "--denom-outside", "--check-ledger"))
         add("impl_audit_check", "ledgers", (py, str(root / "re/tools/impl_audit.py"), "--check"))
@@ -1547,7 +1540,8 @@ def build_step_plan(ctx: AuditContext, selected_groups: Sequence[str]) -> list[S
             "--no-default-features", "--features", "player-build",
             "--", "--color", "never", "live_client_lifecycle_truth", "request_probe::tests",
         ), expected_output_substrings=(
-            "test result: ok. 8 passed; 0 failed; 0 ignored",
+            "test result: ok. 9 passed; 0 failed; 0 ignored",
+            "::position_callbacks_follow_the_registered_manager ... ok",
             "::request_receipts_only_count_new_events_on_the_attached_client ... ok",
             "::update_only_does_not_confirm_fire_even_with_a_pending_fire ... ok",
         ))

@@ -5,12 +5,19 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from ref_paths import resolve_reference_dir  # noqa: E402
+
+ROOT = HERE.parent
 REPO_ROOT = ROOT.parent
-GAME = REPO_ROOT / '.reference/game'
-GODOT = REPO_ROOT / '.reference/godot/Godot_v4.7.2-stable_linux.x86_64'
+REF_DIR = resolve_reference_dir(REPO_ROOT)
+GAME = REF_DIR / 'game'
+GODOT = REF_DIR / 'godot/Godot_v4.7.2-stable_linux.x86_64'
 FILES = {
     'Graphwar.pck': '24fe9ec5c61415eb1ddcd3441c47bea84739a6a916e18817d660b1d54d9bbe7a',
     'libgraphwarrust.so': '9a53811518e74b7575c1b9dd1f21cdd1f4f015bfdcd8eaeee4dfdf0bcabed187',

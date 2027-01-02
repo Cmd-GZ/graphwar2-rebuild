@@ -444,11 +444,24 @@ mod gdext_controllers_layout_truth {
         );
     }
 
+    #[cfg(not(feature = "player-build"))]
     #[test]
     fn player_screen_default_does_not_require_a_godot_runtime() {
         let psc = GraphwarPlayerScreenControl::default();
         assert_eq!(psc.config.borrow().saved_skin, "yellow");
         drop(psc);
+    }
+
+    #[cfg(feature = "player-build")]
+    #[test]
+    fn player_screen_default_config_does_not_require_a_godot_runtime() {
+        use gw2_rebuild::graphwar_player_config::GraphwarPlayerConfig;
+        let cfg = GraphwarPlayerConfig::default();
+        assert_eq!(cfg.saved_skin, "yellow");
+        assert_eq!(
+            size_of::<GraphwarPlayerScreenControl>(),
+            ORIG_PLAYER_SCREEN_SIZE + gd_extra()
+        );
     }
 
     #[cfg(not(feature = "player-build"))]

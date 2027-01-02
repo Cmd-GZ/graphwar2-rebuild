@@ -565,10 +565,25 @@ class TestDynamicRustStructParser(unittest.TestCase):
         self.assertIn("player-build", step.cmd)
         self.assertIn("live_client_lifecycle_truth", step.cmd)
         self.assertIn("request_probe::tests", step.cmd)
-        self.assertIn("test result: ok. 8 passed; 0 failed; 0 ignored", step.expected_output_substrings)
-        for name in ("request_receipts_only_count_new_events_on_the_attached_client",
-                     "update_only_does_not_confirm_fire_even_with_a_pending_fire"):
+        self.assertIn("test result: ok. 9 passed; 0 failed; 0 ignored", step.expected_output_substrings)
+        for name in (
+            "position_callbacks_follow_the_registered_manager",
+            "request_receipts_only_count_new_events_on_the_attached_client",
+            "update_only_does_not_confirm_fire_even_with_a_pending_fire",
+        ):
             self.assertIn(f"::{name} ... ok", step.expected_output_substrings)
+
+        # Negative control: stale 8-passed output or a missing required case must fail.
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = _make_ctx(Path(tmp))
+            good_out = "\n".join(step.expected_output_substrings)
+            proc_ok = subprocess.CompletedProcess(step.cmd, 0, stdout=good_out, stderr="")
+            with mock.patch.object(sa.subprocess, "run", return_value=proc_ok):
+                self.assertEqual(sa.execute_step(ctx, step).status, "pass")
+            stale_out = good_out.replace("9 passed", "8 passed")
+            proc_stale = subprocess.CompletedProcess(step.cmd, 0, stdout=stale_out, stderr="")
+            with mock.patch.object(sa.subprocess, "run", return_value=proc_stale):
+                self.assertEqual(sa.execute_step(ctx, step).status, "fail")
 
     def test_archive_measures_the_core_client_in_both_builds(self) -> None:
         targets = {name: (path, optional) for path, name, optional, _, _ in sa.LAYOUT_TARGETS}
@@ -1071,6 +1086,87 @@ class TestReportsAndFileSizeBudget(unittest.TestCase):
         self.assertEqual(dcov["missing"], 61)
         self.assertNotEqual(dcov["checks"], dcov["expected"])
         self.assertIsNone(sa.parse_selftest_coverage("no coverage line here"))
+
+
+class TestWorktreeReferenceResolution(unittest.TestCase):
+    def test_worktree_falls_back_to_common_dir_and_missing_reference_fails_loudly(self) -> None:
+        import dual_end_pilot as pilot
+        import ref_paths
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            main_repo = base / "main-repo"
+            worktree = base / "wt-share"
+            main_repo.mkdir()
+
+            def git(cwd: Path, *args: str) -> str:
+                return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+            git(main_repo, "init", "-q", "-b", "main")
+            git(main_repo, "config", "--local", "core.hooksPath", str(main_repo / ".git/no-hooks"))
+            git(main_repo, "config", "--local", "commit.gpgsign", "false")
+            git(main_repo, "config", "--local", "user.name", "Audit Test")
+            git(main_repo, "config", "--local", "user.email", "audit@example.invalid")
+            git(main_repo, "commit", "--allow-empty", "-qm", "init")
+            git(main_repo, "worktree", "add", "-q", "-b", "wt", str(worktree))
+
+            # Negative 1: when `.reference` does not exist in worktree OR common parent,
+            # resolver returns the non-existent worktree `.reference` (never falls back to real repo).
+            missing = ref_paths.resolve_reference_dir(worktree)
+            self.assertEqual(missing, worktree / ".reference")
+            self.assertFalse(missing.exists())
+
+            # Negative 2: build_step_plan does not inject fake upstream env when `.reference` is absent.
+            ctx_missing = sa.AuditContext(
+                repo_root=worktree,
+                ref_dir=missing,
+                venv_python=sys.executable,
+                sys_python=sys.executable,
+                target_dir=base / "target",
+                base_ref="HEAD",
+            )
+            with mock.patch.dict("os.environ", {}, clear=True):
+                ledger_steps = {s.name: s for s in sa.build_step_plan(ctx_missing, ["ledgers"])}
+            self.assertEqual(ledger_steps["coverage_matrix_check"].env_overrides, ())
+            self.assertEqual(ledger_steps["boundary_audit_check"].env_overrides, ())
+
+            # Negative 3: dual_end_pilot.verify_original_assets fails loudly against missing `.reference/game`.
+            with mock.patch.object(pilot, "GAME_DIR", missing / "game"):
+                with self.assertRaises(FileNotFoundError):
+                    pilot.verify_original_assets()
+
+            # Negative 4: non-git directory without `.reference` fails loudly too.
+            non_git = base / "not-a-repo"
+            non_git.mkdir()
+            non_git_ref = ref_paths.resolve_reference_dir(non_git)
+            self.assertEqual(non_git_ref, non_git / ".reference")
+            self.assertFalse(non_git_ref.exists())
+
+            # Positive 1: once main_repo/.reference exists, worktree resolves it via git-common-dir.
+            main_ref = main_repo / ".reference"
+            (main_ref / "upstream").mkdir(parents=True)
+            resolved = ref_paths.resolve_reference_dir(worktree)
+            self.assertEqual(resolved, main_ref.resolve())
+
+            ctx_wt = sa.AuditContext(
+                repo_root=worktree,
+                ref_dir=resolved,
+                venv_python=sys.executable,
+                sys_python=sys.executable,
+                target_dir=base / "target",
+                base_ref="HEAD",
+            )
+            with mock.patch.dict("os.environ", {}, clear=True):
+                ledger_steps_wt = {s.name: s for s in sa.build_step_plan(ctx_wt, ["ledgers"])}
+            self.assertEqual(
+                dict(ledger_steps_wt["coverage_matrix_check"].env_overrides).get("COVERAGE_MATRIX_UPSTREAM"),
+                str((main_ref / "upstream").resolve()),
+            )
+
+            # Positive 2: worktree-local `.reference` takes precedence over common-dir `.reference`.
+            local_ref = worktree / ".reference"
+            local_ref.mkdir()
+            self.assertEqual(ref_paths.resolve_reference_dir(worktree), local_ref.resolve())
 
 
 if __name__ == "__main__":

@@ -84,9 +84,12 @@ fn owner_snapshots_and_notifications() {
         let positions = GraphwarPlanePosManager::new(&mut handler, q.clone());
         #[cfg(feature = "player-build")]
         let observed = {
+            assert_eq!(Rc::weak_count(&players), 3);
+            assert_eq!(Rc::weak_count(&soldiers), 3);
+            assert_eq!(Rc::weak_count(&teams), 3);
+            assert_eq!(Rc::weak_count(&positions), 3);
             let observed = Rc::new(RefCell::new(Vec::new()));
             for name in ["new_connection_event", "entity_removed_event"] {
-                assert_eq!(handler.subscriber_count(name), 4);
                 let seen = observed.clone();
                 handler.subscribe_to_event(
                     name,
@@ -230,9 +233,10 @@ fn checked_removal_methods_reject_other_events() {
             teams.borrow_mut().handle_entity_removed_event(&WRONG);
         },
         || {
-            GraphwarPlanePosManager::with_queue(Default::default())
-                .borrow_mut()
-                .handle_entity_removed_event(&WRONG)
+            let q = Rc::default();
+            let mut h = GraphwarEventHandler::new(Rc::clone(&q));
+            let positions = GraphwarPlanePosManager::new(&mut h, q);
+            positions.borrow_mut().handle_entity_removed_event(&WRONG);
         },
     ] {
         assert!(catch_unwind(f).is_err());

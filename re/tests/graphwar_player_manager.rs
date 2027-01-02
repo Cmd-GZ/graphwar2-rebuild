@@ -61,13 +61,17 @@ fn four_methods_not_three() {
 #[test]
 fn two_subscriptions() {
     let (manager, mut handler, queue) = bound();
-    let subscriptions = handler.subscribers();
-    assert_eq!(
-        subscriptions,
-        [("entity_removed_event", 1), ("new_connection_event", 1)]
-    );
-    for (name, _) in subscriptions {
-        assert_eq!(name.len(), 0x14);
+    assert_eq!(Rc::weak_count(&manager), 3);
+    #[cfg(not(feature = "player-build"))]
+    {
+        let subscriptions = handler.subscribers();
+        assert_eq!(
+            subscriptions,
+            [("entity_removed_event", 1), ("new_connection_event", 1)]
+        );
+        for (name, _) in subscriptions {
+            assert_eq!(name.len(), 0x14);
+        }
     }
     #[cfg(not(feature = "player-build"))]
     {
@@ -249,14 +253,53 @@ fn cascade_only_when_connection_is_empty() {
 
 #[test]
 fn tags_match_the_event_table() {
-    for (name, event, tag) in [
-        ("new_connection_event", Event::NewConnection, 5),
-        ("entity_removed_event", Event::EntityRemoved, 14),
-        ("player_info_event", Event::PlayerInfo, 13),
-        ("connection_removed_event", Event::ConnectionRemoved, 6),
+    let queue = Rc::new(RefCell::new(GraphwarEventQueue::new()));
+    let mut handler = GraphwarEventHandler::new(queue.clone());
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    for (name, event, tag, payload) in [
+        (
+            "new_connection_event",
+            Event::NewConnection,
+            5,
+            GraphwarEvent::NewConnection(ge::NewConnectionEvent { connection_id: 1 }),
+        ),
+        (
+            "entity_removed_event",
+            Event::EntityRemoved,
+            14,
+            GraphwarEvent::EntityRemoved(ge::EntityRemovedEvent { entity_id: 1 }),
+        ),
+        (
+            "player_info_event",
+            Event::PlayerInfo,
+            13,
+            GraphwarEvent::PlayerInfo(ge::PlayerInfoEvent {
+                player_id: 1,
+                connection_id: 1,
+            }),
+        ),
+        (
+            "connection_removed_event",
+            Event::ConnectionRemoved,
+            6,
+            GraphwarEvent::ConnectionRemoved(ge::ConnectionRemovedEvent {
+                connection_id: 1,
+                reason: None,
+            }),
+        ),
     ] {
+        #[cfg(not(feature = "player-build"))]
         assert_eq!(Event::from_dispatch_name(name), Some(event));
         assert_eq!(event.wire_tag(), tag);
+        assert_eq!(payload.event(), event);
+        let seen = observed.clone();
+        handler.subscribe_to_event(
+            name,
+            Box::new(move |ev| seen.borrow_mut().push((name, ev.event()))),
+        );
+        queue.borrow_mut().add_event(payload);
+        handler.process_events();
+        assert_eq!(observed.take(), [(name, event)]);
     }
     #[cfg(not(feature = "player-build"))]
     {

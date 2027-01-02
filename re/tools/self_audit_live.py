@@ -434,14 +434,29 @@ def build_dual_end_live_steps(ctx: AuditContext, add: Callable[..., None]) -> No
                 "player-build",
             ),
         )
+    def _run_broker_cli_probe(run_ctx: AuditContext, spec: StepSpec) -> StepResult:
+        import self_audit as sa
+
+        cmd = [
+            run_ctx.venv_python,
+            str(run_ctx.repo_root / "re/tools/broker_cli_probe.py"),
+            "--rebuilt-so",
+            str(run_ctx.player_so_path()),
+            "--display-num",
+            str(find_free_display_num()),
+            "--check-rooms",
+        ]
+        return sa._run_subprocess_step(run_ctx, spec, cmd)
+
     add(
         "broker_cli_probe",
         "dual_end_live",
-        (
-            vpy, str(root / "re/tools/broker_cli_probe.py"), "--rebuilt-so", str(player_so),
-            "--display-num", str(find_free_display_num()), "--check-rooms",
-        ),
+        handler=_run_broker_cli_probe,
         needs_loopback=True,
+        display_cmd=(
+            f"{vpy} re/tools/broker_cli_probe.py --rebuilt-so {player_so} "
+            "--display-num <free> --check-rooms"
+        ),
     )
     add(
         "dual_end_room_truth",

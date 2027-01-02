@@ -88,6 +88,10 @@ REPO_ROOT = os.path.dirname(ROOT)
 sys.path.insert(0, HERE)
 
 import addr_probe as ap  # noqa: E402
+from pathlib import Path  # noqa: E402
+from ref_paths import resolve_reference_dir  # noqa: E402
+
+REF_DIR = str(resolve_reference_dir(Path(REPO_ROOT)))
 import retain_sites  # noqa: E402
 import fde_review  # noqa: E402
 import cyclic_sites  # noqa: E402
@@ -694,6 +698,12 @@ def build_index(verbose=True, cache_path=None):
 
 
 def _find_funcstarts():
+    forced = os.environ.get("GW2_FUNCSTARTS")
+    if forced and os.path.exists(forced):
+        return forced
+    ref_cand = os.path.join(REF_DIR, "upstream", "analysis", "funcstarts_ghidra_va.pkl")
+    if os.path.exists(ref_cand):
+        return ref_cand
     d = ROOT
     for _ in range(6):
         c = os.path.join(d, ".reference", "upstream", "analysis", "funcstarts_ghidra_va.pkl")
@@ -3064,7 +3074,7 @@ def cmd_control(argv):
 #   名字还在。Linux 那 13,263 条绝大多数没有 Location ⇒ 用兄弟构建的**构成比例**做代理，
 #   并明确标注：这是**推断（代理）**，不是逐条归属。
 # ---------------------------------------------------------------------------
-ANDROID_SO = os.path.join(REPO_ROOT, ".reference", "steam", "android-2.0.60", "libgraphwarrust.so")
+ANDROID_SO = os.path.join(REF_DIR, "steam", "android-2.0.60", "libgraphwarrust.so")
 CENSUS_TSV = os.path.join(ROOT, "fixtures", "global_triage_android_census.tsv")
 MODULES_TSV = os.path.join(ROOT, "fixtures", "global_triage_modules.tsv")
 STD_CRATES = {"core", "alloc", "std", "proc_macro", "panic_unwind", "panic_abort", "unwind",
@@ -3264,7 +3274,7 @@ def cmd_android_census(argv):
 #   t101（graphwar_nodes 18 条 = 2 个源码函数）三个 agent 各自撞上同一堵墙。
 # ---------------------------------------------------------------------------
 DENOM_TSV = os.path.join(ROOT, "fixtures", "denom_outside.tsv")
-DENOM_BINARY = os.path.join(REPO_ROOT, ".reference", "steam", "2026-08-28", "libgraphwarrust.so")
+DENOM_BINARY = os.path.join(REF_DIR, "steam", "2026-08-28", "libgraphwarrust.so")
 DENOM_VOL_CAP = 0x800                 # T82/T85 M4，**逐字继承**，一条阈值都没改
 _DENOM_HASH = re.compile(r"::h[0-9a-f]{16}$")
 _DENOM_CLOSURE = "{{closure}}"

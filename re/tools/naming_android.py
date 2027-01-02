@@ -63,6 +63,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 REPO_ROOT = os.path.dirname(ROOT)
 sys.path.insert(0, HERE)
+from ref_paths import resolve_reference_dir  # noqa: E402
 
 # ---------------------------------------------------------------- 常量
 AND_SO_REL = ".reference/steam/android-2.0.60/libgraphwarrust.so"
@@ -87,6 +88,11 @@ def find(rel):
         p = os.path.join(base, rel)
         if os.path.exists(p):
             return p
+    if rel.startswith(".reference/"):
+        ref_dir = resolve_reference_dir(Path(REPO_ROOT))
+        cand = ref_dir / rel[len(".reference/"):]
+        if cand.exists():
+            return str(cand)
     raise SystemExit("找不到 %s（本机外部件都在 %s/.reference/）" % (rel, REPO_ROOT))
 
 

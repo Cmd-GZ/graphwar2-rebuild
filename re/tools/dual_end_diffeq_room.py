@@ -450,7 +450,7 @@ class NativeOrigRk4Oracle:
     def __init__(self, so_path: Path | None = None) -> None:
         if platform.system() != 'Linux' or platform.machine() != 'x86_64':
             raise RuntimeError('NativeOrigRk4Oracle requires Linux x86-64')
-        path = (so_path or (REPO_ROOT / '.reference/game/libgraphwarrust.so')).resolve()
+        path = (so_path or (pilot.GAME_DIR / 'libgraphwarrust.so')).resolve()
         if not path.is_file():
             raise FileNotFoundError(f'original Linux 2.0.60 library not found: {path}')
         sha = pilot.sha256_file(path)
