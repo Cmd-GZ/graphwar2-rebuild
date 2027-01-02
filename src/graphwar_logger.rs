@@ -43,10 +43,10 @@ pub fn log_global(message: String) {
     });
 }
 
-#[repr(C)]
+/// HTTP debug logger storing the server before buffered lines so drop order matches 2.0.60.
 pub struct GraphwarLogger {
-    lines: Vec<String>,
     server: Server,
+    lines: Vec<String>,
 }
 
 impl GraphwarLogger {
